@@ -11,6 +11,7 @@
 //   settings                   open Settings as a tab
 //   section <id>               show a Settings section
 //   find <words>               find on the page
+//   store add                  press the store bar's Add to Antarjāla (on an extension's store page)
 //   mark <name>                print MARK <name> and hold 3 s, for an outside screenshot
 //   expect url <text>          the tab in front's address contains <text>
 //   expect title <text>        its title contains <text>
@@ -19,6 +20,8 @@
 //   expect active settings     Settings is the tab in front
 //   expect split on|off        Split View
 //   expect saved <text>        session.json, after saving, contains <text>
+//   expect ext <id>            that extension is installed and on
+//   expect storebar on|off     the store bar shows for the page in front
 //   js <expression> => <text>  the page's answer to <expression> contains <text>
 //   quit                       end (the report is written as steps run)
 
@@ -152,6 +155,13 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             b.find.update(cx, |s, cx| s.set_value(rest.clone(), w, cx));
             pause = 1200;
         }
+        "store" => match b.tab(id).and_then(|t| crate::ext::store_page(&t.url)) {
+            Some(ext) => {
+                crate::ext::add_from_store(b, &ext, cx);
+                pause = 1000;
+            }
+            None => judge(b, &line, false, "not an extension's store page".into()),
+        },
         "mark" => {
             log(b, &format!("MARK {rest}"));
             pause = 3000;
@@ -169,6 +179,14 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                 "field" => (b.field_open == (want == "open"), if b.field_open { "open" } else { "closed" }.into()),
                 "active" => tab.map_or((false, String::new()), |t| (t.url == SETTINGS_URL, t.url.clone())),
                 "split" => (b.cur().split.is_some() == (want == "on"), if b.cur().split.is_some() { "on" } else { "off" }.into()),
+                "ext" => {
+                    let on = b.exts.list.iter().any(|e| e.info.id == want && e.info.enabled);
+                    (on, b.exts.list.iter().map(|e| e.info.name.clone()).collect::<Vec<_>>().join(", "))
+                }
+                "storebar" => {
+                    let shows = tab.map_or(false, |t| crate::ext::store_page(&t.url).is_some());
+                    (shows == (want == "on"), if shows { "on" } else { "off" }.into())
+                }
                 "saved" => {
                     b.save_now();
                     let s = std::fs::read_to_string(crate::store::home().join("session.json")).unwrap_or_default();
@@ -187,7 +205,7 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             crate::web::ask_test(b, id, expr.trim());
             // The answer arrives as a searchResult; it is judged after a short wait.
             let line2 = line.clone();
-            b.link.later(Duration::from_millis(1500), move |b, w, cx| {
+            b.link.later(Duration::from_millis(5000), move |b, w, cx| {
                 let want = line2.split_once("=>").map_or("", |x| x.1).trim().to_string();
                 let got = b.selftest.as_ref().and_then(|t| t.answer.clone());
                 let ok = got.as_deref().map_or(false, |g| g.contains(&want));

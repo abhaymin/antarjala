@@ -19,14 +19,17 @@ wait 3000
 expect url lovelace
 mark search
 
-# A second site, back, forward, reload.
+# In a tab of its own: two sites, back, forward, reload.
+key NewTab
+go example.org
+wait 3000
 go en.wikipedia.org/wiki/Ada_Lovelace
 wait 6000
 expect url wikipedia.org/wiki/Ada_Lovelace
 expect title Ada Lovelace
 key Back
 wait 3000
-expect url lovelace
+expect url example.org
 key Forward
 wait 4000
 expect url wikipedia.org
@@ -77,14 +80,14 @@ section appearance
 mark settings
 key Close
 wait 800
-expect tabs 3
+expect tabs 4
 
 # Closing and reopening a tab (Split View left a new tab beside the page).
 key Close
-expect tabs 2
+expect tabs 3
 key Reopen
 wait 3000
-expect tabs 3
+expect tabs 4
 
 # The session is saved.
 expect saved wikipedia.org

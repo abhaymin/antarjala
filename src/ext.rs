@@ -190,6 +190,14 @@ pub fn letters(bytes: &[u8]) -> String {
     bytes.iter().flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect()
 }
 
+/// An extension's own page on the Chrome Web Store: its id.
+pub fn store_page(url: &str) -> Option<String> {
+    let host = crate::address::host(url);
+    let on_store = host == "chromewebstore.google.com" && url.contains("/detail/")
+        || host == "chrome.google.com" && url.contains("/webstore/detail/");
+    on_store.then(|| store_id(url.split(['?', '#']).next().unwrap_or(""))).flatten()
+}
+
 /// The id in a Chrome Web Store link, or an id typed bare.
 pub fn store_id(typed: &str) -> Option<String> {
     typed
@@ -1362,6 +1370,20 @@ pub fn release(b: &mut Browser) {
     b.exts.popup = None;
     for e in b.exts.list.iter_mut() {
         e.background = None;
+    }
+}
+
+#[cfg(test)]
+mod store_page_tests {
+    #[test]
+    fn store_pages_are_recognised_and_nothing_else() {
+        let id = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
+        assert_eq!(super::store_page(&format!("https://chromewebstore.google.com/detail/dark-reader/{id}")).as_deref(), Some(id));
+        assert_eq!(super::store_page(&format!("https://chromewebstore.google.com/detail/dark-reader/{id}?hl=en&pli=1")).as_deref(), Some(id));
+        assert_eq!(super::store_page(&format!("https://chrome.google.com/webstore/detail/dark-reader/{id}")).as_deref(), Some(id));
+        assert_eq!(super::store_page("https://chromewebstore.google.com/"), None);
+        assert_eq!(super::store_page(&format!("https://evil.example/detail/{id}")), None);
+        assert_eq!(super::store_page(&format!("https://chromewebstore.google.com.evil.example/detail/x/{id}")), None);
     }
 }
 

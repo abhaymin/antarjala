@@ -1093,6 +1093,11 @@ impl Browser {
         if which == "settings" {
             return self.open_settings(window, cx);
         }
+        // Extensions live in Settings › Extensions.
+        if which == "extensions" {
+            self.settings_section = "extensions".into();
+            return self.open_settings(window, cx);
+        }
         if self.panel.as_deref() == Some(which) {
             self.close_panel(cx);
             return;
@@ -1143,6 +1148,8 @@ impl Browser {
                 ("space", self.cur().name.clone(), "This space's name"),
                 ("kw_word", String::new(), "yt"),
                 ("kw_template", String::new(), "youtube.com/results?search_query=%s"),
+                ("ext_store", String::new(), "chromewebstore.google.com/detail/…"),
+                ("ext_folder", String::new(), "~/my-extension"),
             ];
             for (key, value, hint) in fields {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));

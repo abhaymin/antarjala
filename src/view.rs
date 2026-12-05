@@ -105,6 +105,7 @@ impl Render for Browser {
             .when(top && !self.full, |d| d.child(self.strip(&p, cx)))
             // A card keeps 8 px from the window's edges; the column is its other neighbour.
             .when(carded, |d| d.pt(gap).pb(gap).when(!(side && !right), |d| d.pl(gap)).when(!(side && right), |d| d.pr(gap)))
+            .children(self.store_bar(&p, cx))
             .child(self.stage(&p, window, cx));
         div()
             .id("search")
@@ -164,6 +165,86 @@ impl Render for Browser {
                 d.child(deferred(col).with_priority(1))
             })
             .when(!window.is_maximized() && !self.full, |d| d.children(edges()))
+    }
+}
+
+impl Browser {
+    /// Over an extension's Chrome Web Store page: what it is, and the browser's own Add button,
+    /// in the window's flow above the page (it shows on every system, nothing sits over the page).
+    fn store_bar(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = self.tab(self.active())?;
+        let id = crate::ext::store_page(&t.url)?;
+        // Until the store page names it, it is "this extension" (its title is still its address then).
+        let name = t.title.trim_end_matches(" - Chrome Web Store").trim().to_string();
+        let named = !name.is_empty() && !name.contains("chromewebstore.") && !name.starts_with("http");
+        let installed = self.exts.list.iter().find(|e| e.info.id == id).map(|e| e.info.enabled);
+        let busy = self.exts.busy.contains(&id);
+        let (line, sub) = match installed {
+            Some(true) => (if named { format!("{name} is in Antarjāla") } else { "This extension is in Antarjāla".into() }, "Find it under Extensions in Settings, or pinned beside the tabs".to_string()),
+            Some(false) => (if named { format!("{name} is in Antarjāla, turned off") } else { "This extension is in Antarjāla, turned off".into() }, "Turn it on in Settings › Extensions".to_string()),
+            None if busy => (if named { format!("Adding {name}…") } else { "Adding this extension…".into() }, "Downloading from the Chrome Web Store and checking its signature".to_string()),
+            None => (if named { format!("Add {name} to Antarjāla?") } else { "Add this extension to Antarjāla?".into() }, "It can read and change the sites it asks for. Check its permissions on this page first".to_string()),
+        };
+        let action: AnyElement = match installed {
+            None if !busy => {
+                let id2 = id.clone();
+                div()
+                    .id("store-add")
+                    .flex_none()
+                    .cursor_pointer()
+                    .px(px(14.))
+                    .h(px(30.))
+                    .rounded(px(9.))
+                    .bg(p.ink)
+                    .text_color(p.ground)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .flex()
+                    .items_center()
+                    .hover(|st| st.opacity(0.9))
+                    .child("Add to Antarjāla")
+                    .on_click(cx.listener(move |b, _, _, cx| crate::ext::add_from_store(b, &id2, cx)))
+                    .into_any_element()
+            }
+            None => div().into_any_element(),
+            Some(_) => {
+                let id2 = id.clone();
+                button("store-settings", "Open Extensions", p, cx, move |b, w, cx| {
+                    let _ = &id2;
+                    b.settings_section = "extensions".into();
+                    b.open_settings(w, cx);
+                })
+                .into_any_element()
+            }
+        };
+        Some(
+            div()
+                .flex_none()
+                .h(px(52.))
+                .mt(px(8.))
+                .mx(px(8.))
+                .px(px(14.))
+                .rounded(px(10.))
+                .bg(p.ground)
+                .border_1()
+                .border_color(p.hairline)
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .text_color(p.ink)
+                .child(div().flex_none().text_color(p.muted).child(icon("puzzle", 18.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).truncate().child(line))
+                        .child(div().text_size(px(12.)).text_color(p.muted).truncate().child(sub)),
+                )
+                .child(action)
+                .into_any_element(),
+        )
     }
 }
 
@@ -1714,7 +1795,7 @@ impl Browser {
         let box_row = |i: Entity<gpui_kit::component::input::InputState>| div().mt(px(8.)).h(px(32.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i).appearance(false).small()).into_any_element();
         let mut out: Vec<SettingEntry> = vec![];
         let mut add = |section, group, title: &str, desc: &str, below: bool, control: AnyElement| {
-            out.push(SettingEntry { section, group, title: title.into(), desc: desc.into(), words: desc.into(), below, control: Some(control) });
+            out.push(SettingEntry { section, group, title: title.into(), desc: desc.into(), words: desc.into(), below, control: Some(control), lead: None });
         };
 
         // General
@@ -1813,7 +1894,71 @@ impl Browser {
 
         // Passwords, Extensions
         add("passwords", "", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element());
-        add("extensions", "", "Chrome extensions", "Add from the Chrome Web Store or a folder, pin, turn off or remove", false, button("show-ext", "Manage", p, cx, |b, w, cx| b.open_panel("extensions", w, cx)).into_any_element());
+        add("extensions", "Get extensions", "Chrome Web Store", "Choose an extension there, then Add to Antarjāla at the top of its page", false, button("open-store", "Open the store", p, cx, |b, w, cx| {
+            let t = b.new_tab("https://chromewebstore.google.com/", false, Some(b.active()));
+            b.select(t, w, cx);
+        }).into_any_element());
+        let field = |i: Entity<gpui_kit::component::input::InputState>| div().flex_1().h(px(30.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i).appearance(false).small());
+        if let Some(i) = input("ext_store") {
+            add("extensions", "Get extensions", "Add by link", "Paste an extension's store link or its 32-letter id", true, div().flex().items_center().gap(px(6.)).child(field(i)).child(button("ext-add", "Add", p, cx, |b, _, cx| {
+                let typed = b.settings_inputs.iter().find(|(k, _)| k == "ext_store").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                crate::ext::add_from_store(b, &typed, cx);
+            })).into_any_element());
+        }
+        if let Some(i) = input("ext_folder") {
+            add("extensions", "Get extensions", "Load from a folder", "An unpacked extension you are making or were given", true, div().flex().items_center().gap(px(6.)).child(field(i)).child(button("ext-load", "Load", p, cx, |b, w, cx| {
+                let typed = b.settings_inputs.iter().find(|(k, _)| k == "ext_folder").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                crate::ext::add_folder(b, &typed, w, cx);
+            })).into_any_element());
+        }
+        let mut inst: Vec<SettingEntry> = vec![];
+        for (i, e) in self.exts.list.iter().enumerate() {
+            let on = e.info.enabled;
+            let (id1, id2, id3, id4, id5) = (e.info.id.clone(), e.info.id.clone(), e.info.id.clone(), e.info.id.clone(), e.info.id.clone());
+            let options = e.manifest["options_ui"]["page"].is_string() || e.manifest["options_page"].is_string();
+            let mut controls: Vec<AnyElement> = vec![];
+            if on && !e.popup.is_empty() {
+                controls.push(button(("ext-open", i), "Open", p, cx, move |b, w, cx| crate::ext::click(b, &id3, w, cx)).into_any_element());
+            }
+            if on && options {
+                controls.push(button(("ext-options", i), "Options", p, cx, move |b, w, cx| {
+                    let packet = format!(r#"{{"token":"{}","ext":"{}","op":"runtime.options","n":0}}"#, b.exts.token, id4);
+                    crate::ext::message(b, crate::ext::Ctx::Popup(id4.clone()), &packet, w, cx);
+                }).into_any_element());
+            }
+            controls.push(button(("ext-pin", i), if e.info.pinned { "Unpin" } else { "Pin" }, p, cx, move |b, _, cx| crate::ext::set_pinned(b, &id2, cx)).into_any_element());
+            controls.push(button(("ext-remove", i), "Remove", p, cx, move |b, _, cx| crate::ext::remove(b, &id5, true, cx)).into_any_element());
+            let sw = div()
+                .id(("ext-on", i))
+                .w(px(34.))
+                .h(px(20.))
+                .p(px(2.))
+                .rounded_full()
+                .cursor_pointer()
+                .bg(if on { p.ink } else { p.faint })
+                .hover(|st| st.opacity(0.85))
+                .flex()
+                .when(on, |d| d.justify_end())
+                .child(div().size(px(16.)).rounded_full().bg(p.ground))
+                .on_click(cx.listener(move |b, _, w, cx| crate::ext::set_enabled(b, &id1, !on, w, cx)));
+            controls.push(sw.into_any_element());
+            let from = if e.info.from_store { "from the Chrome Web Store" } else { "loaded from a folder" };
+            let desc = format!("Version {}, {from}{}", e.info.version, if on { "" } else { ". Turned off" });
+            inst.push(SettingEntry {
+                section: "extensions",
+                group: "Installed",
+                title: e.info.name.clone(),
+                words: format!("{} {desc}", e.info.name),
+                desc,
+                below: false,
+                control: Some(div().flex().items_center().gap(px(6.)).children(controls).into_any_element()),
+                lead: Some(div().size(px(24.)).flex().items_center().justify_center().child(mark(e.icon.clone(), &address::letter(&e.info.name, ""), 16., p, false)).into_any_element()),
+            });
+        }
+        if self.exts.list.is_empty() {
+            inst.push(SettingEntry { section: "extensions", group: "Installed", title: "No extensions yet".into(), desc: "Open the store, choose one, then Add to Antarjāla at the top of its page".into(), words: String::new(), below: false, control: None, lead: None });
+        }
+        add("extensions", "Good to know", "What runs", "Content scripts, popups, background pages, storage, messages and tabs. A few of Chrome's APIs aren't here yet, so an extension that needs them may not work", false, div().into_any_element());
 
         // About
         for (t, d) in [
@@ -1822,8 +1967,11 @@ impl Browser {
             ("Your files", store::home().display().to_string()),
             ("Credits", "Reader script and ad-block rules come from Search by Office Commun, MIT licence.".to_string()),
         ] {
-            out.push(SettingEntry { section: "about", group: "", title: t.into(), desc: d.clone(), words: d, below: false, control: None });
+            out.push(SettingEntry { section: "about", group: "", title: t.into(), desc: d.clone(), words: d, below: false, control: None, lead: None });
         }
+        // Installed extensions after the ways to get them, before the note (sections keep their own order).
+        let note = out.iter().position(|e| e.section == "extensions" && e.group == "Good to know").unwrap_or(out.len());
+        out.splice(note..note, inst);
         out
     }
 }
@@ -2331,6 +2479,7 @@ struct SettingEntry {
     words: String,
     below: bool,
     control: Option<AnyElement>,
+    lead: Option<AnyElement>,
 }
 
 impl SettingEntry {
@@ -2344,6 +2493,10 @@ impl SettingEntry {
             .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(self.title))
             .when(!self.desc.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(p.muted).child(self.desc)));
         let control = self.control;
+        let text = match self.lead {
+            Some(l) => div().flex_1().min_w_0().flex().items_center().gap(px(12.)).child(div().flex_none().child(l)).child(text),
+            None => text,
+        };
         let row = div().px(px(14.)).py(px(12.)).flex();
         match control {
             Some(c) if self.below => row.flex_col().gap(px(10.)).child(text).child(c).into_any_element(),

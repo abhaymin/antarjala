@@ -1,0 +1,19 @@
+# Adding an extension from its Chrome Web Store page, then managing it in Settings.
+go chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh
+wait 7000
+expect url eimadpbcbfnmbkopoojfekhnkhdbieeh
+expect storebar on
+mark store-bar
+store add
+wait 15000
+expect ext eimadpbcbfnmbkopoojfekhnkhdbieeh
+mark store-installed
+go en.wikipedia.org/wiki/Ada_Lovelace
+wait 6000
+expect storebar off
+js document.querySelectorAll('style.darkreader, style[class*="darkreader"]').length > 0 ? 'dark reader on' : 'not yet' => dark reader on
+mark darkreader
+settings
+section extensions
+mark settings-extensions
+quit
