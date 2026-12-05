@@ -75,6 +75,10 @@ pub struct Group {
 pub const GROUP_COLOURS: [(u32, &str); 6] =
     [(0x737885, "None"), (0x4285f5, "Blue"), (0x33a873, "Green"), (0xf59e33, "Orange"), (0xe65466, "Red"), (0x9e66e6, "Violet")];
 
+/// Settings is a tab of its own, drawn by the app. Only the app opens this address:
+/// typed text, links, redirects and extensions never reach it (see `new_tab` and `load`).
+pub const SETTINGS_URL: &str = "search://settings";
+
 pub struct Space {
     pub name: String,
     /// In the column's order; pins are drawn first, in their order here.
@@ -266,6 +270,11 @@ pub struct Browser {
     pub panel: Option<String>,
     pub query: Entity<InputState>,
     pub inputs: Vec<(String, Entity<InputState>)>,
+    /// Settings' own boxes (engine, background, space name, keywords), kept while its tab is open.
+    pub settings_inputs: Vec<(String, Entity<InputState>)>,
+    /// Settings: the section shown, and "Find a setting".
+    pub settings_section: String,
+    pub settings_find: Entity<InputState>,
     pub find: Entity<InputState>,
     pub find_open: bool,
     pub find_count: String,
@@ -313,7 +322,13 @@ impl Browser {
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find on page"));
         let rename = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
         let tile = cx.new(|cx| InputState::new(window, cx).placeholder("Site address"));
+        let settings_find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a setting"));
         let mut subs = vec![
+            cx.subscribe_in(&settings_find, window, |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&field, window, |b, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => b.typed_changed(window, cx),
                 InputEvent::PressEnter { .. } => b.go(window, cx),
@@ -377,6 +392,10 @@ impl Browser {
             panel: None,
             query,
             inputs: vec![],
+            settings_inputs: vec![],
+            // SEARCH_POSE=settings:<section> opens Settings at that section (for screenshots; inert unset).
+            settings_section: std::env::var("SEARCH_POSE").ok().and_then(|p| p.strip_prefix("settings:").map(str::to_string)).unwrap_or_else(|| "general".into()),
+            settings_find: settings_find.clone(),
             find,
             find_open: false,
             find_count: String::new(),
@@ -604,6 +623,7 @@ impl Browser {
     pub fn new_tab(&mut self, url: &str, private: bool, after: Option<u64>) -> u64 {
         let id = self.next;
         self.next += 1;
+        let url = if url == SETTINGS_URL { "" } else { url };
         let s = self.cur_mut();
         let mut tab = Tab::new(id, url, "", false, private);
         match after.and_then(|a| s.tabs.iter().position(|t| t.id == a)) {
@@ -636,6 +656,9 @@ impl Browser {
         }
         if let Some(t) = self.tab_mut(id) {
             t.used = store::now();
+        }
+        if self.tab(id).map_or(false, |t| t.url == SETTINGS_URL) {
+            self.ensure_settings_inputs(window, cx);
         }
         for shown in self.shown() {
             let has_url = self.tab(shown).map_or(false, |t| !t.url.is_empty());
@@ -683,6 +706,9 @@ impl Browser {
             return Some(v);
         }
         let (url, private) = self.tab(id).map(|t| (t.url.clone(), t.private))?;
+        if url == SETTINGS_URL {
+            return None;
+        }
         let v = web::make(self, id, private, window, cx)?;
         let handle = v.read(cx).handle();
         if let Some(t) = self.tab_mut(id) {
@@ -697,6 +723,10 @@ impl Browser {
     }
 
     pub fn load(&mut self, id: u64, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Nothing navigates to Settings or away from it: it is opened and closed as a tab.
+        if url == SETTINGS_URL || self.tab(id).map_or(false, |t| t.url == SETTINGS_URL) {
+            return;
+        }
         if id == self.active() {
             self.close_field(cx);
         }
@@ -1041,6 +1071,9 @@ impl Browser {
     // ---- cards ----
 
     pub fn open_panel(&mut self, which: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if which == "settings" {
+            return self.open_settings(window, cx);
+        }
         if self.panel.as_deref() == Some(which) {
             self.close_panel(cx);
             return;
@@ -1060,7 +1093,31 @@ impl Browser {
                 self.inputs.push((key.to_string(), input));
             }
         }
-        if which == "settings" {
+        cx.notify();
+    }
+
+    /// Settings as a tab: the one already open in this space, else a new one beside this tab.
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_panel(cx);
+        self.field_open = false;
+        let open = self.cur().tabs.iter().find(|t| t.url == SETTINGS_URL).map(|t| t.id);
+        let id = open.unwrap_or_else(|| {
+            let id = self.new_tab("", false, Some(self.active()));
+            if let Some(t) = self.tab_mut(id) {
+                t.url = SETTINGS_URL.into();
+                t.title = "Settings".into();
+            }
+            id
+        });
+        self.select(id, window, cx);
+    }
+
+    /// Settings' boxes, made the first time its tab is shown (opened, or restored with the session).
+    fn ensure_settings_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings_inputs.is_empty() {
+            return;
+        }
+        {
             let fields = [
                 ("custom_engine", self.settings.custom_engine.clone(), "Custom engine: kagi.com/search?q=%s"),
                 ("wall_value", self.settings.wall_value.clone(), "#hex, or a picture's path"),
@@ -1085,16 +1142,15 @@ impl Browser {
                     }
                 });
                 self._subs.push(sub);
-                self.inputs.push((key.to_string(), input));
+                self.settings_inputs.push((key.to_string(), input));
             }
         }
-        cx.notify();
     }
 
     /// Settings › Site keywords › Add: kept only when Keyword.problem has nothing to say.
     pub fn add_keyword(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = |b: &Browser, k: &str, cx: &Context<Self>| {
-            b.inputs.iter().find(|(key, _)| key == k).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default()
+            b.settings_inputs.iter().find(|(key, _)| key == k).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default()
         };
         let (word, template) = (value(self, "kw_word", cx), value(self, "kw_template", cx));
         if let Some(problem) = address::keyword_problem(&word, &template, &self.settings.keywords) {
@@ -1102,7 +1158,7 @@ impl Browser {
             return;
         }
         self.settings.keywords.push(store::Keyword { keyword: word.trim().into(), template: address::keyword_address(&template) });
-        for (k, i) in &self.inputs {
+        for (k, i) in &self.settings_inputs {
             if k.starts_with("kw_") {
                 i.update(cx, |s, cx| s.set_value("", window, cx));
             }
@@ -1113,7 +1169,7 @@ impl Browser {
 
     /// Puts `value` in a settings box, as if typed.
     pub fn sync_input(&mut self, key: &str, value: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, i)) = self.inputs.iter().find(|(k, _)| k == key) {
+        if let Some((_, i)) = self.settings_inputs.iter().find(|(k, _)| k == key) {
             i.update(cx, |s, cx| s.set_value(value.to_string(), window, cx));
         }
     }

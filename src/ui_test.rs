@@ -112,5 +112,27 @@ fn tabs_are_dragged_onto_rows_pins_and_group_headings(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert!(b.read_with(cx, |b, _| b.side_shown), "the edge strip brings the column back");
+
+    // Settings is a tab only the app opens: no address, link or extension reaches it.
+    use crate::browser::SETTINGS_URL;
+    cx.update_window(window, |_, w, cx| {
+        b.update(cx, |b, cx| {
+            b.settings.side_hides = false;
+            b.open_settings(w, cx);
+            let s = b.active();
+            assert_eq!(b.tab(s).map(|t| t.url.as_str()), Some(SETTINGS_URL), "Settings opens as a tab");
+            b.open_settings(w, cx);
+            assert_eq!(b.cur().tabs.iter().filter(|t| t.url == SETTINGS_URL).count(), 1, "a second open selects the same tab");
+            b.load(s, "https://example.com/", w, cx);
+            assert_eq!(b.tab(s).map(|t| t.url.as_str()), Some(SETTINGS_URL), "nothing navigates Settings away");
+            let other = b.new_tab(SETTINGS_URL, false, None);
+            assert_eq!(b.tab(other).map(|t| t.url.as_str()), Some(""), "a new tab can't be made at Settings' address");
+            b.load(other, SETTINGS_URL, w, cx);
+            assert_eq!(b.tab(other).map(|t| t.url.as_str()), Some(""), "a tab can't be sent to Settings");
+            assert_eq!(crate::address::destination(SETTINGS_URL, "https://duckduckgo.com/?q=%s", &[]).as_deref().map(|u| u.starts_with("search:")), Some(false), "typing it searches the words");
+        });
+        w.render_frame(cx);
+    })
+    .unwrap();
     cx.update(|cx| b.update(cx, |b, _| b.release_pages()));
 }

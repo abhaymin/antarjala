@@ -514,7 +514,11 @@ impl Browser {
             .when(live, |d| d.bg(p.wash))
             .when(!live, |d| d.hover(|st| st.bg(p.hover)))
             .when_some(bar, |d, c| d.child(div().absolute().left(px(6.)).top(px(7.)).bottom(px(7.)).w(px(3.)).rounded_full().bg(c)))
-            .child(mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live))
+            .child(if t.url == crate::browser::SETTINGS_URL {
+                div().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon("settings", 15.)).into_any_element()
+            } else {
+                mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live)
+            })
             .child(div().flex_1().min_w_0().truncate().when(t.private, |d| d.italic()).child(t.name()))
             .child(
                 div()
@@ -821,6 +825,9 @@ impl Browser {
 
     /// One tab's half of the stage: its page, or the background (and the Home tiles) when it has none.
     fn half(&self, id: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        if self.tab(id).map_or(false, |t| t.url == crate::browser::SETTINGS_URL) {
+            return self.settings_page(p, cx);
+        }
         let floating = self.floating.as_ref().map(|f| f.0) == Some(id);
         match self.view(id) {
             Some(v) if !floating => v.into_any_element(),
@@ -1216,7 +1223,7 @@ impl Browser {
 
     // ---- the panels ----
 
-    fn panel_card(&self, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn panel_card(&self, p: &Pal, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let which = self.panel.clone().unwrap_or_default();
         let q = self.query.read(cx).value().to_string();
         let host = self.tab(self.active()).map(|t| address::host(&t.url)).unwrap_or_default();
@@ -1236,7 +1243,7 @@ impl Browser {
             "passwords" => self.password_rows(&q, p, cx),
             "hidden" => self.hidden_rows(&q, &host, p, cx),
             "extensions" => self.extension_rows(p, cx),
-            _ => self.settings_rows(p, window, cx),
+            _ => vec![],
         };
         let searchable = which != "settings" && which != "extensions";
         div().absolute().top(px(64.)).left_0().right_0().flex().justify_center().child(
@@ -1548,128 +1555,242 @@ impl Browser {
             .collect()
     }
 
-    fn settings_rows(&self, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let s = self.settings.clone();
-        let _ = window;
-        let input = |key: &str| self.inputs.iter().find(|(k, _)| k == key).map(|(_, i)| i.clone());
-        let mut rows: Vec<AnyElement> = vec![];
-        let head = |rows: &mut Vec<AnyElement>, t: &str| {
-            rows.push(div().px(px(10.)).pt(px(12.)).pb(px(4.)).font_weight(FontWeight::SEMIBOLD).child(t.to_string()).into_any_element())
+    /// Settings, as a tab: sections down the left, "Find a setting", and the chosen section's
+    /// settings in boxes, each with a line saying what it does (Search's Settings window).
+    fn settings_page(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let find = self.settings_find.read(cx).value().trim().to_lowercase();
+        let entries = self.settings_entries(p, cx);
+        let section = self.settings_section.clone();
+        let (title, shown): (String, Vec<SettingEntry>) = if find.is_empty() {
+            let name = SECTIONS.iter().find(|s| s.0 == section).map_or("General", |s| s.1);
+            (name.to_string(), entries.into_iter().filter(|e| e.section == section).collect())
+        } else {
+            let hits: Vec<SettingEntry> =
+                entries.into_iter().filter(|e| e.title.to_lowercase().contains(&find) || e.words.to_lowercase().contains(&find)).collect();
+            (if hits.is_empty() { "No setting matches".into() } else { "Found".into() }, hits)
         };
-        head(&mut rows, "General");
+        // Consecutive entries of one group share a box; a search shows the section as the group.
+        let mut boxes: Vec<(String, Vec<AnyElement>)> = vec![];
+        for e in shown {
+            let group = if find.is_empty() { e.group.to_string() } else { SECTIONS.iter().find(|s| s.0 == e.section).map_or("", |s| s.1).to_string() };
+            if boxes.last().map_or(true, |b| b.0 != group) {
+                boxes.push((group, vec![]));
+            }
+            boxes.last_mut().unwrap().1.push(e.make(p));
+        }
+        let nav = div()
+            .w(px(216.))
+            .flex_none()
+            .h_full()
+            .bg(p.frame)
+            .border_r_1()
+            .border_color(p.hairline)
+            .px(px(10.))
+            .py(px(18.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().px(px(8.)).pb(px(10.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Settings"))
+            .child(
+                div()
+                    .h(px(30.))
+                    .mb(px(10.))
+                    .px(px(6.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.faint)
+                    .bg(p.ground)
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.5))
+                    .child(Input::new(&self.settings_find).appearance(false)),
+            )
+            .children(SECTIONS.iter().map(|&(id, name, glyph, gap)| {
+                let on = find.is_empty() && id == section;
+                div()
+                    .id(SharedString::from(format!("section-{id}")))
+                    .when(gap, |d| d.mt(px(8.)))
+                    .h(px(28.))
+                    .px(px(9.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .text_size(px(13.))
+                    .text_color(if on { p.ink } else { p.muted })
+                    .when(on, |d| d.bg(p.wash).font_weight(FontWeight::MEDIUM))
+                    .when(!on, |d| d.hover(|st| st.bg(p.hover)))
+                    .child(icon(glyph, 15.))
+                    .child(name)
+                    .on_click(cx.listener(move |b, _, w, cx| {
+                        b.settings_section = id.to_string();
+                        b.settings_find.update(cx, |s, cx| s.set_value("", w, cx));
+                        cx.notify();
+                    }))
+            }));
+        let body = div()
+            .id("settings-body")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .px(px(40.))
+            .py(px(26.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(560.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(div().pb(px(4.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .children(boxes.into_iter().map(|(group, rows)| {
+                        let n = rows.len();
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .when(!group.is_empty(), |d| {
+                                d.child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(group.to_uppercase()))
+                            })
+                            .child(
+                                div()
+                                    .rounded(px(12.))
+                                    .border_1()
+                                    .border_color(p.hairline)
+                                    .bg(p.hover)
+                                    .flex()
+                                    .flex_col()
+                                    .children(rows.into_iter().enumerate().map(move |(i, r)| {
+                                        div().when(i + 1 < n, |d| d.border_b_1().border_color(p.hairline)).child(r)
+                                    })),
+                            )
+                    })),
+            );
+        div().size_full().bg(p.ground).flex().text_color(p.ink).child(nav).child(body).into_any_element()
+    }
+
+    /// Every setting: its section, its group, its words for "Find a setting", and how to draw it.
+    fn settings_entries(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<SettingEntry> {
+        let s = self.settings.clone();
+        let input = |key: &str| self.settings_inputs.iter().find(|(k, _)| k == key).map(|(_, i)| i.clone());
+        let box_row = |i: Entity<gpui_kit::component::input::InputState>| div().mt(px(8.)).h(px(32.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i)).into_any_element();
+        let mut out: Vec<SettingEntry> = vec![];
+        let mut add = |section, group, title: &str, desc: &str, below: bool, control: AnyElement| {
+            out.push(SettingEntry { section, group, title: title.into(), desc: desc.into(), words: desc.into(), below, control: Some(control) });
+        };
+
+        // General
         let engines: Vec<(String, String)> =
             address::ENGINES.iter().map(|e| (e.0.to_string(), e.1.to_string())).chain([("custom".into(), "Custom".into())]).collect();
-        rows.push(chips("engine", "Search engine", &engines, &s.engine, p, cx, |b, v| b.settings.engine = v));
-        if let Some(i) = input("custom_engine") {
-            rows.push(div().px(px(10.)).h(px(32.)).flex().items_center().child(Input::new(&i)).into_any_element());
+        let mut engine = vec![choices("engine", &engines, &s.engine, p, cx, |b, v| b.settings.engine = v)];
+        if s.engine == "custom" {
+            engine.extend(input("custom_engine").map(box_row));
         }
-        rows.push(switch_row("set-peek", "Peek at links (Shift-click)", s.peek, p, cx, |b, _, _| b.settings.peek = !b.settings.peek).into_any_element());
+        add("general", "Search", "Search engine", "Where words typed in the field are searched", true, div().children(engine).into_any_element());
         let mine = crate::browser::language("");
         let mut langs: Vec<(String, String)> = vec![("".into(), format!("This desktop's ({mine})"))];
         langs.extend([("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("hi", "Hindi"), ("ja", "Japanese"), ("zh-CN", "Chinese")].map(|(a, b)| (a.to_string(), b.to_string())));
-        rows.push(chips("translate", "Translate to (Translate Page sends the address to Google)", &langs, &s.translate_to, p, cx, |b, v| b.settings.translate_to = v));
-        rows.push(div().px(px(10.)).pt(px(6.)).child("Site keywords: “yt cats” goes straight to the site’s search").into_any_element());
+        add("general", "Search", "Translate pages to", "Translate Page sends the page's address to Google", true, choices("translate", &langs, &s.translate_to, p, cx, |b, v| b.settings.translate_to = v));
+        let mut kws: Vec<AnyElement> = vec![];
         for (i, k) in s.keywords.iter().enumerate() {
             let word = k.keyword.clone();
             let del = button(("del-kw", i), "Delete", p, cx, move |b, _, cx| {
                 b.settings.keywords.retain(|x| x.keyword != word);
                 b.save_soon(cx);
             });
-            rows.push(list_row(("kw", i), &k.keyword, &address::keyword_name(&k.template), vec![del.into_any_element()], p, cx, |_, _, _| {}));
+            kws.push(div().h(px(28.)).flex().items_center().gap(px(10.)).text_size(px(13.)).child(div().w(px(60.)).font_weight(FontWeight::MEDIUM).child(k.keyword.clone())).child(div().flex_1().text_color(p.muted).truncate().child(address::keyword_name(&k.template))).child(del).into_any_element());
         }
         if let (Some(w), Some(t)) = (input("kw_word"), input("kw_template")) {
-            rows.push(
-                div()
-                    .px(px(10.))
-                    .h(px(34.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().w(px(90.)).child(Input::new(&w)))
-                    .child(div().flex_1().child(Input::new(&t)))
-                    .child(button("add-kw", "Add", p, cx, |b, w, cx| b.add_keyword(w, cx)))
-                    .into_any_element(),
-            );
+            let field = |i: Entity<gpui_kit::component::input::InputState>| div().h(px(30.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i));
+            kws.push(div().mt(px(6.)).flex().items_center().gap(px(6.)).child(field(w).w(px(80.))).child(field(t).flex_1()).child(button("add-kw", "Add", p, cx, |b, w, cx| b.add_keyword(w, cx))).into_any_element());
         }
-        head(&mut rows, "Appearance");
+        add("general", "Search", "Site keywords", "Type a keyword and words, like “yt cats”, to search that site directly", true, div().flex().flex_col().children(kws).into_any_element());
+        add("general", "Links", "Peek at links", "Shift-click a link to see it in a card over the page", false, toggle("set-peek", s.peek, p, cx, |b, _, _| b.settings.peek = !b.settings.peek));
+
+        // Appearance
         let themes = [("system", "System"), ("light", "Light"), ("dark", "Dark")].map(|(a, b)| (a.to_string(), b.to_string()));
-        rows.push(chips("theme", "Look", &themes, &s.theme, p, cx, |b, v| b.settings.theme = v));
-        rows.push(switch_row("set-glass", "Glass: what is behind the window shows through the column", s.glass, p, cx, |b, _, _| b.settings.glass = !b.settings.glass).into_any_element());
-        let clears = [("0", "Tinted"), ("0.5", "Half"), ("1", "Clear")].map(|(a, b)| (a.to_string(), b.to_string()));
-        let clear_now = if s.glass_clear <= 0.25 { "0" } else if s.glass_clear >= 0.75 { "1" } else { "0.5" };
-        rows.push(chips("clear", "Transparency", &clears, clear_now, p, cx, |b, v| b.settings.glass_clear = v.parse().unwrap_or(0.5)));
-        rows.push(switch_row("set-dusk", "Darken pages that stay light (when dark)", s.dusk, p, cx, |b, _, _| b.settings.dusk = !b.settings.dusk).into_any_element());
+        add("appearance", "Window", "Appearance", "System follows your desktop", false, choices("theme", &themes, &s.theme, p, cx, |b, v| b.settings.theme = v));
+        add("appearance", "Window", "Glass", "What is behind the window shows through the column and the frame, blurred", false, toggle("set-glass", s.glass, p, cx, |b, _, _| b.settings.glass = !b.settings.glass));
+        if s.glass {
+            let clears = [("0", "Tinted"), ("0.5", "Half"), ("1", "Clear")].map(|(a, b)| (a.to_string(), b.to_string()));
+            let clear_now = if s.glass_clear <= 0.25 { "0" } else if s.glass_clear >= 0.75 { "1" } else { "0.5" };
+            add("appearance", "Window", "Transparency", "How much of the desktop shows through", false, choices("clear", &clears, clear_now, p, cx, |b, v| b.settings.glass_clear = v.parse().unwrap_or(0.5)));
+        }
+        add("appearance", "Pages", "Darken pages that stay light", "In dark mode, pages with no dark look of their own are darkened", false, toggle("set-dusk", s.dusk, p, cx, |b, _, _| b.settings.dusk = !b.settings.dusk));
         let walls = [("none", "Off"), ("colour", "A colour"), ("gradient", "A gradient"), ("picture", "A picture")].map(|(a, b)| (a.to_string(), b.to_string()));
-        rows.push(chips("wall", "Background (behind a blank tab)", &walls, &s.wall, p, cx, |b, v| b.settings.wall = v));
+        let mut wall = vec![choices("wall", &walls, &s.wall, p, cx, |b, v| b.settings.wall = v)];
         match s.wall.as_str() {
-            "gradient" => {
-                let now = gradient_name(&s.wall_value);
-                rows.push(swatch_row("grad", GRADIENTS.iter().map(|g| (g.0.to_string(), g.1, rgb(g.2).into(), Some(rgb(g.3).into()))).collect(), now, p, cx));
-            }
-            "colour" => {
-                let now = s.wall_value.trim().to_uppercase();
-                rows.push(swatch_row("swatch", SWATCHES.iter().map(|c| (c.0.to_string(), c.1, colour(c.0).unwrap(), None)).collect(), &now, p, cx));
-            }
+            "gradient" => wall.push(swatch_row("grad", GRADIENTS.iter().map(|g| (g.0.to_string(), g.1, rgb(g.2).into(), Some(rgb(g.3).into()))).collect(), gradient_name(&s.wall_value), p, cx)),
+            "colour" => wall.push(swatch_row("swatch", SWATCHES.iter().map(|c| (c.0.to_string(), c.1, colour(c.0).unwrap(), None)).collect(), &s.wall_value.trim().to_uppercase(), p, cx)),
             _ => {}
         }
         if s.wall == "colour" || s.wall == "picture" {
-            if let Some(i) = input("wall_value") {
-                rows.push(div().px(px(10.)).h(px(32.)).flex().items_center().child(Input::new(&i)).into_any_element());
-            }
+            wall.extend(input("wall_value").map(box_row));
         }
-        let strengths = [("1", "100%"), ("0.7", "70%"), ("0.4", "40%")].map(|(a, b)| (a.to_string(), b.to_string()));
-        let strength_now = if s.wall_strength >= 0.85 { "1" } else if s.wall_strength >= 0.55 { "0.7" } else { "0.4" };
-        rows.push(chips("strength", "Strength", &strengths, strength_now, p, cx, |b, v| b.settings.wall_strength = v.parse().unwrap_or(1.)));
-        rows.push(switch_row("set-behind", "Background behind the sidebar (without Glass)", s.wall_behind, p, cx, |b, _, _| b.settings.wall_behind = !b.settings.wall_behind).into_any_element());
-        head(&mut rows, "Tabs");
-        let layouts = [("side", "Down the side"), ("top", "Across the top")].map(|(a, b)| (a.to_string(), b.to_string()));
-        rows.push(chips("layout", "Tabs", &layouts, &s.layout, p, cx, |b, v| b.settings.layout = v));
-        let pages = [("card", "As a card"), ("edge", "Edge to edge")].map(|(a, b)| (a.to_string(), b.to_string()));
-        rows.push(chips("page", "The page", &pages, if s.page_card { "card" } else { "edge" }, p, cx, |b, v| b.settings.page_card = v == "card"));
-        let sides = [("left", "Left"), ("right", "Right")].map(|(a, b)| (a.to_string(), b.to_string()));
-        rows.push(chips("side", "Sidebar on", &sides, &s.side_position, p, cx, |b, v| b.settings.side_position = v));
-        rows.push(switch_row("set-hides", "Hide the sidebar until the pointer is at its edge", s.side_hides, p, cx, |b, _, _| {
+        add("appearance", "Background", "Background", "Behind a blank tab: pastel, noir, or a picture of your own", true, div().flex().flex_col().gap(px(4.)).children(wall).into_any_element());
+        if s.wall != "none" {
+            let strengths = [("1", "100%"), ("0.7", "70%"), ("0.4", "40%")].map(|(a, b)| (a.to_string(), b.to_string()));
+            let strength_now = if s.wall_strength >= 0.85 { "1" } else if s.wall_strength >= 0.55 { "0.7" } else { "0.4" };
+            add("appearance", "Background", "Strength", "How strongly the background shows", false, choices("strength", &strengths, strength_now, p, cx, |b, v| b.settings.wall_strength = v.parse().unwrap_or(1.)));
+            add("appearance", "Background", "Behind the column too", "On a blank tab, with Glass off", false, toggle("set-behind", s.wall_behind, p, cx, |b, _, _| b.settings.wall_behind = !b.settings.wall_behind));
+        }
+
+        // Tabs
+        let where_now = if s.layout == "top" { "top" } else { s.side_position.as_str() };
+        add("tabs", "Window", "Tabs", "Across the top, or down a side as a column", true, pictures("layout", &[("top", "Top"), ("left", "Left"), ("right", "Right")], where_now, p, cx, |b, v| {
+            if v == "top" {
+                b.settings.layout = "top".into();
+            } else {
+                b.settings.layout = "side".into();
+                b.settings.side_position = v;
+            }
+        }));
+        add("tabs", "Window", "The page", "As a card leaves a little room around the page, with rounded corners", true, pictures("page", &[("card", "As a card"), ("edge", "Edge to edge")], if s.page_card { "card" } else { "edge" }, p, cx, |b, v| b.settings.page_card = v == "card"));
+        add("tabs", "Window", "Hide the column until the pointer reaches the edge", "The page takes the whole window", false, toggle("set-hides", s.side_hides, p, cx, |b, _, _| {
             b.settings.side_hides = !b.settings.side_hides;
             b.side_shown = false;
-        }).into_any_element());
-        rows.push(switch_row("set-newtab", "Hide the New tab row", s.hide_new_tab_row, p, cx, |b, _, _| b.settings.hide_new_tab_row = !b.settings.hide_new_tab_row).into_any_element());
-        rows.push(switch_row("set-tiles", "Site tiles on a new tab (the Home bookmarks folder)", s.tiles, p, cx, |b, _, _| b.settings.tiles = !b.settings.tiles).into_any_element());
-        let split_label = format!("Split View ({})", shortcut("⌥⌘N", "Ctrl+Alt+N"));
-        rows.push(switch_row("set-split", &split_label, s.split_view, p, cx, |b, _, _| b.settings.split_view = !b.settings.split_view).into_any_element());
-        rows.push(switch_row("set-awake", "Keep selected sites awake", s.keep_awake, p, cx, |b, _, _| b.settings.keep_awake = !b.settings.keep_awake).into_any_element());
+        }));
+        add("tabs", "Tabs", "Hide the New tab row", "Open a new tab with the keyboard or the plus instead", false, toggle("set-newtab", s.hide_new_tab_row, p, cx, |b, _, _| b.settings.hide_new_tab_row = !b.settings.hide_new_tab_row));
+        add("tabs", "Tabs", "Site tiles on a new tab", "The sites in the Home folder of your bookmarks", false, toggle("set-tiles", s.tiles, p, cx, |b, _, _| b.settings.tiles = !b.settings.tiles));
+        add("tabs", "Tabs", "Split View", &format!("Two pages side by side ({})", shortcut("⌥⌘N", "Ctrl+Alt+N")), false, toggle("set-split", s.split_view, p, cx, |b, _, _| b.settings.split_view = !b.settings.split_view));
+
+        // Browsing
         let sleeps = [("15", "15 min"), ("30", "30 min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), b.to_string()));
-        rows.push(chips("sleep", "Put tabs to sleep after", &sleeps, &s.sleep_minutes.to_string(), p, cx, |b, v| b.settings.sleep_minutes = v.parse().unwrap_or(30)));
+        add("browsing", "Memory", "Put tabs to sleep after", "A sleeping tab frees its memory and wakes when you open it", false, choices("sleep", &sleeps, &s.sleep_minutes.to_string(), p, cx, |b, v| b.settings.sleep_minutes = v.parse().unwrap_or(30)));
+        add("browsing", "Memory", "Keep selected sites awake", "Sites you mark under their address never sleep", false, toggle("set-awake", s.keep_awake, p, cx, |b, _, _| b.settings.keep_awake = !b.settings.keep_awake));
         if let Some(i) = input("space") {
             let names = self.spaces.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", ");
-            rows.push(div().px(px(10.)).text_size(px(12.)).text_color(p.muted).child(format!("Spaces: {names} ({})", shortcut("⌃1–9", "Alt+1–9"))).into_any_element());
-            rows.push(div().px(px(10.)).h(px(32.)).flex().items_center().child(Input::new(&i)).into_any_element());
+            add("browsing", "Spaces", "This space's name", &format!("Spaces: {names}. Switch with {}", shortcut("⌃1–9", "Alt+1–9")), true, box_row(i));
         }
-        head(&mut rows, "Privacy");
-        rows.push(switch_row("set-shield", "Block ads and trackers", s.shield, p, cx, |b, _, _| b.settings.shield = !b.settings.shield).into_any_element());
+
+        // Privacy
         let paused = if s.shield_paused.is_empty() { "none".into() } else { s.shield_paused.join(", ") };
-        rows.push(div().px(px(10.)).text_size(px(12.)).text_color(p.muted).child(format!("Paused on: {paused}. Use the switch under a site's address ({}).", shortcut("⌘L", "Ctrl+L"))).into_any_element());
-        rows.push(
-            div()
-                .px(px(10.))
-                .py(px(4.))
-                .flex()
-                .child(button("clear-data", "Clear Cookies and Site Data", p, cx, |b, _, cx| {
-                    if let Some(v) = b.spaces.iter().flat_map(|s| s.tabs.iter()).find_map(|t| t.view.clone()) {
-                        let _ = v.read(cx).raw().clear_all_browsing_data();
-                    }
-                    b.note("Cookies and site data cleared", cx);
-                }))
-                .into_any_element(),
-        );
-        head(&mut rows, "About");
-        for line in [
-            "Search, in Rust: a replica of driceroland/Search. GPUI draws the browser; the OS's web engine draws the pages.".to_string(),
-            format!("Your files: {}", store::home().display()),
-            "Reader script and ad-block rules: Search by Office Commun, MIT licence.".to_string(),
+        add("privacy", "Blocking", "Block ads and trackers", &format!("Paused on: {paused}. Pause it for a site under its address ({})", shortcut("⌘L", "Ctrl+L")), false, toggle("set-shield", s.shield, p, cx, |b, _, _| b.settings.shield = !b.settings.shield));
+        add("privacy", "Data", "Cookies and site data", "Clearing signs you out of sites", false, button("clear-data", "Clear", p, cx, |b, _, cx| {
+            if let Some(v) = b.spaces.iter().flat_map(|s| s.tabs.iter()).find_map(|t| t.view.clone()) {
+                let _ = v.read(cx).raw().clear_all_browsing_data();
+            }
+            b.note("Cookies and site data cleared", cx);
+        }).into_any_element());
+
+        // Passwords, Extensions
+        add("passwords", "", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element());
+        add("extensions", "", "Chrome extensions", "Add from the Chrome Web Store or a folder, pin, turn off or remove", false, button("show-ext", "Manage", p, cx, |b, w, cx| b.open_panel("extensions", w, cx)).into_any_element());
+
+        // About
+        for (t, d) in [
+            ("Antarjāla", "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.".to_string()),
+            ("The idea", "Antarjāla began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.".to_string()),
+            ("Your files", store::home().display().to_string()),
+            ("Credits", "Reader script and ad-block rules come from Search by Office Commun, MIT licence.".to_string()),
         ] {
-            rows.push(div().px(px(10.)).text_size(px(12.)).text_color(p.muted).child(line).into_any_element());
+            out.push(SettingEntry { section: "about", group: "", title: t.into(), desc: d.clone(), words: d, below: false, control: None });
         }
-        rows
+        out
     }
 }
 
@@ -1806,6 +1927,12 @@ pub fn icon(name: &str, size: f32) -> Icon {
         "down" => r#"<path d="M3.5 6 8 10.5 12.500 6"/>"#,
         "up" => r#"<path d="M3.5 10 8 5.5l4.500 4.500"/>"#,
         "right" => r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#,
+        "pen" => r#"<path d="M10.5 2.5 13.5 5.5 6.5 12.5 3 13l.5-3.5z"/>"#,
+        "tabs" => r#"<rect x="2.5" y="4.5" width="9" height="9" rx="1.5"/><path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7"/>"#,
+        "globe" => r#"<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c2 2 2 9 0 11M8 2.5c-2 2-2 9 0 11"/>"#,
+        "key" => r#"<circle cx="5.5" cy="8" r="2.5"/><path d="M8 8h5.5M11.5 8v2.2"/>"#,
+        "shield" => r#"<path d="M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"/>"#,
+        "info" => r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 7.2v3.6M8 5.2v.2"/>"#,
         _ => r#"<circle cx="8" cy="8" r="5.5"/>"#,
     };
     let svg = format!(
@@ -1846,6 +1973,100 @@ fn switch_row(
         }))
 }
 
+/// An on/off switch on its own (Settings puts it beside its title).
+fn toggle(
+    id: &'static str,
+    on: bool,
+    p: &Pal,
+    cx: &mut Context<Browser>,
+    act: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .w(px(34.))
+        .h(px(20.))
+        .p(px(2.))
+        .rounded_full()
+        .bg(if on { p.ink } else { p.faint })
+        .flex()
+        .when(on, |d| d.justify_end())
+        .child(div().size(px(16.)).rounded_full().bg(p.ground))
+        .on_click(cx.listener(move |b, _, w, cx| {
+            act(b, w, cx);
+            b.settings_changed(w, cx);
+        }))
+        .into_any_element()
+}
+
+/// One choice of a few, as chips in a row.
+fn choices(id: &'static str, options: &[(String, String)], now: &str, p: &Pal, cx: &mut Context<Browser>, set: fn(&mut Browser, String)) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(4.))
+        .children(options.iter().enumerate().map(|(i, (value, label))| {
+            let on = value == now;
+            let value = value.clone();
+            div()
+                .id((id, i))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(8.))
+                .text_size(px(12.))
+                .bg(if on { p.ink } else { p.wash })
+                .text_color(if on { p.ground } else { p.ink })
+                .hover(|st| st.opacity(0.85))
+                .child(label.clone())
+                .on_click(cx.listener(move |b, _, w, cx| {
+                    set(b, value.clone());
+                    b.settings_changed(w, cx);
+                }))
+        }))
+        .into_any_element()
+}
+
+/// One choice of a few, each a small picture of the window it gives.
+fn pictures(id: &'static str, options: &[(&'static str, &'static str)], now: &str, p: &Pal, cx: &mut Context<Browser>, set: fn(&mut Browser, String)) -> AnyElement {
+    let (bar, page) = (p.faint, p.ground);
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(10.))
+        .children(options.iter().enumerate().map(|(i, &(value, label))| {
+            let on = value == now;
+            let inner = div().size_full().flex().gap(px(4.)).p(px(5.));
+            let inner = match value {
+                "top" => inner.flex_col().child(div().h(px(5.)).rounded(px(2.)).bg(bar)).child(div().flex_1().rounded(px(3.)).bg(page)),
+                "left" | "card" => inner.child(div().w(px(16.)).rounded(px(2.)).bg(bar)).child(div().flex_1().rounded(px(if value == "card" { 5. } else { 3. })).bg(page)),
+                "right" => inner.child(div().flex_1().rounded(px(3.)).bg(page)).child(div().w(px(16.)).rounded(px(2.)).bg(bar)),
+                _ => div().size_full().flex().child(div().w(px(22.)).bg(bar)).child(div().flex_1().bg(page)),
+            };
+            div()
+                .id((id, i))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(5.))
+                .child(
+                    div()
+                        .w(px(80.))
+                        .h(px(50.))
+                        .rounded(px(8.))
+                        .overflow_hidden()
+                        .bg(p.wash)
+                        .border_2()
+                        .border_color(if on { p.ink } else { p.hairline })
+                        .child(inner),
+                )
+                .child(div().text_size(px(12.)).text_color(if on { p.ink } else { p.muted }).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).child(label))
+                .on_click(cx.listener(move |b, _, w, cx| {
+                    set(b, value.to_string());
+                    b.settings_changed(w, cx);
+                }))
+        }))
+        .into_any_element()
+}
+
 /// A row of colour samples: click one to make it the background's value. A gradient shows both stops.
 fn swatch_row(id: &'static str, items: Vec<(String, &'static str, Hsla, Option<Hsla>)>, now: &str, p: &Pal, cx: &mut Context<Browser>) -> AnyElement {
     div()
@@ -1882,43 +2103,6 @@ fn swatch_row(id: &'static str, items: Vec<(String, &'static str, Hsla, Option<H
                     b.settings_changed(w, cx);
                 }))
         }))
-        .into_any_element()
-}
-
-fn chips(
-    id: &'static str,
-    text: &str,
-    options: &[(String, String)],
-    now: &str,
-    p: &Pal,
-    cx: &mut Context<Browser>,
-    set: fn(&mut Browser, String),
-) -> AnyElement {
-    div()
-        .px(px(10.))
-        .py(px(4.))
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(div().child(text.to_string()))
-        .child(div().flex().flex_wrap().gap(px(4.)).children(options.iter().enumerate().map(|(i, (value, label))| {
-            let on = value == now;
-            let value = value.clone();
-            div()
-                .id((id, i))
-                .px(px(10.))
-                .py(px(3.))
-                .rounded(px(8.))
-                .text_size(px(12.))
-                .bg(if on { p.ink } else { p.wash })
-                .text_color(if on { p.ground } else { p.ink })
-                .hover(|st| st.opacity(0.85))
-                .child(label.clone())
-                .on_click(cx.listener(move |b, _, w, cx| {
-                    set(b, value.clone());
-                    b.settings_changed(w, cx);
-                }))
-        })))
         .into_any_element()
 }
 
@@ -2081,5 +2265,49 @@ mod palette_tests {
             assert!(!purple(u32::from_str_radix(&s.0[1..], 16).unwrap()), "{} is purple", s.1);
         }
         assert!(purple(0x4e4376), "the check must catch the old dusk");
+    }
+}
+
+/// Settings' sections: id, name, icon, and whether a little space comes before it.
+const SECTIONS: [(&str, &str, &str, bool); 8] = [
+    ("general", "General", "settings", false),
+    ("appearance", "Appearance", "pen", false),
+    ("tabs", "Tabs", "tabs", false),
+    ("browsing", "Browsing", "globe", false),
+    ("privacy", "Privacy", "shield", true),
+    ("passwords", "Passwords", "key", false),
+    ("extensions", "Extensions", "puzzle", false),
+    ("about", "About", "info", true),
+];
+
+/// One setting as Settings draws it: its title and a line of what it does, with its control
+/// at the right, or under it when the control is wide.
+struct SettingEntry {
+    section: &'static str,
+    group: &'static str,
+    title: String,
+    desc: String,
+    words: String,
+    below: bool,
+    control: Option<AnyElement>,
+}
+
+impl SettingEntry {
+    fn make(self, p: &Pal) -> AnyElement {
+        let text = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(self.title))
+            .when(!self.desc.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(p.muted).child(self.desc)));
+        let control = self.control;
+        let row = div().px(px(14.)).py(px(12.)).flex();
+        match control {
+            Some(c) if self.below => row.flex_col().gap(px(10.)).child(text).child(c).into_any_element(),
+            Some(c) => row.items_center().gap(px(12.)).child(text).child(div().flex_none().child(c)).into_any_element(),
+            None => row.child(text).into_any_element(),
+        }
     }
 }

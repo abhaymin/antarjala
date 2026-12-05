@@ -373,6 +373,14 @@ Reader (an MV3 service worker, content scripts in all frames messaging it both w
 `scripting.executeScript`, its full popup). Return YouTube Dislike installs, and its background
 and content script run and read storage, but it shows no counts; the cause wasn't found.
 
+## Settings is a tab
+
+- Opened by the gear in the column's foot, the menu or the keyboard: the Settings tab already in this space, else a new one beside the current tab. Its address is `search://settings`, its row shows the gear.
+- Only the app opens it. Typed text never becomes that address (it is searched), a new tab is never made at it, nothing navigates a tab to it or away from it, extensions' `tabs.create` / `tabs.update` included. It has no web page, so nothing can script it.
+- Left: "Settings", a "Find a setting" box, and the sections General, Appearance, Tabs, Browsing, Privacy, Passwords, Extensions, About, each with its icon. Right: the section's title, then its settings in boxes by group (a small upper-case group name above each box). A row is a title (13 px, medium) and one line saying what it does (12 px, muted), its control at the right, or under it when wide (chips, swatches, pictures, a text box).
+- "Find a setting" searches every section's titles and lines; matches are grouped by section.
+- Tabs and The page are chosen by pictures of the window they give. About names Search as the idea this browser began from.
+
 ## Features and where they stand (both ports)
 
 - [x] Look: column, pins, rows, + New tab, door, lights; tabs across the top; fold; light/dark; Glass
