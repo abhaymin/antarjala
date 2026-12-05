@@ -76,7 +76,10 @@ impl Render for Browser {
         let p = pal(self.dark());
         let top = self.settings.layout == "top";
         let hides = self.settings.side_hides && !top && !self.full;
-        let side = !top && !self.settings.folded && !self.full && !hides;
+        // Where nothing can be drawn over a web page (Windows, macOS: the page is a window of its
+        // own above the app's drawing), the column brought back by the edge pushes the page aside.
+        let pushes = hides && self.side_shown && !OVER_PAGES;
+        let side = !top && !self.settings.folded && !self.full && (!hides || pushes);
         let right = self.settings.side_position == "right";
         let behind = self.wall_behind();
         // Keys reach the browser along the focused path: with nothing focused, the browser is.
@@ -121,9 +124,9 @@ impl Render for Browser {
                     .size_full()
                     .flex()
                     .flex_row()
-                    .when(side && !right, |d| d.child(self.column(&p, false, cx)))
+                    .when(side && !right, |d| d.child(self.side_in_flow(&p, pushes, cx)))
                     .child(main)
-                    .when(side && right, |d| d.child(self.column(&p, false, cx))),
+                    .when(side && right, |d| d.child(self.side_in_flow(&p, pushes, cx))),
             )
             .when(hides && !self.side_shown, |d| {
                 // The window's edge brings the column back over the page.
@@ -143,7 +146,7 @@ impl Render for Browser {
                     }));
                 d.child(deferred(strip).with_priority(1))
             })
-            .when(hides && self.side_shown, |d| {
+            .when(hides && self.side_shown && OVER_PAGES, |d| {
                 let col = div()
                     .id("side-over")
                     .absolute()
@@ -161,6 +164,31 @@ impl Render for Browser {
                 d.child(deferred(col).with_priority(1))
             })
             .when(!window.is_maximized() && !self.full, |d| d.children(edges()))
+    }
+}
+
+/// Whether the app's drawing can sit over a web page. On Linux the page's surface is cut
+/// around overlays; on Windows and macOS the page is a native window above everything drawn.
+const OVER_PAGES: bool = cfg!(target_os = "linux");
+
+impl Browser {
+    /// The column in the window's flow; when it was only brought back by the edge, leaving it hides it again.
+    fn side_in_flow(&self, p: &Pal, brought_back: bool, cx: &mut Context<Self>) -> AnyElement {
+        let col = self.column(p, false, cx);
+        if !brought_back {
+            return col.into_any_element();
+        }
+        div()
+            .id("side-back")
+            .h_full()
+            .on_hover(cx.listener(|b, on: &bool, _, cx| {
+                if !*on && !cx.has_active_drag() {
+                    b.side_shown = false;
+                    cx.notify();
+                }
+            }))
+            .child(col)
+            .into_any_element()
     }
 }
 
