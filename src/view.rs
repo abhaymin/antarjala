@@ -1,0 +1,2083 @@
+// Search's look, drawn by GPUI: the column (lights, pins, rows, + New tab,
+// the door), tabs across the top, the page, and the cards over it. The
+// greys are Design.swift's light/dark pairs.
+
+use crate::address::{self, Kind};
+use crate::browser::{Browser, Dragged, Drop, Group, MenuFor, Mode, Tab, GROUP_COLOURS};
+use std::rc::Rc;
+use crate::keys;
+use crate::store;
+use crate::web;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{Icon, Sizable};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+
+#[derive(Clone, Copy)]
+pub struct Pal {
+    pub ground: Hsla,
+    pub ink: Hsla,
+    pub muted: Hsla,
+    pub faint: Hsla,
+    pub hairline: Hsla,
+    pub wash: Hsla,
+    pub hover: Hsla,
+    pub frame: Hsla,
+    pub shadow: Hsla,
+}
+
+fn grey(v: f32) -> Hsla {
+    hsla(0., 0., v, 1.)
+}
+
+pub fn pal(dark: bool) -> Pal {
+    let pick = |light: f32, dark_v: f32| grey(if dark { dark_v } else { light });
+    Pal {
+        ground: pick(1.0, 0.11),
+        ink: pick(0.09, 0.93),
+        muted: pick(0.55, 0.58),
+        faint: pick(0.83, 0.32),
+        hairline: pick(0.91, 0.20),
+        wash: pick(0.937, 0.175),
+        hover: pick(0.965, 0.15),
+        frame: pick(0.955, 0.075),
+        shadow: hsla(0., 0., 0., if dark { 0.5 } else { 0.14 }),
+    }
+}
+
+/// The same greys over glass: washes laid on what shows through rather than painted.
+fn on_glass(p: Pal, dark: bool) -> Pal {
+    let ink = |a: f32| if dark { hsla(0., 0., 1., a) } else { hsla(0., 0., 0., a) };
+    Pal { wash: ink(0.075), hover: ink(0.04), frame: ink(0.045), ..p }
+}
+
+/// Search's glass: the blur behind (the window's), its frosting, and the frame's
+/// grey at 31% of what Transparency leaves (Glass.swift's mostTint).
+fn glass_ground(p: &Pal, dark: bool, clear: f32) -> (Hsla, Hsla) {
+    let frost = Hsla { a: if dark { 0.55 } else { 0.62 }, ..p.ground };
+    let tint = Hsla { a: (1. - clear.clamp(0., 1.)) * 0.31, ..p.frame };
+    (frost, tint)
+}
+
+const LIGHTS: [(u32, &str); 3] = [(0xff5f57, "close"), (0xfebc2e, "min"), (0x28c840, "max")];
+const FONT: &str = if cfg!(target_os = "macos") { ".SystemUIFont" } else if cfg!(windows) { "Segoe UI" } else { "Noto Sans" };
+
+/// A shortcut as this OS writes it.
+pub fn shortcut(mac: &'static str, other: &'static str) -> &'static str {
+    if keys::MAC {
+        mac
+    } else {
+        other
+    }
+}
+
+impl Render for Browser {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = pal(self.dark());
+        let top = self.settings.layout == "top";
+        let hides = self.settings.side_hides && !top && !self.full;
+        let side = !top && !self.settings.folded && !self.full && !hides;
+        let right = self.settings.side_position == "right";
+        let behind = self.wall_behind();
+        // Keys reach the browser along the focused path: with nothing focused, the browser is.
+        if self.refocus || window.focused(cx).is_none() {
+            self.refocus = false;
+            window.focus(&self.focus, cx);
+        }
+        if self.settings.glass {
+            let region = crate::glass_region(window);
+            if self.glass_box != Some(region) {
+                crate::native::blur(window, Some(region));
+                self.glass_box = Some(region);
+            }
+        }
+        let carded = self.carded();
+        let gap = px(8.);
+        let main = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .when(top && !self.full, |d| d.child(self.strip(&p, cx)))
+            // A card keeps 8 px from the window's edges; the column is its other neighbour.
+            .when(carded, |d| d.pt(gap).pb(gap).when(!(side && !right), |d| d.pl(gap)).when(!(side && right), |d| d.pr(gap)))
+            .child(self.stage(&p, window, cx));
+        div()
+            .id("search")
+            .size_full()
+            .relative()
+            .track_focus(&self.focus)
+            .font_family(FONT)
+            .text_size(px(13.))
+            .text_color(p.ink)
+            .when(!self.settings.glass, |d| d.bg(if carded && !behind { p.frame } else { p.ground }))
+            .capture_key_down(cx.listener(Self::key))
+            .on_mouse_move(cx.listener(Self::drag_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(|b, _, _, cx| b.drag_end(cx)))
+            .when(behind, |d| d.child(div().absolute().top_0().left_0().size_full().child(self.wall(&p))))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_row()
+                    .when(side && !right, |d| d.child(self.column(&p, false, cx)))
+                    .child(main)
+                    .when(side && right, |d| d.child(self.column(&p, false, cx))),
+            )
+            .when(hides && !self.side_shown, |d| {
+                // The window's edge brings the column back over the page.
+                let strip = div()
+                    .id("side-edge")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(6.))
+                    .when(right, |d| d.right_0())
+                    .when(!right, |d| d.left_0())
+                    .on_hover(cx.listener(|b, on: &bool, _, cx| {
+                        if *on {
+                            b.side_shown = true;
+                            cx.notify();
+                        }
+                    }));
+                d.child(deferred(strip).with_priority(1))
+            })
+            .when(hides && self.side_shown, |d| {
+                let col = div()
+                    .id("side-over")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .when(right, |d| d.right_0())
+                    .when(!right, |d| d.left_0())
+                    .on_hover(cx.listener(|b, on: &bool, _, cx| {
+                        if !*on && !cx.has_active_drag() {
+                            b.side_shown = false;
+                            cx.notify();
+                        }
+                    }))
+                    .child(self.column(&p, true, cx));
+                d.child(deferred(col).with_priority(1))
+            })
+            .when(!window.is_maximized() && !self.full, |d| d.children(edges()))
+    }
+}
+
+/// What a dragged tab looks like under the pointer.
+struct DragChip(SharedString, Pal);
+
+impl Render for DragChip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = self.1;
+        div()
+            .px(px(10.))
+            .py(px(5.))
+            .max_w(px(220.))
+            .truncate()
+            .rounded(px(9.))
+            .bg(p.ground)
+            .text_color(p.ink)
+            .text_size(px(12.5))
+            .font_family(FONT)
+            .border_1()
+            .border_color(p.hairline)
+            .shadow(vec![BoxShadow { color: p.shadow, offset: point(px(0.), px(6.)), blur_radius: px(18.), spread_radius: px(0.), inset: false }])
+            .child(self.0.clone())
+    }
+}
+
+/// A Home tile being dragged: its address.
+#[derive(Clone)]
+struct DraggedTile(String);
+
+impl Browser {
+    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        let m = k.modifiers;
+        let mods = keys::Mods { primary: if keys::MAC { m.platform } else { m.control }, ctrl: m.control, shift: m.shift, alt: m.alt };
+        if self.field_open && !mods.primary && !m.alt {
+            match k.key.as_str() {
+                "up" => {
+                    self.move_hit(-1, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "down" => {
+                    self.move_hit(1, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.menu.is_some() && k.key == "escape" {
+            self.menu = None;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if let Some(cmd) = keys::command(keys::MAC, mods, &k.key) {
+            if self.run(cmd, window, cx) {
+                cx.stop_propagation();
+            }
+        }
+    }
+
+    fn drag_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match self.dragging {
+            Some("side") => {
+                let x = f32::from(ev.position.x);
+                let x = if self.settings.side_position == "right" { f32::from(window.viewport_size().width) - x } else { x };
+                self.settings.side_width = (x as i32).clamp(176, 440);
+                cx.notify();
+            }
+            Some("split") => {
+                let in_flow = self.settings.layout != "top" && !self.settings.folded && !self.settings.side_hides;
+                let side = if in_flow { self.settings.side_width as f32 } else { 0. };
+                let left = if self.settings.side_position == "right" { 0. } else { side };
+                let width = f32::from(window.viewport_size().width) - side;
+                self.cur_mut().ratio = ((f32::from(ev.position.x) - left) / width).clamp(0.15, 0.85);
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    fn drag_end(&mut self, cx: &mut Context<Self>) {
+        if self.dragging.take().is_some() {
+            self.save_soon(cx);
+        }
+    }
+
+    // ---- the column ----
+
+    /// Whether the background fills the whole window: asked for, a blank tab in front, no glass, no split.
+    pub fn wall_behind(&self) -> bool {
+        let s = &self.settings;
+        s.wall_behind
+            && !s.glass
+            && s.wall != "none"
+            && self.cur().split.is_none()
+            && self.tab(self.cur().active).map_or(true, |t| t.url.is_empty())
+    }
+
+    /// The page as a card (Search's default with the tabs down the side): room around it and
+    /// round corners. Folded away, or in full screen, it reaches the window's edges.
+    pub fn carded(&self) -> bool {
+        let s = &self.settings;
+        s.page_card && s.layout != "top" && !self.full && !(s.folded && !s.side_hides)
+    }
+
+    /// The column's ground: glass, the ground over the background behind it, the frame's
+    /// grey beside a card, or the ground.
+    fn chrome_ground(&self, p: &Pal, over: bool) -> (Hsla, Option<Hsla>) {
+        if over {
+            (p.ground, None)
+        } else if self.settings.glass {
+            let (frost, tint) = glass_ground(p, self.dark(), self.settings.glass_clear);
+            (frost, Some(tint))
+        } else if self.wall_behind() {
+            (Hsla { a: 0.6, ..p.ground }, None)
+        } else if self.carded() {
+            (p.frame, None)
+        } else {
+            (p.ground, None)
+        }
+    }
+
+    /// The column; `over` when it has come back over the page (Settings › Tabs › hide the sidebar).
+    fn column(&self, p: &Pal, over: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = self.cur();
+        let shown = self.shown();
+        let pins: Vec<&Tab> = s.tabs.iter().filter(|t| t.pinned).collect();
+        let (ground, tint) = self.chrome_ground(p, over);
+        let right = self.settings.side_position == "right";
+        let p = &if self.settings.glass && !over { on_glass(*p, self.dark()) } else { *p };
+        let dragging = cx.has_active_drag();
+        let pal = *p;
+        let mut rows: Vec<AnyElement> = vec![];
+        let mut seen = vec![];
+        for t in s.tabs.iter().filter(|t| !t.pinned) {
+            let group = (t.group != 0).then(|| s.group(t.group)).flatten();
+            if let Some(g) = group {
+                if !seen.contains(&g.id) {
+                    seen.push(g.id);
+                    rows.push(self.heading(g, p, cx));
+                }
+                if g.collapsed && !shown.contains(&t.id) {
+                    continue;
+                }
+            }
+            rows.push(self.row(t, shown.contains(&t.id), group, p, cx));
+        }
+        div()
+            .w(px(self.settings.side_width as f32))
+            .flex_none()
+            .h_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(ground)
+            // Beside a card there is no line: the card's own edge is the boundary.
+            .when(!right && (over || !self.carded()), |d| d.border_r_1())
+            .when(right && (over || !self.carded()), |d| d.border_l_1())
+            .border_color(p.hairline)
+            .when(over, |d| d.shadow(vec![BoxShadow { color: p.shadow, offset: point(px(0.), px(0.)), blur_radius: px(32.), spread_radius: px(0.), inset: false }]))
+            .when_some(tint, |d, tint| d.child(div().absolute().top_0().left_0().size_full().bg(tint)))
+            .child(self.lights(px(52.), Some(p), cx))
+            .child(
+                div()
+                    .id("pins")
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .px(px(10.))
+                    .when(!pins.is_empty() || dragging, |d| d.pb(px(10.)))
+                    .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Pins, cx)))
+                    .when(pins.is_empty() && dragging, |d| {
+                        d.child(
+                            div()
+                                .id("pin-here")
+                                .w_full()
+                                .h(px(33.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_dashed()
+                                .border_color(p.faint)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(12.))
+                                .text_color(p.muted)
+                                .drag_over::<Dragged>(move |st, _, _, _| st.bg(pal.wash))
+                                .child("Drop here to pin"),
+                        )
+                    })
+                    .children(pins.iter().map(|t| {
+                        let (id, live) = (t.id, shown.contains(&t.id));
+                        let name: SharedString = t.name().into();
+                        div()
+                            .id(("pin", id))
+                            .size(px(33.))
+                            .rounded(px(8.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(if live { p.wash } else { p.frame })
+                            .text_color(if live { p.ink } else { p.muted })
+                            .font_weight(FontWeight::MEDIUM)
+                            .hover(|st| st.bg(p.wash))
+                            .child(mark(t.icon.clone(), &address::letter(&t.title, &t.url), 18., p, false))
+                            .on_drag(Dragged(id), move |_, _, _, cx| cx.new(|_| DragChip(name.clone(), pal)))
+                            .drag_over::<Dragged>(move |st, _, _, _| st.border_2().border_color(pal.muted))
+                            .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Before(id), cx)))
+                            .on_click(cx.listener(move |b, _, w, cx| b.select(id, w, cx)))
+                            .on_mouse_down(MouseButton::Right, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
+                                b.menu = Some((MenuFor::Tab(id), ev.position));
+                                cx.notify();
+                            }))
+                    })),
+            )
+            .child(
+                div()
+                    .id("rows")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::End, cx)))
+                    .children(rows)
+                    .when(!self.settings.hide_new_tab_row, |d| {
+                        d.child(
+                            div()
+                                .id("newtab")
+                                .h(px(28.))
+                                .mx(px(10.))
+                                .px(px(11.))
+                                .rounded(px(9.))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(10.))
+                                .text_color(p.faint)
+                                .hover(|st| st.bg(p.hover).text_color(p.muted))
+                                .drag_over::<Dragged>(move |st, _, _, _| st.bg(pal.wash))
+                                .child(icon("plus", 12.))
+                                .child("New tab")
+                                .on_click(cx.listener(|b, _, w, cx| b.new_tab_and_field(false, w, cx))),
+                        )
+                    })
+                    .child(div().id("rows-rest").flex_1().min_h(px(24.)).on_click(cx.listener(|b, ev: &ClickEvent, w, cx| {
+                        // A double-click below the tabs opens one, as in Search.
+                        if ev.click_count() == 2 {
+                            b.new_tab_and_field(false, w, cx)
+                        }
+                    }))),
+            )
+            .when_some(self.pill.clone(), |d, pill| {
+                d.child(
+                    div()
+                        .id("pill")
+                        .mx(px(10.))
+                        .mb(px(6.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(9.))
+                        .bg(p.frame)
+                        .text_color(p.muted)
+                        .text_size(px(12.))
+                        .truncate()
+                        .child(pill)
+                        .on_click(cx.listener(|b, _, w, cx| b.open_panel("downloads", w, cx))),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px(px(10.))
+                    .pt(px(8.))
+                    .pb(px(10.))
+                    .child(
+                        div()
+                            .id("door")
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover))
+                            .child(icon("settings", 15.))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("settings", w, cx))),
+                    )
+                    .when(self.spaces.len() > 1, |d| {
+                        d.child(div().ml(px(6.)).text_size(px(12.)).text_color(p.muted).child(s.name.clone()))
+                    })
+                    .child(div().flex_1())
+                    .children(self.ext_buttons(p, cx))
+                    .child(
+                        div()
+                            .id("ext-door")
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover))
+                            .child(icon("puzzle", 15.))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("extensions", w, cx))),
+                    ),
+            )
+            .when(!over, |d| {
+                d.child(
+                    div()
+                        .id("divider")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .when(!right, |d| d.right(px(-3.)))
+                        .when(right, |d| d.left(px(-3.)))
+                        .w(px(6.))
+                        .cursor_col_resize()
+                        .on_mouse_down(MouseButton::Left, cx.listener(|b, _, _, _| b.dragging = Some("side"))),
+                )
+            })
+    }
+
+    /// One tab's row: its mark, its title, and × on hover; dragged to move it.
+    fn row(&self, t: &Tab, live: bool, group: Option<&Group>, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let id = t.id;
+        let hover_group = SharedString::from(format!("row{id}"));
+        let name: SharedString = t.name().into();
+        let pal = *p;
+        let bar = group.filter(|g| g.colour != 0).map(|g| rgb(GROUP_COLOURS[g.colour].0));
+        div()
+            .id(("tab", id))
+            .group(hover_group.clone())
+            .relative()
+            .h(px(28.))
+            .mx(px(10.))
+            .pl(px(if group.is_some() { 19. } else { 11. }))
+            .pr(px(7.))
+            .rounded(px(9.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .when(live, |d| d.bg(p.wash))
+            .when(!live, |d| d.hover(|st| st.bg(p.hover)))
+            .when_some(bar, |d, c| d.child(div().absolute().left(px(6.)).top(px(7.)).bottom(px(7.)).w(px(3.)).rounded_full().bg(c)))
+            .child(mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live))
+            .child(div().flex_1().min_w_0().truncate().when(t.private, |d| d.italic()).child(t.name()))
+            .child(
+                div()
+                    .id(("x", id))
+                    .size(px(18.))
+                    .rounded(px(5.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(if live { p.muted } else { transparent_black() })
+                    .group_hover(hover_group, |st| st.text_color(p.muted))
+                    .hover(|st| st.bg(p.faint))
+                    .child(icon("close", 9.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |b, _, w, cx| b.close(id, w, cx))),
+            )
+            .on_drag(Dragged(id), move |_, _, _, cx| cx.new(|_| DragChip(name.clone(), pal)))
+            .drag_over::<Dragged>(move |st, _, _, _| st.border_t_2().border_color(pal.muted))
+            .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Before(id), cx)))
+            .on_click(cx.listener(move |b, _, w, cx| b.select(id, w, cx)))
+            .on_mouse_down(MouseButton::Middle, cx.listener(move |b, _, w, cx| b.close(id, w, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
+                b.menu = Some((MenuFor::Tab(id), ev.position));
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// A group's heading: its chevron, colour and name; a click folds it, a tab let go here joins it.
+    fn heading(&self, g: &Group, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let gid = g.id;
+        let pal = *p;
+        let renaming = self.renaming == Some(gid);
+        div()
+            .id(("group", gid))
+            .h(px(26.))
+            .mx(px(10.))
+            .px(px(8.))
+            .rounded(px(9.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(7.))
+            .text_size(px(12.))
+            .text_color(p.muted)
+            .font_weight(FontWeight::MEDIUM)
+            .hover(|st| st.bg(p.hover))
+            .child(icon(if g.collapsed { "right" } else { "down" }, 10.))
+            .child(div().size(px(8.)).rounded_full().bg(rgb(GROUP_COLOURS[g.colour].0)))
+            .when(renaming, |d| {
+                d.child(div().flex_1().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(Input::new(&self.rename).appearance(false).small()))
+            })
+            .when(!renaming, |d| d.child(div().flex_1().min_w_0().truncate().child(g.name.clone())))
+            .drag_over::<Dragged>(move |st, _, _, _| st.bg(pal.wash))
+            .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Heading(gid), cx)))
+            .on_click(cx.listener(move |b, _, _, cx| {
+                if b.renaming != Some(gid) {
+                    b.toggle_group(gid, cx)
+                }
+            }))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
+                b.menu = Some((MenuFor::Group(gid), ev.position));
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// Back, forward and reload: three doors beside the lights (Search's helm).
+    fn helm(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        [("back", keys::Cmd::Back), ("forward", keys::Cmd::Forward), ("reload", keys::Cmd::Reload)]
+            .into_iter()
+            .map(|(name, cmd)| {
+                div()
+                    .id(name)
+                    .size(px(26.))
+                    .flex_none()
+                    .rounded(px(7.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(p.muted)
+                    .hover(|st| st.bg(p.hover).text_color(p.ink))
+                    .child(icon(name, 16.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |b, _, w, cx| {
+                        b.run(cmd, w, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// The window's three lights, in a band that moves the window; `helm` adds back,
+    /// forward and reload after them, as the column has them.
+    fn lights(&self, height: Pixels, helm: Option<&Pal>, cx: &mut Context<Self>) -> impl IntoElement {
+        let doors = helm.map(|p| self.helm(p, cx)).unwrap_or_default();
+        div()
+            .id("lights")
+            .h(height)
+            .flex_none()
+            .flex()
+            .items_center()
+            .px(px(16.))
+            .gap(px(8.))
+            .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
+                if ev.click_count == 2 {
+                    window.zoom_window()
+                } else {
+                    window.start_window_move()
+                }
+            })
+            .children(LIGHTS.iter().filter(|_| !keys::MAC).map(|(colour, what)| {
+                let what = *what;
+                div()
+                    .id(what)
+                    .size(px(12.))
+                    .rounded_full()
+                    .bg(rgb(*colour))
+                    .hover(|st| st.opacity(0.8))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |b, _, window, cx| {
+                        cx.stop_propagation();
+                        match what {
+                            "close" => b.quit(cx),
+                            "min" => window.minimize_window(),
+                            _ => window.zoom_window(),
+                        }
+                    }))
+            }))
+            .when(!doors.is_empty(), |d| {
+                // The Mac draws its own lights here; the doors keep clear of them either way.
+                d.child(div().flex().gap(px(4.)).ml(px(if keys::MAC { 64. } else { 11. })).children(doors))
+            })
+    }
+
+    // ---- tabs across the top ----
+
+    fn strip(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.shown();
+        let glass = self.settings.glass;
+        let (ground, tint) = self.chrome_ground(p, false);
+        let ground = if glass || self.wall_behind() { ground } else { p.frame };
+        let p = &if glass { on_glass(*p, self.dark()) } else { *p };
+        let pal = *p;
+        let tabs: Vec<_> = self.order().into_iter().filter_map(|id| self.tab(id)).collect();
+        div()
+            .id("strip")
+            .h(px(40.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .pr(px(8.))
+            .gap(px(2.))
+            .relative()
+            .bg(ground)
+            .border_b_1()
+            .border_color(p.hairline)
+            .when_some(tint, |d, tint| d.child(div().absolute().top_0().left_0().size_full().bg(tint)))
+            .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::End, cx)))
+            .child(self.lights(px(40.), None, cx))
+            .children(tabs.iter().map(|t| {
+                let (id, live) = (t.id, shown.contains(&t.id));
+                let name: SharedString = t.name().into();
+                let bar = self.cur().group(t.group).filter(|g| g.colour != 0).map(|g| rgb(GROUP_COLOURS[g.colour].0));
+                div()
+                    .id(("chip", id))
+                    .h(px(28.))
+                    .when(!t.pinned, |d| d.w(px(186.)))
+                    .when_some(bar, |d, c| d.border_b_2().border_color(c))
+                    .on_drag(Dragged(id), move |_, _, _, cx| cx.new(|_| DragChip(name.clone(), pal)))
+                    .drag_over::<Dragged>(move |st, _, _, _| st.border_l_2().border_color(pal.muted))
+                    .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Before(id), cx)))
+                    .px(px(10.))
+                    .rounded(px(9.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(live, |d| d.bg(p.ground))
+                    .when(!live, |d| d.hover(|st| st.bg(p.hover)))
+                    .child(mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live))
+                    .when(!t.pinned, |d| d.child(div().flex_1().min_w_0().truncate().child(t.name())))
+                    .on_click(cx.listener(move |b, _, w, cx| b.select(id, w, cx)))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |b, _, w, cx| b.close(id, w, cx)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
+                        b.menu = Some((MenuFor::Tab(id), ev.position));
+                        cx.notify();
+                    }))
+            }))
+            .children(self.ext_buttons(p, cx))
+            .child(
+                div()
+                    .id("plus")
+                    .size(px(28.))
+                    .rounded(px(9.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(p.muted)
+                    .hover(|st| st.bg(p.hover))
+                    .child(icon("plus", 13.))
+                    .on_click(cx.listener(|b, _, w, cx| b.new_tab_and_field(false, w, cx))),
+            )
+            .child(div().id("strip-rest").flex_1().h_full().on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
+                if ev.click_count == 2 {
+                    window.zoom_window()
+                } else {
+                    window.start_window_move()
+                }
+            }))
+            .children(self.helm(p, cx))
+    }
+
+    // ---- the page and what lies over it ----
+
+    fn stage(&self, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = self.cur();
+        let page: AnyElement = match s.split {
+            Some((l, r)) => div()
+                .size_full()
+                .flex()
+                .flex_row()
+                .child(div().h_full().w(relative(s.ratio)).child(self.half(l, p, cx)))
+                .child(
+                    div()
+                        .id("split-divider")
+                        .h_full()
+                        .w(px(5.))
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .cursor_col_resize()
+                        .child(div().w(px(1.)).h_full().bg(p.hairline))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|b, _, _, _| b.dragging = Some("split"))),
+                )
+                .child(div().h_full().flex_1().child(self.half(r, p, cx)))
+                .into_any_element(),
+            None => self.half(s.active, p, cx),
+        };
+        let peek = self.peek.as_ref().and_then(|pk| pk.tab.view.clone());
+        div()
+            .id("stage")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .relative()
+            .when(!self.wall_behind(), |d| {
+                // Behind a page, its own ground, so the card's corners match it.
+                let own = s.split.is_none().then(|| self.tab(s.active).filter(|t| t.view.is_some()).and_then(|t| t.bg)).flatten();
+                d.bg(own.map_or(p.ground, Hsla::from))
+            })
+            .when(self.carded(), |d| {
+                let edge = if self.dark() { hsla(0., 0., 1., 0.08) } else { hsla(0., 0., 0., 0.08) };
+                d.rounded(px(10.)).border_1().border_color(edge).shadow(vec![BoxShadow {
+                    color: hsla(0., 0., 0., if self.dark() { 0.35 } else { 0.07 }),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(6.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+            })
+            .child(page)
+            // A web page can't be clipped to the card's corners, so four small pieces of
+            // the frame are laid over them. Not on glass, where the frame isn't one colour.
+            .when(self.carded() && !self.settings.glass && !self.wall_behind(), |d| d.children(corners(p.frame)))
+            // The peek's page lies over this one's (a native page over a native page);
+            // its bar is an overlay, drawn above both.
+            .when_some(peek, |d, v| {
+                d.child(div().absolute().top(px(52.)).left(px(28.)).right(px(28.)).bottom(px(28.)).child(v))
+                    .child(deferred(self.peek_bar(p, cx)).with_priority(1))
+            })
+            .when_some(self.exts.popup.as_ref().map(|pp| (pp.view.clone(), pp.size, pp.ext.clone())), |d, (v, (w, h), id)| {
+                // An extension's popup: its page over this one, its bar an overlay above both.
+                let right = self.settings.layout == "top" || self.settings.side_position == "right";
+                let top = self.settings.layout == "top";
+                let place = |d: Div| {
+                    let d = if right { d.right(px(12.)) } else { d.left(px(12.)) };
+                    if top { d.top(px(42.)) } else { d.bottom(px(12.)) }
+                };
+                let name = self.exts.get(&id).map(|e| e.info.name.clone()).unwrap_or_default();
+                let bar = div()
+                    .absolute()
+                    .w(px(w))
+                    .h(px(30.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .bg(p.ground)
+                    .border_1()
+                    .border_color(p.hairline)
+                    .rounded_t(px(10.))
+                    .text_size(px(12.))
+                    .child(div().flex_1().truncate().text_color(p.muted).child(name))
+                    .child(glyph("popup-x", "close", p, cx, |b, _, cx| crate::ext::close_popup(b, cx)));
+                let bar = if right { bar.right(px(12.)) } else { bar.left(px(12.)) };
+                let bar = if top { bar.top(px(12.)) } else { bar.bottom(px(12. + h)) };
+                d.child(place(div().absolute().w(px(w)).h(px(h))).child(v)).child(deferred(bar).with_priority(2))
+            })
+            .when(self.field_open, |d| d.child(deferred(self.field_card(p, cx)).with_priority(1)))
+            .when(self.panel.is_some(), |d| d.child(deferred(self.panel_card(p, window, cx)).with_priority(1)))
+            .when(self.find_open, |d| d.child(deferred(self.find_bar(p, cx)).with_priority(1)))
+            .when(self.offer.is_some(), |d| d.child(deferred(self.offer_bar(p, cx)).with_priority(2)))
+            .when(self.menu.is_some(), |d| d.child(deferred(self.menu_card(p, cx)).with_priority(3)))
+    }
+
+    /// One tab's half of the stage: its page, or the background (and the Home tiles) when it has none.
+    fn half(&self, id: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let floating = self.floating.as_ref().map(|f| f.0) == Some(id);
+        match self.view(id) {
+            Some(v) if !floating => v.into_any_element(),
+            _ => {
+                let blank = self.tab(id).map_or(true, |t| t.url.is_empty());
+                let ground = if self.wall_behind() { div().size_full() } else { self.wall(p) };
+                ground.relative().when(blank && self.settings.tiles, |d| d.child(self.tiles_row(p, cx))).into_any_element()
+            }
+        }
+    }
+
+    /// The background behind a blank tab: nothing, a colour, a gradient or a picture, at its strength.
+    fn wall(&self, p: &Pal) -> Div {
+        let v = self.settings.wall_value.trim();
+        let base = div().size_full().relative().bg(p.ground);
+        let painted = match self.settings.wall.as_str() {
+            "colour" => base.bg(colour(v).unwrap_or(p.ground)),
+            "gradient" => {
+                let (a, b) = gradient(v);
+                base.bg(linear_gradient(160., linear_color_stop(rgb(a), 0.), linear_color_stop(rgb(b), 1.)))
+            }
+            "picture" if !v.is_empty() => {
+                base.child(img(std::path::PathBuf::from(v)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover))
+            }
+            _ => return base,
+        };
+        let fade = 1. - self.settings.wall_strength.clamp(0., 1.);
+        painted.when(fade > 0.01, |d| d.child(div().absolute().top_0().left_0().size_full().bg(Hsla { a: fade, ..p.ground })))
+    }
+
+    /// The Home tiles under where the field sits: open, × to hide, drag onto another to move, + to add.
+    fn tiles_row(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = *p;
+        let chip = |id: ElementId| {
+            div()
+                .id(id)
+                .h(px(28.))
+                .px(px(10.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .bg(pal.ground)
+                .border_1()
+                .border_color(pal.hairline)
+                .text_size(px(12.))
+                .text_color(pal.muted)
+        };
+        let tiles: Vec<AnyElement> = self
+            .tiles()
+            .into_iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let (url, gone, here) = (b.url.clone(), b.url.clone(), b.url.clone());
+                let name = if b.title.trim().is_empty() { address::bare(&b.url) } else { b.title.trim().to_string() };
+                let favicon = self.tabs_all().find(|t| address::host(&t.url) == address::host(&b.url)).and_then(|t| t.icon.clone());
+                let hover = SharedString::from(format!("tile{i}"));
+                let label: SharedString = name.clone().into();
+                chip(("tile", i).into())
+                    .group(hover.clone())
+                    .hover(|st| st.text_color(pal.ink))
+                    .child(mark(favicon, &address::letter(&name, &b.url), 14., p, false))
+                    .child(div().max_w(px(140.)).truncate().child(name))
+                    .child(
+                        div()
+                            .id(("tile-x", i))
+                            .text_color(transparent_black())
+                            .group_hover(hover, |st| st.text_color(pal.muted))
+                            .hover(|st| st.text_color(pal.ink))
+                            .child(icon("close", 8.))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |b, _, _, cx| b.remove_tile(&gone, cx))),
+                    )
+                    .on_drag(DraggedTile(url.clone()), move |_, _, _, cx| cx.new(|_| DragChip(label.clone(), pal)))
+                    .drag_over::<DraggedTile>(move |st, _, _, _| st.border_color(pal.muted))
+                    .on_drop(cx.listener(move |b, d: &DraggedTile, _, cx| b.move_tile(&d.0, &here, cx)))
+                    .on_click(cx.listener(move |b, _, w, cx| {
+                        let id = b.active();
+                        b.close_field(cx);
+                        b.load(id, &url, w, cx)
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let plus = if self.adding_tile {
+            chip("tile-add".into()).w(px(220.)).child(Input::new(&self.tile).appearance(false).small()).into_any_element()
+        } else {
+            chip("tile-plus".into())
+                .hover(|st| st.text_color(pal.ink))
+                .child(icon("plus", 11.))
+                .on_click(cx.listener(|b, _, w, cx| {
+                    b.close_field(cx);
+                    b.adding_tile = true;
+                    b.tile.update(cx, |s, cx| s.focus(w, cx));
+                    // The entry keeps the keys: the browser doesn't take them back next frame.
+                    b.refocus = false;
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        div().absolute().top(px(170.)).left_0().right_0().flex().justify_center().child(
+            div().w(px(560.)).flex().flex_wrap().justify_center().gap(px(6.)).children(tiles).child(plus),
+        )
+    }
+
+    /// The bar over a peek: the page's host, Open as Tab, and ×.
+    fn peek_bar(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let host = self.peek.as_ref().map(|pk| address::host(&pk.tab.url)).unwrap_or_default();
+        div()
+            .absolute()
+            .top(px(12.))
+            .left(px(28.))
+            .right(px(28.))
+            .h(px(40.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .bg(p.ground)
+            .border_1()
+            .border_color(p.hairline)
+            .rounded_t(px(12.))
+            .child(div().flex_1().truncate().text_color(p.muted).child(host.trim_start_matches("www.").to_string()))
+            .child(button("peek-keep", "Open as Tab", p, cx, |b, w, cx| b.keep_peek(w, cx)))
+            .child(glyph("peek-x", "close", p, cx, |b, _, cx| b.close_peek(cx)))
+    }
+
+    fn card(&self, p: &Pal) -> Div {
+        div()
+            .bg(p.ground)
+            .text_color(p.ink)
+            .border_1()
+            .border_color(p.hairline)
+            .rounded(px(12.))
+            .p(px(8.))
+            .shadow(vec![BoxShadow {
+                color: p.shadow,
+                offset: point(px(0.), px(16.)),
+                blur_radius: px(48.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+    }
+
+    fn field_card(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let url = self.tab(self.active()).map(|t| t.url.clone()).unwrap_or_default();
+        let on_page = self.mode == Mode::Address && !url.is_empty() && self.typed == address::editable(&url);
+        let engine = address::engine_name(&self.settings.engine, &self.settings.custom_engine);
+        let words = self.typed.trim().to_string();
+        div().absolute().top(px(96.)).left_0().right_0().flex().justify_center().child(
+            self.card(p)
+                .id("field")
+                .w(px(560.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .on_mouse_down_out(cx.listener(|b, _, _, cx| b.close_field(cx)))
+                .child(div().h(px(40.)).px(px(4.)).flex().items_center().text_size(px(17.)).child(Input::new(&self.field).appearance(false)))
+                .when(on_page, |d| d.child(self.site(p, &url, cx)))
+                .children(self.hits.iter().enumerate().map(|(i, h)| {
+                    let sub = match h.kind {
+                        Kind::Tab(_) => format!("Open tab · {}", address::bare(&h.url)),
+                        Kind::Bookmark => format!("Bookmark · {}", address::bare(&h.url)),
+                        Kind::History => address::bare(&h.url),
+                    };
+                    let title = if h.title.is_empty() { sub.clone() } else { h.title.clone() };
+                    hit_row(i, &title, &sub, self.hit == Some(i), p, cx)
+                }))
+                .when(self.mode == Mode::Address && !words.is_empty() && !on_page, |d| {
+                    let i = self.hits.len();
+                    let row = match address::keyword(&self.typed, &self.settings.keywords) {
+                        Some((k, _)) => format!("Search {} for “{}”", address::keyword_name(&k.template), self.typed.split_once(' ').map_or("", |x| x.1).trim()),
+                        None => format!("Search {engine} for “{words}”"),
+                    };
+                    d.child(hit_row(i, &row, "", self.hit == Some(i), p, cx))
+                }),
+        )
+    }
+
+    /// The site's switches, under its address.
+    fn site(&self, p: &Pal, url: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let host = address::host(url);
+        let s = &self.settings;
+        let private = self.tab(self.active()).map_or(false, |t| t.private);
+        let hidden = self.hidden.get(&host).map_or(0, |h| h.len());
+        let marked = self.bookmarks.iter().any(|b| b.url == url);
+        let h = host.clone();
+        let shield = switch_row("shield", "Block ads and trackers", s.shield && !web::paused(&s.shield_paused, &host), p, cx, move |b, _, cx| {
+            let off = !web::paused(&b.settings.shield_paused, &h);
+            web::set_site(&mut b.settings.shield_paused, &h, off);
+            web::tune_all(b);
+            if let Some(h) = b.tab(b.active()).and_then(|t| t.handle.clone()) {
+                let _ = h.raw().reload();
+            }
+            b.save_soon(cx);
+        });
+        let h = host.clone();
+        let dusk = switch_row("dusk", "Darken this site", !web::paused(&s.dusk_off, &host), p, cx, move |b, _, cx| {
+            let off = !web::paused(&b.settings.dusk_off, &h);
+            web::set_site(&mut b.settings.dusk_off, &h, off);
+            web::dusk_all(b);
+            b.save_soon(cx);
+        });
+        let h = host.clone();
+        let awake = switch_row("awake", "Keep this site awake", web::paused(&s.awake_sites, &host), p, cx, move |b, _, cx| {
+            let on = !web::paused(&b.settings.awake_sites, &h);
+            web::set_site(&mut b.settings.awake_sites, &h, on);
+            b.save_soon(cx);
+        });
+        div()
+            .px(px(10.))
+            .pb(px(6.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child(format!("{}{}", host.trim_start_matches("www."), if private { " · private tab" } else { "" })),
+            )
+            .child(shield)
+            .when(s.dusk, |d| d.child(dusk))
+            .when(s.keep_awake, |d| d.child(awake))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .pt(px(4.))
+                    .child(button("mark", if marked { "Bookmarked" } else { "Bookmark" }, p, cx, |b, _, cx| {
+                        b.toggle_bookmark(b.active(), cx)
+                    }))
+                    .child(button("reader", "Reading mode", p, cx, |b, _, cx| {
+                        b.close_field(cx);
+                        web::read(b, cx);
+                    }))
+                    .child(button(
+                        "hide",
+                        &if hidden > 0 { format!("Hidden here: {hidden}") } else { "Hide something".into() },
+                        p,
+                        cx,
+                        move |b, w, cx| {
+                            b.close_field(cx);
+                            if hidden > 0 {
+                                b.open_panel("hidden", w, cx)
+                            } else {
+                                web::pick(b, cx)
+                            }
+                        },
+                    )),
+            )
+    }
+
+    fn find_bar(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .top(px(10.))
+            .right(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .bg(p.ground)
+            .border_1()
+            .border_color(p.hairline)
+            .rounded(px(10.))
+            .px(px(6.))
+            .py(px(4.))
+            .child(div().w(px(220.)).child(Input::new(&self.find).appearance(false)))
+            .child(div().text_size(px(12.)).text_color(p.muted).mx(px(6.)).child(self.find_count.clone()))
+            .child(glyph("find-prev", "up", p, cx, |b, _, cx| web::find_step(b, false, cx)))
+            .child(glyph("find-next", "down", p, cx, |b, _, cx| web::find_step(b, true, cx)))
+            .child(glyph("find-done", "close", p, cx, |b, _, cx| b.close_find(cx)))
+    }
+
+    fn offer_bar(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let offer = self.offer.as_ref().unwrap();
+        let yes = offer.yes.clone();
+        div().absolute().bottom(px(12.)).left_0().right_0().flex().justify_center().child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .bg(p.ground)
+                .border_1()
+                .border_color(p.hairline)
+                .rounded(px(10.))
+                .px(px(12.))
+                .py(px(8.))
+                .child(offer.text.clone())
+                .when_some(yes, |d, (label, act)| {
+                    d.child(button("offer-yes", &label, p, cx, move |b, w, cx| {
+                        b.offer = None;
+                        act(b, w, cx);
+                        cx.notify();
+                    }))
+                    .child(button("offer-no", "Not now", p, cx, |b, _, cx| {
+                        b.offer = None;
+                        cx.notify();
+                    }))
+                }),
+        )
+    }
+
+    fn menu_card(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        type Act = Rc<dyn Fn(&mut Browser, &mut Window, &mut Context<Browser>)>;
+        let (what, at) = self.menu.unwrap();
+        let act = |f: Act| f;
+        let mut items: Vec<(String, Act)> = vec![];
+        let mut colours: Option<(u64, usize)> = None;
+        match what {
+            MenuFor::Tab(id) => {
+                let Some(t) = self.tab(id) else { return div().into_any_element() };
+                let (pinned, grouped, private, web) = (t.pinned, t.group != 0, t.private, t.url.starts_with("http"));
+                let translated = t.original.is_some();
+                let url = t.url.clone();
+                let title = t.title.clone();
+                items.push((if pinned { "Unpin" } else { "Pin" }.into(), act(Rc::new(move |b, _, cx| b.toggle_pin(id, cx)))));
+                if grouped {
+                    items.push(("Remove from Group".into(), act(Rc::new(move |b, _, cx| b.remove_from_group(id, cx)))));
+                } else if !pinned && !private {
+                    items.push(("Add to New Group".into(), act(Rc::new(move |b, w, cx| b.add_to_new_group(id, w, cx)))));
+                }
+                if translated {
+                    items.push(("Show Original".into(), act(Rc::new(move |b, w, cx| b.translate(id, w, cx)))));
+                } else if web {
+                    items.push(("Translate Page (Google)".into(), act(Rc::new(move |b, w, cx| b.translate(id, w, cx)))));
+                }
+                if web && !private && !self.tiles().iter().any(|b| b.url == url) {
+                    items.push(("Add to Home Tiles".into(), act(Rc::new(move |b, _, cx| b.add_tile(&url, &title, cx)))));
+                }
+                items.push(("Duplicate".into(), act(Rc::new(move |b, w, cx| b.duplicate(id, w, cx)))));
+                items.push(("Copy Address".into(), act(Rc::new(move |b, _, cx| b.copy_address(id, cx)))));
+                items.push(("Bookmark".into(), act(Rc::new(move |b, _, cx| b.toggle_bookmark(id, cx)))));
+                items.push(("Close Other Tabs".into(), act(Rc::new(move |b, w, cx| b.close_others(id, w, cx)))));
+                items.push(("Close".into(), act(Rc::new(move |b, w, cx| b.close(id, w, cx)))));
+            }
+            MenuFor::Group(g) => {
+                let Some(group) = self.spaces.iter().find_map(|s| s.group(g)) else { return div().into_any_element() };
+                colours = Some((g, group.colour));
+                items.push(("New Tab in Group".into(), act(Rc::new(move |b, w, cx| b.new_tab_in_group(g, w, cx)))));
+                items.push(("Rename Group".into(), act(Rc::new(move |b, w, cx| b.start_rename(g, w, cx)))));
+                let fold = if group.collapsed { "Expand Group" } else { "Collapse Group" };
+                items.push((fold.into(), act(Rc::new(move |b, _, cx| b.toggle_group(g, cx)))));
+                items.push(("Ungroup Tabs".into(), act(Rc::new(move |b, _, cx| b.ungroup(g, cx)))));
+                items.push(("Close Group".into(), act(Rc::new(move |b, w, cx| b.close_group(g, w, cx)))));
+            }
+        }
+        anchored()
+            .position(at)
+            .snap_to_window()
+            .child(
+                self.card(p)
+                    .id("menu")
+                    .w(px(210.))
+                    .p(px(4.))
+                    .on_mouse_down_out(cx.listener(|b, _, _, cx| {
+                        b.menu = None;
+                        cx.notify();
+                    }))
+                    .when_some(colours, |d, (g, now)| {
+                        // Colour…: Search's six, the first being none.
+                        d.child(div().flex().gap(px(6.)).px(px(10.)).py(px(6.)).children(GROUP_COLOURS.iter().enumerate().map(|(i, (c, name))| {
+                            div()
+                                .size(px(16.))
+                                .rounded_full()
+                                .bg(rgb(*c))
+                                .when(i == now, |d| d.border_2().border_color(p.ink))
+                                .hover(|st| st.opacity(0.8))
+                                .id(SharedString::from(*name))
+                                .on_click(cx.listener(move |b, _, _, cx| {
+                                    b.menu = None;
+                                    b.colour_group(g, i, cx);
+                                }))
+                        })))
+                    })
+                    .children(items.into_iter().enumerate().map(|(i, (label, act))| {
+                        div()
+                            .id(("menu-item", i))
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(7.))
+                            .hover(|st| st.bg(p.wash))
+                            .child(label)
+                            .on_click(cx.listener(move |b, _, w, cx| {
+                                b.menu = None;
+                                act(b, w, cx);
+                                cx.notify();
+                            }))
+                    })),
+            )
+            .into_any_element()
+    }
+
+    // ---- the panels ----
+
+    fn panel_card(&self, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let which = self.panel.clone().unwrap_or_default();
+        let q = self.query.read(cx).value().to_string();
+        let host = self.tab(self.active()).map(|t| address::host(&t.url)).unwrap_or_default();
+        let title = match which.as_str() {
+            "history" => "History".to_string(),
+            "bookmarks" => "Bookmarks".into(),
+            "downloads" => "Downloads".into(),
+            "passwords" => "Passwords".into(),
+            "hidden" => format!("Hidden on {}", host.trim_start_matches("www.")),
+            "extensions" => "Extensions".into(),
+            _ => "Settings".into(),
+        };
+        let body: Vec<AnyElement> = match which.as_str() {
+            "history" => self.history_rows(&q, p, cx),
+            "bookmarks" => self.bookmark_rows(&q, p, cx),
+            "downloads" => self.download_rows(&q, p, cx),
+            "passwords" => self.password_rows(&q, p, cx),
+            "hidden" => self.hidden_rows(&q, &host, p, cx),
+            "extensions" => self.extension_rows(p, cx),
+            _ => self.settings_rows(p, window, cx),
+        };
+        let searchable = which != "settings" && which != "extensions";
+        div().absolute().top(px(64.)).left_0().right_0().flex().justify_center().child(
+            self.card(p)
+                .id("panel")
+                .w(px(620.))
+                .h(px(520.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px(px(10.))
+                        .py(px(4.))
+                        .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(glyph("panel-x", "close", p, cx, |b, _, cx| b.close_panel(cx))),
+                )
+                .when(searchable, |d| {
+                    d.child(div().px(px(4.)).h(px(34.)).flex().items_center().child(Input::new(&self.query).appearance(false)))
+                })
+                .child(div().id("panel-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().children(body))
+                .children(self.panel_foot(&which, &host, p, cx)),
+        )
+    }
+
+    fn panel_foot(&self, which: &str, host: &str, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match which {
+            "history" => Some(
+                div()
+                    .flex()
+                    .p(px(6.))
+                    .child(button("clear-history", "Clear History", p, cx, |b, _, cx| {
+                        b.history.clear();
+                        b.save_soon(cx);
+                        b.close_panel(cx);
+                        b.note("History cleared", cx);
+                    }))
+                    .into_any_element(),
+            ),
+            "bookmarks" => Some(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .p(px(6.))
+                    .children(store::chrome_bookmarks().into_iter().filter(|(_, m)| !m.is_empty()).map(|(name, marks)| {
+                        let label = format!("Bring in from {name} ({})", marks.len());
+                        let id = SharedString::from(format!("import-{name}"));
+                        div()
+                            .id(id)
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(8.))
+                            .bg(p.wash)
+                            .hover(|st| st.bg(p.faint))
+                            .child(label)
+                            .on_click(cx.listener(move |b, _, _, cx| {
+                                let mut added = 0;
+                                for m in &marks {
+                                    if !b.bookmarks.iter().any(|x| x.url == m.url) {
+                                        let mut m = m.clone();
+                                        m.folder = if m.folder.is_empty() { name.clone() } else { format!("{name}/{}", m.folder) };
+                                        b.bookmarks.push(m);
+                                        added += 1;
+                                    }
+                                }
+                                b.save_soon(cx);
+                                b.close_panel(cx);
+                                b.note(&format!("Brought in {added} bookmarks from {name}"), cx);
+                            }))
+                    }))
+                    .into_any_element(),
+            ),
+            "hidden" => {
+                let h = host.to_string();
+                Some(
+                    div()
+                        .flex()
+                        .p(px(6.))
+                        .child(button("show-all", "Show Everything Here", p, cx, move |b, _, cx| {
+                            web::show_hidden(b, &h, None, cx);
+                            b.close_panel(cx);
+                        }))
+                        .into_any_element(),
+                )
+            }
+            "extensions" => {
+                let input = |key: &str| self.inputs.iter().find(|(k, _)| k == key).map(|(_, i)| i.clone());
+                let (Some(store), Some(folder)) = (input("ext_store"), input("ext_folder")) else { return None };
+                let busy = !self.exts.busy.is_empty();
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .items_center()
+                                .child(div().flex_1().child(Input::new(&store)))
+                                .child(button("ext-add", if busy { "Adding…" } else { "Add" }, p, cx, |b, _, cx| {
+                                    let typed = b.inputs.iter().find(|(k, _)| k == "ext_store").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                                    crate::ext::add_from_store(b, &typed, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .items_center()
+                                .child(div().flex_1().child(Input::new(&folder)))
+                                .child(button("ext-load", "Load", p, cx, |b, w, cx| {
+                                    let typed = b.inputs.iter().find(|(k, _)| k == "ext_folder").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                                    crate::ext::add_folder(b, &typed, w, cx);
+                                })),
+                        )
+                        .into_any_element(),
+                )
+            }
+            "passwords" => Some(
+                div()
+                    .p(px(6.))
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child("Kept in your desktop keyring. Search offers to save a sign-in once the page moves on.")
+                    .into_any_element(),
+            ),
+            _ => None,
+        }
+    }
+
+    fn history_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.history
+            .iter()
+            .filter(|v| matches(q, &format!("{} {}", v.title, v.url)))
+            .take(300)
+            .enumerate()
+            .map(|(i, v)| {
+                let url = v.url.clone();
+                list_row(("h", i), if v.title.is_empty() { &v.url } else { &v.title }, &format!("{} · {}", address::bare(&v.url), ago(v.last)), vec![], p, cx, move |b, w, cx| go_to(b, &url, w, cx))
+            })
+            .collect()
+    }
+
+    fn bookmark_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.bookmarks
+            .iter()
+            .filter(|b| matches(q, &format!("{} {} {}", b.title, b.url, b.folder)))
+            .enumerate()
+            .map(|(i, bm)| {
+                let (url, gone) = (bm.url.clone(), bm.url.clone());
+                let sub = if bm.folder.is_empty() { address::bare(&bm.url) } else { format!("{} · {}", bm.folder, address::bare(&bm.url)) };
+                let del = button(("del-b", i), "Delete", p, cx, move |b, _, cx| {
+                    b.bookmarks.retain(|m| m.url != gone);
+                    b.save_soon(cx);
+                    cx.notify();
+                });
+                list_row(("b", i), if bm.title.is_empty() { &bm.url } else { &bm.title }, &sub, vec![del.into_any_element()], p, cx, move |b, w, cx| go_to(b, &url, w, cx))
+            })
+            .collect()
+    }
+
+    fn download_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.downloads
+            .iter()
+            .rev()
+            .filter(|d| matches(q, &d.path))
+            .enumerate()
+            .map(|(i, d)| {
+                let name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let (file, dir) = (d.path.clone(), std::path::Path::new(&d.path).parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default());
+                let show = button(("show-d", i), "Show in Folder", p, cx, move |_, _, cx| cx.open_url(&format!("file://{dir}")));
+                list_row(("d", i), &name, &format!("{} · {}", if d.done { "Done" } else { "Stopped" }, address::host(&d.url)), vec![show.into_any_element()], p, cx, move |_, _, cx| cx.open_url(&format!("file://{file}")))
+            })
+            .collect()
+    }
+
+    fn password_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        crate::vault::accounts()
+            .into_iter()
+            .filter(|a| matches(q, &format!("{} {}", a.host, a.user)))
+            .enumerate()
+            .map(|(i, a)| {
+                let (h1, u1, h2, u2) = (a.host.clone(), a.user.clone(), a.host.clone(), a.user.clone());
+                let copy = button(("copy-p", i), "Copy Password", p, cx, move |b, _, cx| crate::vault::copy(b, &h1, &u1, cx));
+                let del = button(("del-p", i), "Delete", p, cx, move |_, _, cx| {
+                    crate::vault::forget(&h2, &u2);
+                    cx.notify();
+                });
+                list_row(("p", i), &format!("{} · {}", a.host.trim_start_matches("www."), a.user), "", vec![copy.into_any_element(), del.into_any_element()], p, cx, |_, _, _| {})
+            })
+            .collect()
+    }
+
+    /// Pinned extensions' buttons: their icon (or letter) and badge; a click opens the popup.
+    fn ext_buttons(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.exts
+            .list
+            .iter()
+            .filter(|e| e.info.enabled && e.info.pinned)
+            .enumerate()
+            .map(|(i, e)| {
+                let id = e.info.id.clone();
+                let open = self.exts.popup.as_ref().map_or(false, |pp| pp.ext == id);
+                div()
+                    .id(("ext", i))
+                    .relative()
+                    .size(px(26.))
+                    .rounded(px(7.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(open, |d| d.bg(p.wash))
+                    .hover(|st| st.bg(p.hover))
+                    .child(mark(e.icon.clone(), &address::letter(&e.info.name, ""), 16., p, false))
+                    .when(!e.badge.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(-2.))
+                                .right(px(-3.))
+                                .px(px(3.))
+                                .rounded(px(4.))
+                                .bg(rgb(0xd93025))
+                                .text_color(white())
+                                .text_size(px(8.5))
+                                .font_weight(FontWeight::BOLD)
+                                .child(e.badge.chars().take(4).collect::<String>()),
+                        )
+                    })
+                    .on_click(cx.listener(move |b, _, w, cx| crate::ext::click(b, &id, w, cx)))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn extension_rows(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = self
+            .exts
+            .list
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let (id1, id2, id3, id4, id5) = (e.info.id.clone(), e.info.id.clone(), e.info.id.clone(), e.info.id.clone(), e.info.id.clone());
+                let on = e.info.enabled;
+                let options = e.manifest["options_ui"]["page"].is_string() || e.manifest["options_page"].is_string();
+                let from = if e.info.from_store { "Chrome Web Store" } else { "a folder" };
+                let mut buttons = vec![
+                    button(("ext-on", i), if on { "Turn Off" } else { "Turn On" }, p, cx, move |b, w, cx| crate::ext::set_enabled(b, &id1, !on, w, cx)).into_any_element(),
+                    button(("ext-pin", i), if e.info.pinned { "Unpin" } else { "Pin" }, p, cx, move |b, _, cx| crate::ext::set_pinned(b, &id2, cx)).into_any_element(),
+                ];
+                if on && !e.popup.is_empty() {
+                    buttons.insert(0, button(("ext-open", i), "Open", p, cx, move |b, w, cx| {
+                        b.close_panel(cx);
+                        crate::ext::click(b, &id3, w, cx)
+                    }).into_any_element());
+                }
+                if on && options {
+                    buttons.push(button(("ext-options", i), "Options", p, cx, move |b, w, cx| {
+                        b.close_panel(cx);
+                        let packet = format!(r#"{{"token":"{}","ext":"{}","op":"runtime.options","n":0}}"#, b.exts.token, id4);
+                        crate::ext::message(b, crate::ext::Ctx::Popup(id4.clone()), &packet, w, cx);
+                    }).into_any_element());
+                }
+                buttons.push(button(("ext-remove", i), "Remove", p, cx, move |b, _, cx| crate::ext::remove(b, &id5, true, cx)).into_any_element());
+                let title = format!("{}  {}", e.info.name, e.info.version);
+                let sub = format!("From {from}{}", if on { "" } else { " · off" });
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(10.))
+                    .child(mark(e.icon.clone(), &address::letter(&e.info.name, ""), 16., p, false))
+                    .child(div().flex_1().min_w_0().child(list_row(("ext-row", i), &title, &sub, buttons, p, cx, |_, _, _| {})))
+                    .into_any_element()
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(div().px(px(10.)).py(px(8.)).text_color(p.muted).child("No extensions yet. Paste a Chrome Web Store link below, or load an unpacked extension's folder.").into_any_element());
+        }
+        rows.push(
+            div()
+                .px(px(10.))
+                .pt(px(10.))
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child("Search runs Chrome extensions' content scripts, popups, background pages and their storage, messages and tabs. Some of Chrome's APIs aren't carried (see SPEC.md); an extension that needs them may not work.")
+                .into_any_element(),
+        );
+        rows
+    }
+
+    fn hidden_rows(&self, q: &str, host: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.hidden
+            .get(host)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| matches(q, &format!("{} {}", i.label, i.selector)))
+            .enumerate()
+            .map(|(i, item)| {
+                let (h, sel) = (host.to_string(), item.selector.clone());
+                let show = button(("show-h", i), "Show", p, cx, move |b, _, cx| web::show_hidden(b, &h, Some(&sel), cx));
+                list_row(("hd", i), &item.label, &item.selector, vec![show.into_any_element()], p, cx, |_, _, _| {})
+            })
+            .collect()
+    }
+
+    fn settings_rows(&self, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let s = self.settings.clone();
+        let _ = window;
+        let input = |key: &str| self.inputs.iter().find(|(k, _)| k == key).map(|(_, i)| i.clone());
+        let mut rows: Vec<AnyElement> = vec![];
+        let head = |rows: &mut Vec<AnyElement>, t: &str| {
+            rows.push(div().px(px(10.)).pt(px(12.)).pb(px(4.)).font_weight(FontWeight::SEMIBOLD).child(t.to_string()).into_any_element())
+        };
+        head(&mut rows, "General");
+        let engines: Vec<(String, String)> =
+            address::ENGINES.iter().map(|e| (e.0.to_string(), e.1.to_string())).chain([("custom".into(), "Custom".into())]).collect();
+        rows.push(chips("engine", "Search engine", &engines, &s.engine, p, cx, |b, v| b.settings.engine = v));
+        if let Some(i) = input("custom_engine") {
+            rows.push(div().px(px(10.)).h(px(32.)).flex().items_center().child(Input::new(&i)).into_any_element());
+        }
+        rows.push(switch_row("set-peek", "Peek at links (Shift-click)", s.peek, p, cx, |b, _, _| b.settings.peek = !b.settings.peek).into_any_element());
+        let mine = crate::browser::language("");
+        let mut langs: Vec<(String, String)> = vec![("".into(), format!("This desktop's ({mine})"))];
+        langs.extend([("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("hi", "Hindi"), ("ja", "Japanese"), ("zh-CN", "Chinese")].map(|(a, b)| (a.to_string(), b.to_string())));
+        rows.push(chips("translate", "Translate to (Translate Page sends the address to Google)", &langs, &s.translate_to, p, cx, |b, v| b.settings.translate_to = v));
+        rows.push(div().px(px(10.)).pt(px(6.)).child("Site keywords: “yt cats” goes straight to the site’s search").into_any_element());
+        for (i, k) in s.keywords.iter().enumerate() {
+            let word = k.keyword.clone();
+            let del = button(("del-kw", i), "Delete", p, cx, move |b, _, cx| {
+                b.settings.keywords.retain(|x| x.keyword != word);
+                b.save_soon(cx);
+            });
+            rows.push(list_row(("kw", i), &k.keyword, &address::keyword_name(&k.template), vec![del.into_any_element()], p, cx, |_, _, _| {}));
+        }
+        if let (Some(w), Some(t)) = (input("kw_word"), input("kw_template")) {
+            rows.push(
+                div()
+                    .px(px(10.))
+                    .h(px(34.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().w(px(90.)).child(Input::new(&w)))
+                    .child(div().flex_1().child(Input::new(&t)))
+                    .child(button("add-kw", "Add", p, cx, |b, w, cx| b.add_keyword(w, cx)))
+                    .into_any_element(),
+            );
+        }
+        head(&mut rows, "Appearance");
+        let themes = [("system", "System"), ("light", "Light"), ("dark", "Dark")].map(|(a, b)| (a.to_string(), b.to_string()));
+        rows.push(chips("theme", "Look", &themes, &s.theme, p, cx, |b, v| b.settings.theme = v));
+        rows.push(switch_row("set-glass", "Glass: what is behind the window shows through the column", s.glass, p, cx, |b, _, _| b.settings.glass = !b.settings.glass).into_any_element());
+        let clears = [("0", "Tinted"), ("0.5", "Half"), ("1", "Clear")].map(|(a, b)| (a.to_string(), b.to_string()));
+        let clear_now = if s.glass_clear <= 0.25 { "0" } else if s.glass_clear >= 0.75 { "1" } else { "0.5" };
+        rows.push(chips("clear", "Transparency", &clears, clear_now, p, cx, |b, v| b.settings.glass_clear = v.parse().unwrap_or(0.5)));
+        rows.push(switch_row("set-dusk", "Darken pages that stay light (when dark)", s.dusk, p, cx, |b, _, _| b.settings.dusk = !b.settings.dusk).into_any_element());
+        let walls = [("none", "Off"), ("colour", "A colour"), ("gradient", "A gradient"), ("picture", "A picture")].map(|(a, b)| (a.to_string(), b.to_string()));
+        rows.push(chips("wall", "Background (behind a blank tab)", &walls, &s.wall, p, cx, |b, v| b.settings.wall = v));
+        match s.wall.as_str() {
+            "gradient" => {
+                let now = gradient_name(&s.wall_value);
+                rows.push(swatch_row("grad", GRADIENTS.iter().map(|g| (g.0.to_string(), g.1, rgb(g.2).into(), Some(rgb(g.3).into()))).collect(), now, p, cx));
+            }
+            "colour" => {
+                let now = s.wall_value.trim().to_uppercase();
+                rows.push(swatch_row("swatch", SWATCHES.iter().map(|c| (c.0.to_string(), c.1, colour(c.0).unwrap(), None)).collect(), &now, p, cx));
+            }
+            _ => {}
+        }
+        if s.wall == "colour" || s.wall == "picture" {
+            if let Some(i) = input("wall_value") {
+                rows.push(div().px(px(10.)).h(px(32.)).flex().items_center().child(Input::new(&i)).into_any_element());
+            }
+        }
+        let strengths = [("1", "100%"), ("0.7", "70%"), ("0.4", "40%")].map(|(a, b)| (a.to_string(), b.to_string()));
+        let strength_now = if s.wall_strength >= 0.85 { "1" } else if s.wall_strength >= 0.55 { "0.7" } else { "0.4" };
+        rows.push(chips("strength", "Strength", &strengths, strength_now, p, cx, |b, v| b.settings.wall_strength = v.parse().unwrap_or(1.)));
+        rows.push(switch_row("set-behind", "Background behind the sidebar (without Glass)", s.wall_behind, p, cx, |b, _, _| b.settings.wall_behind = !b.settings.wall_behind).into_any_element());
+        head(&mut rows, "Tabs");
+        let layouts = [("side", "Down the side"), ("top", "Across the top")].map(|(a, b)| (a.to_string(), b.to_string()));
+        rows.push(chips("layout", "Tabs", &layouts, &s.layout, p, cx, |b, v| b.settings.layout = v));
+        let pages = [("card", "As a card"), ("edge", "Edge to edge")].map(|(a, b)| (a.to_string(), b.to_string()));
+        rows.push(chips("page", "The page", &pages, if s.page_card { "card" } else { "edge" }, p, cx, |b, v| b.settings.page_card = v == "card"));
+        let sides = [("left", "Left"), ("right", "Right")].map(|(a, b)| (a.to_string(), b.to_string()));
+        rows.push(chips("side", "Sidebar on", &sides, &s.side_position, p, cx, |b, v| b.settings.side_position = v));
+        rows.push(switch_row("set-hides", "Hide the sidebar until the pointer is at its edge", s.side_hides, p, cx, |b, _, _| {
+            b.settings.side_hides = !b.settings.side_hides;
+            b.side_shown = false;
+        }).into_any_element());
+        rows.push(switch_row("set-newtab", "Hide the New tab row", s.hide_new_tab_row, p, cx, |b, _, _| b.settings.hide_new_tab_row = !b.settings.hide_new_tab_row).into_any_element());
+        rows.push(switch_row("set-tiles", "Site tiles on a new tab (the Home bookmarks folder)", s.tiles, p, cx, |b, _, _| b.settings.tiles = !b.settings.tiles).into_any_element());
+        let split_label = format!("Split View ({})", shortcut("⌥⌘N", "Ctrl+Alt+N"));
+        rows.push(switch_row("set-split", &split_label, s.split_view, p, cx, |b, _, _| b.settings.split_view = !b.settings.split_view).into_any_element());
+        rows.push(switch_row("set-awake", "Keep selected sites awake", s.keep_awake, p, cx, |b, _, _| b.settings.keep_awake = !b.settings.keep_awake).into_any_element());
+        let sleeps = [("15", "15 min"), ("30", "30 min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), b.to_string()));
+        rows.push(chips("sleep", "Put tabs to sleep after", &sleeps, &s.sleep_minutes.to_string(), p, cx, |b, v| b.settings.sleep_minutes = v.parse().unwrap_or(30)));
+        if let Some(i) = input("space") {
+            let names = self.spaces.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", ");
+            rows.push(div().px(px(10.)).text_size(px(12.)).text_color(p.muted).child(format!("Spaces: {names} ({})", shortcut("⌃1–9", "Alt+1–9"))).into_any_element());
+            rows.push(div().px(px(10.)).h(px(32.)).flex().items_center().child(Input::new(&i)).into_any_element());
+        }
+        head(&mut rows, "Privacy");
+        rows.push(switch_row("set-shield", "Block ads and trackers", s.shield, p, cx, |b, _, _| b.settings.shield = !b.settings.shield).into_any_element());
+        let paused = if s.shield_paused.is_empty() { "none".into() } else { s.shield_paused.join(", ") };
+        rows.push(div().px(px(10.)).text_size(px(12.)).text_color(p.muted).child(format!("Paused on: {paused}. Use the switch under a site's address ({}).", shortcut("⌘L", "Ctrl+L"))).into_any_element());
+        rows.push(
+            div()
+                .px(px(10.))
+                .py(px(4.))
+                .flex()
+                .child(button("clear-data", "Clear Cookies and Site Data", p, cx, |b, _, cx| {
+                    if let Some(v) = b.spaces.iter().flat_map(|s| s.tabs.iter()).find_map(|t| t.view.clone()) {
+                        let _ = v.read(cx).raw().clear_all_browsing_data();
+                    }
+                    b.note("Cookies and site data cleared", cx);
+                }))
+                .into_any_element(),
+        );
+        head(&mut rows, "About");
+        for line in [
+            "Search, in Rust: a replica of driceroland/Search. GPUI draws the browser; the OS's web engine draws the pages.".to_string(),
+            format!("Your files: {}", store::home().display()),
+            "Reader script and ad-block rules: Search by Office Commun, MIT licence.".to_string(),
+        ] {
+            rows.push(div().px(px(10.)).text_size(px(12.)).text_color(p.muted).child(line).into_any_element());
+        }
+        rows
+    }
+}
+
+// ---- small pieces ----
+
+/// A tab's mark: its icon, or its letter in a small square.
+fn mark(icon: Option<std::sync::Arc<Image>>, letter: &str, size: f32, p: &Pal, live: bool) -> AnyElement {
+    match icon {
+        Some(i) => img(i).size(px(size)).flex_none().into_any_element(),
+        None if size > 16. => div().child(letter.to_string()).into_any_element(),
+        None => div()
+            .size(px(16.))
+            .flex_none()
+            .rounded(px(4.))
+            .bg(if live { p.ground } else { p.wash })
+            .text_color(p.muted)
+            .text_size(px(9.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(letter.to_string())
+            .into_any_element(),
+    }
+}
+
+fn hit_row(i: usize, title: &str, sub: &str, on: bool, p: &Pal, cx: &mut Context<Browser>) -> impl IntoElement {
+    div()
+        .id(("hit", i))
+        .px(px(10.))
+        .py(px(4.))
+        .rounded(px(8.))
+        .when(on, |d| d.bg(p.wash))
+        .hover(|st| st.bg(p.wash))
+        .child(div().truncate().child(title.to_string()))
+        .when(!sub.is_empty() && sub != title, |d| d.child(div().text_size(px(12.)).text_color(p.muted).truncate().child(sub.to_string())))
+        .on_click(cx.listener(move |b, _, w, cx| {
+            b.hit = Some(i);
+            b.go(w, cx);
+        }))
+}
+
+fn list_row(
+    id: impl Into<ElementId>,
+    title: &str,
+    sub: &str,
+    buttons: Vec<AnyElement>,
+    p: &Pal,
+    cx: &mut Context<Browser>,
+    act: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(10.))
+        .py(px(4.))
+        .rounded(px(8.))
+        .hover(|st| st.bg(p.wash))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(title.to_string()))
+                .when(!sub.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(p.muted).truncate().child(sub.to_string()))),
+        )
+        .children(buttons)
+        .on_click(cx.listener(move |b, _, w, cx| act(b, w, cx)))
+        .into_any_element()
+}
+
+fn button(
+    id: impl Into<ElementId>,
+    label: &str,
+    p: &Pal,
+    cx: &mut Context<Browser>,
+    act: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(10.))
+        .py(px(3.))
+        .rounded(px(8.))
+        .bg(p.wash)
+        .text_size(px(12.))
+        .hover(|st| st.bg(p.faint))
+        .child(label.to_string())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |b, _, w, cx| {
+            act(b, w, cx);
+            cx.notify();
+        }))
+}
+
+fn glyph(
+    id: &'static str,
+    g: &str,
+    p: &Pal,
+    cx: &mut Context<Browser>,
+    act: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .size(px(24.))
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(p.muted)
+        .hover(|st| st.bg(p.hover))
+        .child(icon(g, 14.))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |b, _, w, cx| act(b, w, cx)))
+}
+
+/// The drawn icon set: a 16 px grid, 1.5 px strokes, round caps and joins. Each takes the
+/// colour of the text around it. One mark per door, row and sign, in place of text glyphs.
+pub fn icon(name: &str, size: f32) -> Icon {
+    let body = match name {
+        "back" => r#"<path d="M10 3.5 5.5 8l4.5 4.5"/>"#,
+        "forward" => r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#,
+        "reload" => r#"<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5V5h-2.5"/>"#,
+        "plus" => r#"<path d="M8 3v10M3 8h10"/>"#,
+        "close" => r#"<path d="M4 4l8 8M12 4l-8 8"/>"#,
+        "home" => r#"<path d="M2.5 7.5 8 3l5.5 4.5V13h-3.6V9.6H6.1V13H2.5z"/>"#,
+        "bookmark" => r#"<path d="M4.5 2.5h7v11L8 11l-3.5 2.5z"/>"#,
+        "download" => r#"<path d="M8 2.5v7.5M4.8 7.2 8 10.4l3.2-3.2M3 13.5h10"/>"#,
+        "puzzle" => r#"<path d="M3 5.5h2.4a1.7 1.7 0 1 1 3.4 0h2.7v2.6a1.7 1.7 0 1 1 0 3.4V14H3v-2.5a1.7 1.7 0 1 0 0-3.4z"/>"#,
+        "settings" => r#"<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>"#,
+        "search" => r#"<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>"#,
+        "lock-open" => r#"<rect x="3.5" y="7.5" width="9" height="6" rx="1.5"/><path d="M5.5 7.5V5.2a2.5 2.5 0 0 1 4.6-1.3"/>"#,
+        "down" => r#"<path d="M3.5 6 8 10.5 12.500 6"/>"#,
+        "up" => r#"<path d="M3.5 10 8 5.5l4.500 4.500"/>"#,
+        "right" => r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#,
+        _ => r#"<circle cx="8" cy="8" r="5.5"/>"#,
+    };
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#
+    );
+    Icon::default().data(svg.as_bytes()).size(px(size)).flex_none()
+}
+
+fn switch_row(
+    id: impl Into<ElementId>,
+    text: &str,
+    on: bool,
+    p: &Pal,
+    cx: &mut Context<Browser>,
+    act: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .px(px(10.))
+        .py(px(4.))
+        .child(div().flex_1().child(text.to_string()))
+        .child(
+            div()
+                .w(px(30.))
+                .h(px(18.))
+                .p(px(2.))
+                .rounded_full()
+                .bg(if on { p.ink } else { p.faint })
+                .flex()
+                .when(on, |d| d.justify_end())
+                .child(div().size(px(14.)).rounded_full().bg(p.ground)),
+        )
+        .on_click(cx.listener(move |b, _, w, cx| {
+            act(b, w, cx);
+            b.settings_changed(w, cx);
+        }))
+}
+
+/// A row of colour samples: click one to make it the background's value. A gradient shows both stops.
+fn swatch_row(id: &'static str, items: Vec<(String, &'static str, Hsla, Option<Hsla>)>, now: &str, p: &Pal, cx: &mut Context<Browser>) -> AnyElement {
+    div()
+        .px(px(10.))
+        .py(px(4.))
+        .flex()
+        .flex_wrap()
+        .gap(px(6.))
+        .children(items.into_iter().enumerate().map(|(i, (value, name, a, b))| {
+            let on = value.eq_ignore_ascii_case(now);
+            let fill = match b {
+                Some(b) => div().size_full().rounded(px(6.)).bg(linear_gradient(160., linear_color_stop(a, 0.), linear_color_stop(b, 1.))),
+                None => div().size_full().rounded(px(6.)).bg(a),
+            };
+            div()
+                .id((id, i))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .size(px(30.))
+                        .p(px(2.))
+                        .rounded(px(8.))
+                        .border_2()
+                        .border_color(if on { p.ink } else { p.hairline })
+                        .child(fill),
+                )
+                .child(div().text_size(px(11.)).text_color(if on { p.ink } else { p.muted }).child(name))
+                .on_click(cx.listener(move |b, _, w, cx| {
+                    b.settings.wall_value = value.clone();
+                    b.sync_input("wall_value", &value, w, cx);
+                    b.settings_changed(w, cx);
+                }))
+        }))
+        .into_any_element()
+}
+
+fn chips(
+    id: &'static str,
+    text: &str,
+    options: &[(String, String)],
+    now: &str,
+    p: &Pal,
+    cx: &mut Context<Browser>,
+    set: fn(&mut Browser, String),
+) -> AnyElement {
+    div()
+        .px(px(10.))
+        .py(px(4.))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(div().child(text.to_string()))
+        .child(div().flex().flex_wrap().gap(px(4.)).children(options.iter().enumerate().map(|(i, (value, label))| {
+            let on = value == now;
+            let value = value.clone();
+            div()
+                .id((id, i))
+                .px(px(10.))
+                .py(px(3.))
+                .rounded(px(8.))
+                .text_size(px(12.))
+                .bg(if on { p.ink } else { p.wash })
+                .text_color(if on { p.ground } else { p.ink })
+                .hover(|st| st.opacity(0.85))
+                .child(label.clone())
+                .on_click(cx.listener(move |b, _, w, cx| {
+                    set(b, value.clone());
+                    b.settings_changed(w, cx);
+                }))
+        })))
+        .into_any_element()
+}
+
+/// The card's four corners: each a 9 px piece of the frame's colour with a quarter circle
+/// taken out of it, painted over the page.
+fn corners(frame: Hsla) -> Vec<AnyElement> {
+    let r = px(9.);
+    (0..4)
+        .map(|i| {
+            let (top, left) = (i < 2, i % 2 == 0);
+            let piece = canvas(
+                |_, _, _| {},
+                move |b: Bounds<Pixels>, _, window: &mut Window, _| {
+                    // From the outer corner along one edge, round the quarter circle, and back.
+                    let (cx, sx) = if left { (b.left(), 1.) } else { (b.right(), -1.) };
+                    let (cy, sy) = if top { (b.top(), 1.) } else { (b.bottom(), -1.) };
+                    let (w, k) = (b.size.width, 1. - 0.5523);
+                    let mut path = PathBuilder::fill();
+                    path.move_to(point(cx, cy));
+                    path.line_to(point(cx + w * sx, cy));
+                    path.cubic_bezier_to(point(cx, cy + w * sy), point(cx + w * (sx * k), cy), point(cx, cy + w * (sy * k)));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, frame);
+                    }
+                },
+            )
+            .absolute()
+            .size(r);
+            let piece = if top { piece.top_0() } else { piece.bottom_0() };
+            let piece = if left { piece.left_0() } else { piece.right_0() };
+            deferred(piece).into_any_element()
+        })
+        .collect()
+}
+
+/// The window's edges, for resizing a window that draws its own frame.
+fn edges() -> Vec<AnyElement> {
+    let e = px(5.);
+    let spots: [(ResizeEdge, CursorStyle); 8] = [
+        (ResizeEdge::Top, CursorStyle::ResizeUpDown),
+        (ResizeEdge::Bottom, CursorStyle::ResizeUpDown),
+        (ResizeEdge::Left, CursorStyle::ResizeLeftRight),
+        (ResizeEdge::Right, CursorStyle::ResizeLeftRight),
+        (ResizeEdge::TopLeft, CursorStyle::ResizeUpLeftDownRight),
+        (ResizeEdge::BottomRight, CursorStyle::ResizeUpLeftDownRight),
+        (ResizeEdge::TopRight, CursorStyle::ResizeUpRightDownLeft),
+        (ResizeEdge::BottomLeft, CursorStyle::ResizeUpRightDownLeft),
+    ];
+    spots
+        .into_iter()
+        .map(|(edge, cursor)| {
+            let d = div().absolute().cursor(cursor);
+            let d = match edge {
+                ResizeEdge::Top => d.top_0().left(e).right(e).h(e),
+                ResizeEdge::Bottom => d.bottom_0().left(e).right(e).h(e),
+                ResizeEdge::Left => d.left_0().top(e).bottom(e).w(e),
+                ResizeEdge::Right => d.right_0().top(e).bottom(e).w(e),
+                ResizeEdge::TopLeft => d.top_0().left_0().size(e),
+                ResizeEdge::TopRight => d.top_0().right_0().size(e),
+                ResizeEdge::BottomLeft => d.bottom_0().left_0().size(e),
+                ResizeEdge::BottomRight => d.bottom_0().right_0().size(e),
+            };
+            d.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                window.start_window_resize(edge)
+            })
+            .into_any_element()
+        })
+        .collect()
+}
+
+fn matches(words: &str, hay: &str) -> bool {
+    let hay = hay.to_lowercase();
+    words.split_whitespace().all(|w| hay.contains(&w.to_lowercase()))
+}
+
+fn go_to(b: &mut Browser, url: &str, w: &mut Window, cx: &mut Context<Browser>) {
+    b.close_panel(cx);
+    let here = b.active();
+    let blank = b.tab(here).map_or(true, |t| t.url.is_empty());
+    let id = if blank { here } else { b.new_tab("", false, None) };
+    b.load(id, url, w, cx);
+}
+
+fn ago(at: u64) -> String {
+    let s = store::now().saturating_sub(at);
+    match s {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", s / 60),
+        3600..=86399 => format!("{} h ago", s / 3600),
+        _ => format!("{} days ago", s / 86400),
+    }
+}
+
+fn colour(hex: &str) -> Option<Hsla> {
+    let h = hex.trim_start_matches('#');
+    (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten().map(|v| rgb(v).into())
+}
+
+/// The gradients the blank tab can wear, pastel or noir (two stops each). The first is the default.
+pub const GRADIENTS: [(&str, &str, u32, u32); 6] = [
+    ("wheat", "Wheat", 0xfff8ee, 0xfedab8),
+    ("melon", "Melon", 0xfef2dc, 0xffc98f),
+    ("lagoon", "Lagoon", 0xd5e3e3, 0x7799a5),
+    ("tide", "Tide", 0x82c0cc, 0x16697a),
+    ("seaweed", "Seaweed", 0x254a50, 0x0e1f22),
+    ("noir", "Noir", 0x1e1e1e, 0x0b0b0b),
+];
+
+/// One-click colours for "A colour", from the same palette.
+pub const SWATCHES: [(&str, &str); 9] = [
+    ("#D5E3E3", "Silver lake"),
+    ("#7799A5", "Lagoon"),
+    ("#254A50", "Seaweed"),
+    ("#FEF2DC", "Wheat"),
+    ("#FEDAB8", "Melon"),
+    ("#FFF8EE", "Cream"),
+    ("#EDE7E3", "Stone"),
+    ("#FFA62B", "Amber"),
+    ("#131313", "Noir"),
+];
+
+/// A gradient's own name, old names (before the palette changed) mapped to their nearest.
+pub fn gradient_name(name: &str) -> &'static str {
+    match name.trim().to_lowercase().as_str() {
+        "sea" => "lagoon",
+        "moss" => "tide",
+        "dusk" => "seaweed",
+        n => GRADIENTS.iter().find(|g| g.0 == n).map_or(GRADIENTS[0].0, |g| g.0),
+    }
+}
+
+fn gradient(name: &str) -> (u32, u32) {
+    let n = gradient_name(name);
+    GRADIENTS.iter().find(|g| g.0 == n).map(|g| (g.2, g.3)).unwrap()
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::{gradient, gradient_name, GRADIENTS, SWATCHES};
+
+    #[test]
+    fn backgrounds_are_pastel_or_noir_and_old_names_still_open() {
+        assert_eq!(gradient_name(""), "wheat");
+        assert_eq!(gradient_name("dawn"), "wheat");
+        assert_eq!(gradient_name("Sea"), "lagoon");
+        assert_eq!(gradient_name("moss"), "tide");
+        assert_eq!(gradient_name("dusk"), "seaweed");
+        assert_eq!(gradient("noir"), (0x1e1e1e, 0x0b0b0b));
+        // No purple: in every stop and swatch, blue never leads both red and green by much.
+        let purple = |c: u32| {
+            let (r, g, b) = ((c >> 16) as i32 & 255, (c >> 8) as i32 & 255, c as i32 & 255);
+            b > g + 24 && r > g + 8
+        };
+        for g in GRADIENTS {
+            assert!(!purple(g.2) && !purple(g.3), "{} is purple", g.0);
+        }
+        for s in SWATCHES {
+            assert!(!purple(u32::from_str_radix(&s.0[1..], 16).unwrap()), "{} is purple", s.1);
+        }
+        assert!(purple(0x4e4376), "the check must catch the old dusk");
+    }
+}

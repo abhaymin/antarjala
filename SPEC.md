@@ -1,0 +1,410 @@
+# Antarjāla and Jñānadvāra: Search, replicated — the spec both browsers follow
+
+Two replicas of [driceroland/Search](https://github.com/driceroland/Search) (Swift, macOS):
+
+- `antarjala/` (Rust): **GPUI** draws the browser; the OS's own engine draws the pages
+  through wry and gpui-webview (WebKitGTK on Linux, WKWebView on macOS, WebView2 on
+  Windows). Written for all three; built and run here on Linux only. On Linux GPUI runs
+  on X11 (XWayland under Wayland), the only way WebKitGTK can be embedded.
+- `jnanadvara/` (V): GTK3 + WebKitGTK 4.1, called through C. Linux only: neither GTK3
+  nor WebKitGTK has a maintained macOS or Windows build.
+
+Same look, same files on disk, same keys. `shared/` holds what both embed at build
+time; `shared/LICENSE` is Search's MIT licence, whose reader script and ad-block rules
+are reused.
+
+## Look (GPUI: antarjala/src/view.rs; GTK: shared/style.css, light.css, dark.css)
+
+Colours are Search's `Design.swift` pairs (light · dark): ground 1.0·0.11, ink 0.09·0.93,
+muted 0.55·0.58, faint 0.83·0.32, hairline 0.91·0.20, wash 0.937·0.175 (the live tab),
+hover 0.965·0.15. Sidebar 232 px (176–440), rows 28 px, titles 12.5 pt, 2 px between rows,
+10 px side padding, row radius 9. No title bar: three window lights at the sidebar's top
+(the Mac's own lights on macOS).
+
+Glass (Settings › Appearance, on by default): the window is see-through and blurred
+behind (KWin's blur on Linux, the OS's own on macOS and Windows); the column is the
+ground at 0.62 alpha (0.55 dark) under the frame grey at (1 − Transparency) × 0.31,
+Glass.swift's mostTint. Rows and pins on glass are washes of ink (0.075 live, 0.04 hover,
+0.045 pins). The page stays opaque.
+
+The page as a card (Design.swift's cardGap and cardRadius; Search's default since 1.0.5,
+Settings › Tabs › The page: **As a card** or **Edge to edge**, `page_card`):
+
+- With the tabs down the side, the page sits 8 px from the window's top, bottom and far
+  edge, and against the column. Its corners are 10 px round, with a 1 px edge of ink at 8%
+  and a shadow (y 1, blur 6, black at 7%, 35% in dark).
+- The window and the column are then the frame grey (0.955 · 0.075), and the column has no
+  hairline: the card's edge is the boundary.
+- Edge to edge instead (no gap, square corners, the column white with its hairline) when the
+  setting is off, with the tabs across the top, in full screen, and with the column folded
+  away by Ctrl+S.
+- antarjala can't clip a web page, so it paints a quarter-round piece of the frame over each
+  corner and fills the card behind the page with the page's own background colour, which
+  `bridge.js` reports (`searchPage` `{"bg": "rgb(…)"}`). On Glass it leaves the corners
+  square. jnanadvara clips the page itself.
+
+The column's top band is 52 px: the three lights, then back, forward and reload as three
+26 px doors (4 px apart, 7 px corners). Across the top the same three doors sit at the
+strip's far end.
+
+Icons are drawn, never text glyphs: a 16 px grid, 1.5 px strokes, round caps and joins,
+taking the colour of the text beside them. The set and its paths are `icon()` in
+antarjala/src/view.rs (back, forward, reload, plus, close, home, bookmark, download,
+puzzle, settings, search, lock-open, down, up, right).
+
+GTK widget tree and CSS names (jnanadvara; antarjala draws the same in GPUI):
+
+    window.search[.dark]                 client-side decorated, empty titlebar
+      box.frame (h)
+        revealer > box.side (v)          hidden by fold (Ctrl+S) and by the top layout
+          eventbox.drag > box.lights     button.light.close / .min / .max
+          flowbox.pins                   button.pin (letter or favicon)
+          scrolledwindow > listbox.rows  listboxrow.row[.live][.private] > box: image|label.mark, label.title, button.x
+          button.newtab                  "+  New tab"
+          box.foot                       button.door (settings), label.space (space name)
+        box.main (v)
+          box.strip                      top layout only: lights, button.chip[.live] per tab, button.plus
+          overlay.stage
+            stack.pages                  one child per loaded tab (its view, or paned.split), "blank" = box.wall
+            box.card.field               the one field: entry, box.site (switches), listbox.hits
+            box.card.switcher            Ctrl+K
+            box.card.panel               history / bookmarks / downloads / passwords / settings
+            box.find                     Ctrl+F
+            box.offer                    "Save password?" and other one-line offers
+
+## Typing (address.*)
+
+`destination(typed)`: an absolute or `~/` path to a regular file → `file://`; else Search's
+`Address.url(from:)` (scheme taken at its word if http/https/file/about/data; else must look
+like a host; local names get http, the rest https); else the chosen engine's search URL
+with the words percent-encoded (unreserved `A-Za-z0-9-._~` kept). Same 23-case table in both.
+
+Suggestions (`suggest(text, history, bookmarks, tabs)`): open tabs, bookmarks and history
+whose URL (without scheme and `www.`) or title contains every word; ranked: open tab first,
+then host-prefix matches, then bookmarks, then visits, then recency; at most 8. Inline
+completion: when the top hit's bare address starts with what was typed, the field finishes
+it with the rest selected.
+
+## Files (`$SEARCH_HOME`, default `~/.local/share/antarjala` or `jnanadvara`, each moved once from its old name `search-rs` / `search-v` at first start; antarjala uses `~/Library/Application Support/antarjala` on macOS and `%APPDATA%\antarjala` on Windows)
+
+Same JSON in both, so a file from one opens in the other.
+
+- `settings.json` — `{"engine":"google","custom_engine":"","theme":"system","layout":"side",
+  "folded":false,"side_width":232,"shield":true,"shield_paused":[],"split_view":false,
+  "keep_awake":false,"awake_sites":[],"dusk":false,"dusk_off":[],"wall":"none",
+  "wall_value":"","sleep_minutes":30,"glass":true,"glass_clear":0.5,
+  "keywords":[{"keyword":"yt","template":"https://www.youtube.com/results?search_query=%s"}],
+  "peek":true,"translate_to":"","side_position":"left","side_hides":false,
+  "hide_new_tab_row":false,"wall_behind":false,"wall_strength":1.0,"tiles":false,
+  "page_card":true}`
+  (`keywords` defaults to `[]`; `translate_to` "" means the desktop's language, from `$LANG`, else `en`.)
+  Every field may be missing: a missing one is its default, so either port reads the other's
+  file and an older file.
+- `session.json` — `{"space":0,"spaces":[{"name":"Home","active":0,
+  "groups":[{"id":1,"name":"Group 1","collapsed":false,"colour":0}],
+  "tabs":[{"url":"","title":"","pinned":false,"group":0}]}]}`
+  (`group` 0 = in no group; group ids are positive and unique across the file; `colour` is an
+  index into the group colours, 0 = none.)
+- `history.json` — `[{"url":"","title":"","visits":1,"last":1733400000}]`, newest first, at most 5000
+- `bookmarks.json` — `[{"url":"","title":"","folder":""}]`
+- `hidden.json` — `{"host":[{"selector":"","label":"","date":1733400000}]}`
+- `downloads.json` — `[{"url":"","path":"","done":true}]`
+- Home tiles are the bookmarks whose `folder` is `Home` (any case), in their order in
+  `bookmarks.json`; at most 12 are drawn.
+- Passwords: the OS's store. antarjala: the `keyring` crate (Secret Service, macOS Keychain,
+  Windows Credential Manager), service `Search (antarjala)`, account `user@host`.
+  jnanadvara: libsecret, schema `app.search.port.Password`, attributes `host`, `user`.
+  Both keep `passwords.json` (site and account only, never the password) for the lists.
+
+## Keys (macOS: Search's own; Linux and Windows: ⌘ → Ctrl, ⌥ → Alt, ⌃1–9 → Alt+1–9)
+
+| Keys | Does |
+|---|---|
+| Ctrl+L | the field, with this page's address and its switches |
+| Ctrl+K | switch tab |
+| Ctrl+T / Ctrl+Shift+N | new tab / new private tab |
+| Ctrl+W / Ctrl+Shift+T | close / reopen closed |
+| Ctrl+[ Ctrl+] (Alt+← Alt+→) | back, forward |
+| Ctrl+Shift+[ Ctrl+Shift+] / Ctrl+Tab Ctrl+Shift+Tab | previous, next tab |
+| Ctrl+1–8, Ctrl+9 | jump to tab, last tab |
+| Ctrl+Shift+S / Ctrl+S | tabs on the side or top / fold the sidebar |
+| Ctrl+Shift+B | bookmark this page |
+| Ctrl+Shift+R | reading mode |
+| Ctrl+Shift+P | float the video |
+| Ctrl+Shift+H / Ctrl+Shift+U | hide something / what is hidden here |
+| Ctrl+F, Ctrl+G, Ctrl+Shift+G | find, next, previous |
+| Ctrl+D | duplicate tab |
+| Ctrl+Shift+C / Ctrl+Shift+V | copy address / paste and go |
+| Ctrl+Y / Ctrl+Shift+J / Ctrl+, / Ctrl+Alt+L | history / downloads / settings / passwords |
+| Ctrl+R, F5 / Ctrl+Alt+R | reload / reload from origin |
+| Ctrl+= Ctrl+- Ctrl+0 | zoom in, out, actual size |
+| Ctrl+Alt+N / Ctrl+Alt+← → | split the current page / move between its two pages |
+| Ctrl+Shift+D / Ctrl+Alt+Shift+D | darken this site / pause darkening everywhere |
+| Alt+1–9 | spaces |
+| Esc | puts away whatever is open |
+
+## Tabs: order, groups, dragging (Search's TabGroups.swift, PinDrop.swift, TabDrag.swift)
+
+A space's `tabs` are kept in the order the column shows them. Pins are drawn first, as squares,
+in their order among `tabs`; the rest follow as rows. Rules, kept after every change:
+
+- A pinned tab and a private tab are never in a group.
+- A group's tabs sit next to each other in `tabs`. After any move, each group's tabs are gathered
+  at its first tab's place, in their order.
+- A group with no tabs left goes away.
+
+Every step along the row (Ctrl+Tab, Ctrl+1–9, the tab picked after a close) uses that one order:
+pins, then rows.
+
+Groups (Search's names and menu):
+
+- Tab menu › **Add to New Group**: a group named `Group N` (N = groups in the space + 1) holding
+  the tab, with its name ready to type. **Remove from Group** takes a tab out.
+- The group's heading row: colour dot, name, and a chevron that folds and unfolds it. A folded
+  group shows only its live tab.
+- The heading's menu (right-click): New Tab in Group, Rename Group, Collapse/Expand Group,
+  Colour (None, Blue, Green, Orange, Red, Violet: Spaces.colours), Ungroup Tabs, Close Group.
+- Colours (light and dark alike): none `#737885`, blue `#4285F5`, green `#33A873`,
+  orange `#F59E33`, red `#E65466`, violet `#9E66E6`. The heading's dot wears the colour; an open
+  group's rows get a 3 px bar of it at their left.
+
+Dragging a tab (a row, a pin, or a chip across the top) and letting go:
+
+- On a row: the tab goes before that row, unpinned, and into that row's group (or out of any).
+- On a group's heading: into the group, at its end.
+- On a pin, or on the pins' area: pinned, before that pin or at the end. When there are no pins,
+  the area shows as a dashed line, "Drop here to pin", while a tab is being dragged.
+- On + New tab: at the end, unpinned, in no group.
+- A private tab can't be pinned and goes in no group; it only changes place.
+
+## Site keywords (Keyword.swift)
+
+`yt cats` goes to the keyword's address with `%s` swapped for the words (percent-encoded as an
+engine search is), whatever the default engine is. A keyword matches when the typed text starts
+with it (any case), then a space, then at least one more character. It is checked before any
+other reading of the typed text, in the field and in paste and go. The field's last row then
+reads "Search <name> for “<words>”", where <name> is the template's host without `www.`.
+
+A template is saved only when it is http or https, has `%s` exactly once, and that `%s` is in the
+path, query or fragment, never in the host or before an `@`. A template typed without a scheme
+gets `https://`. Settings › General › Site keywords lists them (word · name · Delete), with two
+fields and an Add button. Add refuses, saying why:
+
+- an empty word: "A word to type first, like yt"
+- a word with a space: "One word, with no spaces in it"
+- a word already taken: "<word> already goes to <name>"
+- a bad template: "An http or https address with %s once, where the words go"
+
+## Link peek (Peek.swift)
+
+Shift-click on a link (http or https, left button, no other modifier) is caught by `page.js`.
+The page posts `searchPeek` `{"url": …}` and the click goes no further. With Settings › General ›
+**Peek at links (Shift-click)** on (the default), the link opens in a panel over the page, which
+stays where it was underneath. With it off, the link opens as a new tab next to this one.
+
+- The panel's page is a tab of its own, held outside the row, private if the tab it came from is.
+- The panel sits 28 px in from the stage's sides and bottom and 52 px from its top. A 40 px bar
+  above it shows the page's host, **Open as Tab** and **×**.
+- Esc or × puts it away. Choosing another tab puts it away.
+- Open as Tab moves the panel's page into the row after the tab it came from and selects it,
+  loading nothing twice.
+
+## Translate (Translate.swift; another engine)
+
+Search translates on the Mac, with Apple's Translation framework. Linux and Windows have no
+translator of their own, so here **Translate Page (Google)** sends the page's address to
+Google's website translator:
+
+    https://translate.google.com/translate?sl=auto&tl=<lang>&u=<the address, percent-encoded>
+
+This loads `<host-with-dashes>.translate.goog`. It is offered under the site's address (Ctrl+L)
+and in the tab menu, and runs only when chosen: nothing translates by itself. A translated tab
+offers **Show Original**, which loads the address it had before. `<lang>` comes from Settings ›
+General › Translate to (the desktop's language by default). Unlike Search's, the address leaves
+the machine.
+
+## Background, hiding and moving (HomeTheme.swift, HomeTiles.swift, Prefs.swift)
+
+Settings › Appearance:
+
+- **Background** (Off, a colour, a gradient, a picture). This is the old "wall". Pastel or noir only, never purple:
+  - Gradients (`wall_value`, two stops at 160°): `wheat` #FFF8EE → #FEDAB8 (the default), `melon` #FEF2DC → #FFC98F, `lagoon` #D5E3E3 → #7799A5, `tide` #82C0CC → #16697A, `seaweed` #254A50 → #0E1F22, `noir` #1E1E1E → #0B0B0B. Names saved before the change open as: dawn → wheat, sea → lagoon, moss → tide, dusk → seaweed; anything unknown → wheat.
+  - "A colour" offers swatches: #D5E3E3 silver lake, #7799A5 lagoon, #254A50 seaweed, #FEF2DC wheat, #FEDAB8 melon, #FFF8EE cream, #EDE7E3 stone, #FFA62B amber, #131313 noir; the #hex box stays.
+- **Strength** (100%, 70%, 40%): the background blended with the ground.
+- **Behind the sidebar**: on a blank tab, with Glass off and no split, the background fills the
+  whole window. The column and the strip are then the ground at 0.6 alpha over it.
+
+Settings › Tabs:
+
+- **Sidebar on** the left or the right (`side_position`).
+- **Hide the sidebar until the pointer is at its edge** (`side_hides`). The column is then out of
+  the layout. A 6 px strip at the window's edge brings it back over the page, and it goes again
+  once the pointer leaves it.
+- **Hide the New tab row** (`hide_new_tab_row`).
+- **Site tiles on a new tab** (`tiles`). A blank tab shows the Home tiles, under where the field
+  sits:
+  - Each tile is the site's icon (or letter) and its name, and opens the site.
+  - × on hover hides a tile (takes it out of Home).
+  - Dragging a tile onto another moves it to that place.
+  - A last **+** tile asks for an address and adds it.
+  - Tab menu › **Add to Home Tiles** adds the page.
+
+## Chrome extensions (Extensions.swift, Crx.swift; `shared/ext.js`, antarjala/src/ext.rs)
+
+Search runs extensions on Apple's WKWebExtension. WebKitGTK has no extension runtime, so
+both ports carry one of their own. `shared/ext.js` is the page half (`chrome.*`); each port
+keeps the browser half: install, files, storage, and the routes messages take.
+
+**Install.** Settings › Extensions (the ⧉ door at the column's foot):
+
+- A Chrome Web Store link or a bare id (32 letters a–p) is fetched from
+  `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=156.0.0.0&acceptformat=crx2,crx3&x=id%3D<id>%26uc`
+  (with `curl`). The CRX3 is checked as Crx.swift checks it, and refused unless both hold:
+  - the header's `signed_header_data.crx_id`, written as letters, is the id asked for, and
+    an RSA key in the header hashes (SHA-256, first 16 bytes, as letters) to that id;
+  - that key's PKCS#1 v1.5 SHA-256 signature verifies over
+    `"CRX3 SignedData\x00" + u32le(len(signed_header_data)) + signed_header_data + zip`.
+- A folder is loaded unpacked: copied in, with id = letters(SHA-256(its real path)[..16]).
+- Refused: a zip entry that would leave the folder, a theme, and a manifest that isn't version 2 or 3.
+
+Files live in `extensions/<id>/`. `extensions.json` is
+`[{"id":"","name":"","version":"","enabled":true,"from_store":true,"pinned":true,"source":""}]`.
+Storage is `extensions/<id>.local.json` and `<id>.sync.json`; `session` is kept in memory only.
+
+**Pages.** An extension's files are served from `search-ext://<id>/<path>`
+(`http://search-ext.<id>/<path>` on Windows):
+
+- Its background, popup and options pages are web views of their own on that scheme, with
+  `ext.js` set up as `{token, os, kind: "background"|"popup", id, exts: [...]}`. An MV3
+  service worker runs in a page made for it at `_search/background.html`, with `importScripts`
+  done by synchronous XHR. The background view is never shown.
+- Web pages may load only the files listed in `web_accessible_resources`. The handler goes
+  by which web view is asking, never by a header: WebKit sends no Referer to a custom
+  scheme. A page's own CSP still applies to such a file: a site whose `script-src` lists
+  only nonces refuses an extension's injected script.
+
+**Content scripts.** These run in a script world of their own, named `search-extensions`, as
+Chrome's isolated worlds do (Linux: WebKitGTK's script worlds). The page can't reach their
+`chrome.*`, and its CSP and Trusted Types don't stop them. All extensions share that one
+world, where Chrome gives each its own.
+
+- `ext.js` is injected into that world, in all frames, at document start.
+- Each `content_scripts` entry is a user script in the world, with the entry's `matches` as
+  its allow list and `exclude_matches` as its block list, at document start or end.
+- An entry's source is `window.__searchExt.runScript({token, ext, run_at, css}, function (chrome, browser) { <its js files, joined> })`.
+- `"world": "MAIN"` entries go in the page's own world, as they are, without `chrome`.
+- On an OS without script worlds as wry drives it (macOS, Windows: written, not built here),
+  the scripts ride in the page's own setup and `ext.js` matches them itself. There, every page
+  parses every content script, and a site that enforces Trusted Types (YouTube) refuses their
+  `innerHTML` and `script.src`, as it did on Linux before the world.
+- Private tabs get no extensions.
+
+**Packets.** `ext.js` posts JSON with `token` (one per launch), `ext`, `op` and `n`. It posts
+to the `searchExt` message handler (in the world, and in extension pages), or else through
+wry's IPC as `{h:"searchExt", m}`. The browser answers with
+`window.__searchExt.deliver({token, kind, ...})`, evaluated in the world (tabs) or the page.
+Kinds:
+
+- `answer` `{n, value, none, error}`
+- `message` `{msg, sender, reply:{to, n}}`; the receiver posts `op:"reply"`, and the browser
+  routes it to `reply.to` (`{"tab":id}`, `{"bg":ext}` or `{"popup":ext}`)
+- `changed` `{area, changes}`
+- `connect`, `port` and `portClosed` (ports)
+- `event` `{name, args}`: `runtime.onInstalled` once after install (else `runtime.onStartup`),
+  `tabs.onUpdated` (status complete), `tabs.onActivated`, `tabs.onRemoved`,
+  `action.onClicked` for a button without a popup
+- `run` (`scripting.executeScript`, answered `[{frameId:0, result}]`) and `css`
+
+A packet from an extension's page speaks only for that extension. A packet from a tab speaks
+only if the tab isn't private and the extension is on. `sender.url` for an extension's page
+is the page's own address.
+
+**Routes.** `runtime.sendMessage` from a tab or the popup goes to the background (or to the
+popup when there is no background); from the background, it goes to the popup.
+`tabs.sendMessage` goes to the tab's world. A listener that neither answers nor returns
+`true` or a promise answers `undefined`. With no listener, the sender gets "Could not
+establish connection. Receiving end does not exist."
+
+**Carried:**
+
+- `runtime`: id, getURL, getManifest, sendMessage, onMessage, connect, onConnect, onInstalled,
+  onStartup, getPlatformInfo, openOptionsPage, reload, setUninstallURL
+- `storage`: local, sync and session (get with keys or defaults, set, remove, clear,
+  getBytesInUse, getKeys, onChanged); `i18n`: default locale and the UI's, placeholders,
+  `@@` names; `extension.getURL`
+- `tabs`: query (active, pinned, url patterns), get, create, update, remove, reload,
+  sendMessage, connect; their events
+- `windows` (one window); `action`/`browserAction` (badge text, title, icon, popup, openPopup,
+  onClicked); `scripting.executeScript` (func+args or files) and insertCSS
+- `alarms` (timers in the background); `notifications.create` (a note at the window's foot);
+  `permissions` (everything granted)
+
+**Stubbed** (they answer, and do nothing): contextMenus/menus, declarativeNetRequest (rules
+are not applied), webRequest (events never fire), webNavigation, commands, offscreen,
+sidePanel, identity (sign-in refused), tts, dynamic content scripts.
+
+**Not carried:** cookies, downloads, history, bookmarks, debugger, nativeMessaging,
+proxy, devtools panels, frame-level messaging (all frames run scripts; only the top frame
+hears messages), and incognito.
+
+**UI.**
+
+- Pinned extensions' buttons sit beside ⧉ (and before + across the top), with their badge.
+- A click opens the popup in a card over the page, next to the column's foot (top right when
+  tabs are across the top). Its 30 px bar shows the name and ×.
+- The card takes the size the popup reports for its body, at most 800 × 600.
+- Esc, ×, or the button again closes it.
+- Options open in the same card at 720 × 560. So does any of the extension's own pages it
+  opens with `tabs.create` or `tabs.update`: a tab has no `chrome.*` for it.
+
+`SEARCH_CONSOLE=1` writes pages' and extension pages' consoles to stdout, for whoever works on
+an extension here.
+
+An icon path an extension gives (`action.setIcon`) is read relative to the page that gives it.
+Calls are numbered per frame, and answers are evaluated in a tab's top frame, so a content
+script in a subframe runs but gets no answers.
+
+Checked in both ports with real store packages (jnanadvara before the last change to
+`ext.js`'s call numbering): Dark Reader in both; Unhook fully in antarjala, and in jnanadvara
+its install, popup and storage round trip, while its hiding on YouTube did not hold there
+(cause not found). In antarjala: Unhook (popup, sync storage, content script with CSS, a
+web-accessible script injected into YouTube, onInstalled opening its welcome tab) and Dark
+Reader (an MV3 service worker, content scripts in all frames messaging it both ways,
+`scripting.executeScript`, its full popup). Return YouTube Dislike installs, and its background
+and content script run and read storage, but it shows no counts; the cause wasn't found.
+
+## Features and where they stand (both ports)
+
+- [x] Look: column, pins, rows, + New tab, door, lights; tabs across the top; fold; light/dark; Glass
+- [x] The field: suggestions (tabs, bookmarks, history), inline completion, the site's switches; Ctrl+K switcher
+- [x] Session restored lazily (a restored tab has no page until shown); tab sleep + keep awake
+- [x] Every key above; tab menu (pin, duplicate, copy address, bookmark, close others, close)
+- [x] Cards: history, bookmarks (+ bring in from Chrome, Chromium, Brave, Edge, Vivaldi, Arc), downloads (+ pill), passwords, what's hidden here, settings
+- [x] Ad blocker (shared/shield.json; WebKit rule lists on Linux/macOS, `rules.rs` on Windows), paused per site
+- [x] Hide elements (picker, per-site sheet), reading mode (shared/reader.js), find
+- [x] Private tabs, split view (resizable), spaces
+- [x] Passwords: offered for saving once a sign-in moves on, saved accounts listed under the field
+- [x] Darken light pages (inversion), float video (Linux: own window; macOS/Windows: the OS's picture in picture), wall behind the blank tab
+- [x] Tab groups; dragging tabs to reorder, pin, unpin and group them
+- [x] Site keywords
+- [x] Link peek
+- [x] Translate Page (Google)
+- [x] Background strength and behind the sidebar; sidebar left/right, hiding by itself, New tab row hidden; Home tiles
+- [x] Chrome extensions, with the limits above
+- [x] The page as a card, the top band's back / forward / reload, the drawn icon set
+
+How the new ones were checked. Model tests in both ports (group rules, every drop, keywords
+and their refusals, translate addresses). antarjala drives its column headlessly with GPUI Kit's
+pointer: drags onto rows, a pin, a heading and out of a group, the + tile, and the hidden
+sidebar's edge. Both ports were also run for real with hooks that call the same functions a
+click would, and screenshots taken. In antarjala a click with Shift held, dispatched on a
+link inside a real page, opened the peek; Esc inside an extension's popup closed it; and
+quitting with extensions running left exit code 0. Not driven by a real hand in either
+port: menus popping, hovering a tile's ×, and dragging tiles; in jnanadvara, Shift-click itself.
+
+Page scripts reach the browser through `shared/bridge.js` (wry's IPC) in antarjala and
+WebKit's message handlers in jnanadvara; veil.js and forms.js use whichever is there.
+
+Not replicated: Sync with iCloud, Handoff, AppleScript, Apple's
+Passwords app and passkeys, Office Commun's signed self-update, the bench/agent sockets,
+the on-device AI, and the grain over the glass.

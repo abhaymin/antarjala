@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Antarjāla
+GenericName=Web Browser
+Comment=A quiet browser: the page, and little else
+Exec=antarjala %U
+Icon=antarjala
+StartupWMClass=antarjala
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

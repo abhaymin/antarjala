@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings as a tab</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEDED}a:hover{color:#FFFFFF}
+button,input{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 100%; height: 820px; display: flex; flex-wrap: wrap; background: #161616; font-family: Inter, system-ui, sans-serif; color: #EDEDED; overflow: hidden; box-sizing: border-box">
+
+<nav aria-label="Tabs" style="width: 232px; flex: 0 0 232px; height: 100%; display: flex; flex-direction: column; box-sizing: border-box">
+<div style="height: 52px; flex: none; display: flex; align-items: center; padding: 0 10px 0 19px; gap: 8px">
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57"></span>
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E"></span>
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #28C840"></span>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 0 10px">
+<div style="height: 28px; border-radius: 9px; display: flex; align-items: center; gap: 6px; padding: 0 7px 0 11px">
+<span aria-hidden="true" style="width: 15px; height: 15px; border-radius: 4px; background: #2F6F4F; color: #FFFFFF; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">F</span>
+<span style="flex: 1; min-width: 0; font-size: 12.5px; color: #C8C8C8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Ada Lovelace — Field notes</span>
+</div>
+<div style="height: 28px; border-radius: 9px; display: flex; align-items: center; gap: 6px; padding: 0 7px 0 11px; background: rgba(255,255,255,0.09)">
+<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#C8C8C8" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"></circle><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"></path></svg>
+<span style="flex: 1; min-width: 0; font-size: 12.5px">Settings</span>
+</div>
+</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; height: calc(100% - 16px); margin: 8px 8px 8px 0; background: #1E1E1E; border-radius: 10px; box-shadow: 0 1px 6px rgba(0,0,0,0.35), 0 0 0 1px rgba(255,255,255,0.08); overflow: hidden; display: flex; flex-wrap: wrap">
+<nav aria-label="Settings sections" style="flex: 1 1 200px; max-width: 216px; height: 100%; box-sizing: border-box; padding: 18px 10px; background: #1A1A1A; border-right: 1px solid #2A2A2A; display: flex; flex-direction: column; gap: 2px">
+<p style="margin: 0 8px 10px; font-size: 13px; font-weight: 600">Settings</p>
+<label for="find" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Find a setting</label>
+<input id="find" type="search" placeholder="Find a setting" style="height: 30px; box-sizing: border-box; margin: 0 0 10px; padding: 0 10px; border: 1px solid #6E6E6E; border-radius: 8px; background: #232323; font-size: 12.5px; outline: none">
+<a href="#" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #C8C8C8"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"></circle><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6"></path></svg>General</a>
+<a href="#" aria-current="page" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #EDEDED; background: rgba(255,255,255,0.08); font-weight: 500"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5 13.5 5.5 6.5 12.5 3 13l.5-3.5z"></path></svg>Appearance</a>
+<a href="#" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #C8C8C8"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.5" y="4.5" width="9" height="9" rx="1.5"></rect><path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7"></path></svg>Tabs</a>
+<a href="#" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #C8C8C8"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"></circle><path d="M2.5 8h11M8 2.5c2 2 2 9 0 11M8 2.5c-2 2-2 9 0 11"></path></svg>Browsing</a>
+<a href="#" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #C8C8C8"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2.5 13.5 5 8 7.5 2.5 5zM2.5 8 8 10.5 13.5 8M2.5 11 8 13.5l5.5-2.5"></path></svg>Spaces &amp; Pins</a>
+<a href="#" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #C8C8C8; margin-top: 8px"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="5.5" cy="8" r="2.5"></circle><path d="M8 8h5.5M11.5 8v2.2"></path></svg>Passwords</a>
+<a href="#" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #C8C8C8"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2 13 4v4c0 3-2.2 5-5 6-2.800-1-5-3-5-6V4z"></path></svg>Privacy</a>
+<a href="#" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #C8C8C8"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 5.5h2.4a1.7 1.7 0 1 1 3.4 0h2.7v2.6a1.7 1.7 0 1 1 0 3.4V14H3v-2.5a1.7 1.7 0 1 0 0-3.4z"></path></svg>Extensions</a>
+<a href="#" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #C8C8C8"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="4.5" width="12" height="7" rx="1.5"></rect><path d="M5 9.2h6"></path></svg>Keyboard &amp; Mouse</a>
+<a href="#" style="height: 28px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; font-size: 13px; text-decoration: none; color: #C8C8C8; margin-top: 8px"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="5.5"></circle><path d="M8 7.2v3.6M8 5.2v.2"></path></svg>About</a>
+</nav>
+
+<section style="flex: 999 1 420px; min-width: 0; height: 100%; box-sizing: border-box; padding: 26px 40px; overflow: hidden; display: flex; flex-direction: column; align-items: center">
+<div style="width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 12px">
+<h1 style="margin: 0 0 4px; font-size: 17px; font-weight: 600">Appearance</h1>
+<h2 style="margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: #9A9A9A">WINDOW</h2>
+<div style="border: 1px solid #2E2E2E; border-radius: 12px; background: #212121; display: flex; flex-direction: column">
+<div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid #2E2E2E">
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 500">Tabs</span><span style="font-size: 12px; color: #9A9A9A">Across the top, down a side as a column, or as icons only</span></span>
+<div role="radiogroup" aria-label="Tabs" style="display: flex; flex-wrap: wrap; gap: 10px">
+<button role="radio" aria-checked="false" style="width: 72px; border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 5px; align-items: center; font-size: 12px; color: #C8C8C8"><span aria-hidden="true" style="width: 72px; height: 46px; border-radius: 8px; border: 1px solid #6E6E6E; background: #2A2A2A; display: flex; flex-direction: column; padding: 5px; box-sizing: border-box; gap: 4px"><span style="height: 5px; border-radius: 2px; background: #555555"></span><span style="flex: 1; border-radius: 3px; background: #1A1A1A"></span></span>Top</button>
+<button role="radio" aria-checked="true" style="width: 72px; border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 5px; align-items: center; font-size: 12px; font-weight: 600"><span aria-hidden="true" style="width: 72px; height: 46px; border-radius: 8px; border: 2px solid #EDEDED; background: #2A2A2A; display: flex; padding: 4px; box-sizing: border-box; gap: 4px"><span style="width: 16px; border-radius: 2px; background: #555555"></span><span style="flex: 1; border-radius: 3px; background: #1A1A1A"></span></span>Left</button>
+<button role="radio" aria-checked="false" style="width: 72px; border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 5px; align-items: center; font-size: 12px; color: #C8C8C8"><span aria-hidden="true" style="width: 72px; height: 46px; border-radius: 8px; border: 1px solid #6E6E6E; background: #2A2A2A; display: flex; padding: 5px; box-sizing: border-box; gap: 4px"><span style="flex: 1; border-radius: 3px; background: #1A1A1A"></span><span style="width: 16px; border-radius: 2px; background: #555555"></span></span>Right</button>
+<button role="radio" aria-checked="false" style="width: 72px; border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 5px; align-items: center; font-size: 12px; color: #C8C8C8"><span aria-hidden="true" style="width: 72px; height: 46px; border-radius: 8px; border: 1px solid #6E6E6E; background: #2A2A2A; display: flex; padding: 5px; box-sizing: border-box; gap: 4px"><span style="width: 6px; border-radius: 2px; background: #555555"></span><span style="flex: 1; border-radius: 3px; background: #1A1A1A"></span></span>Icons only</button>
+</div>
+</div>
+<div style="padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #2E2E2E">
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 500">Hide the column until the pointer reaches the edge</span><span style="font-size: 12px; color: #9A9A9A">The page takes the whole window</span></span>
+<button role="switch" aria-checked="false" aria-label="Hide the column until the pointer reaches the edge" style="width: 34px; height: 20px; border: 0; border-radius: 10px; background: #767676; padding: 2px; display: flex; justify-content: flex-start; flex: none"><span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 50%; background: #FFFFFF"></span></button>
+</div>
+<div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid #2E2E2E">
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 500">The page as a card</span><span style="font-size: 12px; color: #9A9A9A">A little room around the page, with rounded corners</span></span>
+<div role="radiogroup" aria-label="The page as a card" style="display: flex; flex-wrap: wrap; gap: 10px">
+<button role="radio" aria-checked="true" style="width: 84px; border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 5px; align-items: center; font-size: 12px; font-weight: 600"><span aria-hidden="true" style="width: 84px; height: 52px; border-radius: 8px; border: 2px solid #EDEDED; background: #2A2A2A; display: flex; padding: 5px; box-sizing: border-box; gap: 5px"><span style="width: 16px; border-radius: 2px; background: #555555"></span><span style="flex: 1; border-radius: 5px; background: #1A1A1A"></span></span>As a card</button>
+<button role="radio" aria-checked="false" style="width: 84px; border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 5px; align-items: center; font-size: 12px; color: #C8C8C8"><span aria-hidden="true" style="width: 84px; height: 52px; border-radius: 8px; border: 1px solid #6E6E6E; background: #1A1A1A; display: flex; box-sizing: border-box; overflow: hidden"><span style="width: 22px; background: #2A2A2A; border-right: 1px solid #3A3A3A"></span><span style="flex: 1"></span></span>Edge to edge</button>
+</div>
+</div>
+<div style="padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px">
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 500">Glass</span><span style="font-size: 12px; color: #9A9A9A">What is behind the window shows through the tabs and the frame, blurred</span></span>
+<button role="switch" aria-checked="true" aria-label="Glass" style="width: 34px; height: 20px; border: 0; border-radius: 10px; background: #EDEDED; padding: 2px; display: flex; justify-content: flex-end; flex: none"><span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 50%; background: #161616"></span></button>
+</div>
+</div>
+</div>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

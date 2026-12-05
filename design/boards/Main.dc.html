@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Side tabs, the page as a card</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEDED}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 100%; height: 820px; display: flex; flex-wrap: wrap; background: #161616; font-family: Inter, system-ui, sans-serif; color: #EDEDED; overflow: hidden; box-sizing: border-box">
+
+<nav aria-label="Tabs" style="width: 232px; flex: 0 0 232px; height: 100%; display: flex; flex-direction: column; box-sizing: border-box">
+<div style="height: 52px; flex: none; display: flex; align-items: center; padding: 0 10px 0 19px; gap: 8px">
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57"></span>
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E"></span>
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #28C840"></span>
+<div style="margin-left: 19px; display: flex; gap: 4px">
+<button aria-label="Back" style="width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; display: flex; align-items: center; justify-content: center; color: #9A9A9A; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8l4.5 4.5"></path></svg></button>
+<button aria-label="Forward" style="width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; display: flex; align-items: center; justify-content: center; color: #5E5E5E; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"></path></svg></button>
+<button aria-label="Reload" style="width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; display: flex; align-items: center; justify-content: center; color: #9A9A9A; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6"></path><path d="M13 2.5V5h-2.5"></path></svg></button>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 0 10px 10px">
+<button aria-label="Mail, pinned" style="height: 34px; border: 0; border-radius: 9px; background: rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; padding: 0"><span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 4px; background: #D9433A; color: #FFFFFF; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">M</span></button>
+<button aria-label="Calendar, pinned" style="height: 34px; border: 0; border-radius: 9px; background: rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; padding: 0"><span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 4px; background: #3B7DE9; color: #FFFFFF; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">C</span></button>
+<button aria-label="Code, pinned" style="height: 34px; border: 0; border-radius: 9px; background: rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; padding: 0"><span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 4px; background: #EDEDED; color: #161616; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">G</span></button>
+</div>
+
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 0 10px">
+<div style="height: 28px; border-radius: 9px; display: flex; align-items: center; gap: 6px; padding: 0 7px 0 11px">
+<span aria-hidden="true" style="width: 15px; height: 15px; border-radius: 4px; background: #FF6600; color: #FFFFFF; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">Y</span>
+<span style="flex: 1; min-width: 0; font-size: 12.5px; color: #C8C8C8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Hacker News</span>
+</div>
+<div style="height: 28px; border-radius: 9px; display: flex; align-items: center; gap: 6px; padding: 0 7px 0 11px">
+<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#9A9A9A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"></circle><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"></path></svg>
+<span style="flex: 1; min-width: 0; font-size: 12.5px; color: #C8C8C8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Settings</span>
+</div>
+<div style="height: 28px; border-radius: 9px; display: flex; align-items: center; gap: 6px; padding: 0 7px 0 11px; background: rgba(255,255,255,0.09)">
+<span aria-hidden="true" style="width: 15px; height: 15px; border-radius: 4px; background: #2F6F4F; color: #FFFFFF; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">F</span>
+<span style="flex: 1; min-width: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="color: #9A9A9A">notes.</span><span style="font-weight: 500">fieldnotes.example</span></span>
+<button aria-label="Close tab" style="width: 15px; height: 15px; border: 0; background: transparent; color: #9A9A9A; padding: 0; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 2l6 6M8 2l-6 6"></path></svg></button>
+</div>
+<button style="height: 28px; border: 0; background: transparent; border-radius: 9px; display: flex; align-items: center; gap: 8px; padding: 0 11px; font-size: 12.5px; color: #8A8A8A; text-align: left">
+<svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"></path></svg>
+<span>New tab</span>
+</button>
+</div>
+
+<div style="height: 36px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 10px 10px">
+<button aria-label="Home" style="width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: #9A9A9A; display: flex; align-items: center; justify-content: center; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.5 8 3l5.5 4.5V13h-3.6V9.6H6.1V13H2.5z"></path></svg></button>
+<button aria-label="Bookmarks" style="width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: #9A9A9A; display: flex; align-items: center; justify-content: center; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 2.5h7v11L8 11l-3.5 2.5z"></path></svg></button>
+<span style="flex: 1"></span>
+<button aria-label="Downloads" style="width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: #9A9A9A; display: flex; align-items: center; justify-content: center; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.5M4.8 7.2 8 10.4l3.2-3.2M3 13.5h10"></path></svg></button>
+<button aria-label="Extensions" style="width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: #9A9A9A; display: flex; align-items: center; justify-content: center; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 5.5h2.4a1.7 1.7 0 1 1 3.4 0h2.7v2.6a1.7 1.7 0 1 1 0 3.4V14H3v-2.5a1.7 1.7 0 1 0 0-3.4z"></path></svg></button>
+</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; height: calc(100% - 16px); margin: 8px 8px 8px 0; background: #1E1E1E; border-radius: 10px; box-shadow: 0 1px 6px rgba(0,0,0,0.35), 0 0 0 1px rgba(255,255,255,0.08); overflow: hidden; display: flex; justify-content: center">
+<article style="width: 100%; max-width: 640px; padding: 72px 32px; box-sizing: border-box">
+<p style="margin: 0 0 10px; font-size: 13px; color: #9A9A9A">Field notes · People in computing</p>
+<h1 style="margin: 0 0 20px; font-size: 34px; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em">Ada Lovelace</h1>
+<p style="margin: 0 0 16px; font-size: 16px; line-height: 1.65; color: #D0D0D0">Augusta Ada King, Countess of Lovelace (1815–1852), was an English mathematician and writer, chiefly known for her work on Charles Babbage's proposed mechanical general-purpose computer, the <a href="#">Analytical Engine</a>.</p>
+<p style="margin: 0; font-size: 16px; line-height: 1.65; color: #D0D0D0">The page is a card: 8 px from the window's edges, 10 px corners, a faint edge. The tab you're on says its site, with the part nobody can fake in the heavier weight.</p>
+</article>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

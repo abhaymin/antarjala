@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Glass, icons only, on the right</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEDED}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 100%; height: 820px; box-sizing: border-box; padding: 28px 32px; background: linear-gradient(200deg, #3B2A4A 0%, #7A3E4B 38%, #C96A4A 70%, #2C3E50 100%); font-family: Inter, system-ui, sans-serif; color: #EDEDED; overflow: hidden">
+<div style="width: 100%; height: 100%; display: flex; flex-wrap: wrap; border-radius: 14px; overflow: hidden; background: rgba(22,22,22,0.58); box-shadow: 0 24px 64px rgba(0,0,0,0.45), 0 0 0 1px rgba(255,255,255,0.14)">
+
+<main style="flex: 999 1 560px; min-width: 0; height: calc(100% - 16px); margin: 8px 0 8px 8px; background: #1E1E1E; border-radius: 10px; box-shadow: 0 1px 6px rgba(0,0,0,0.35), 0 0 0 1px rgba(255,255,255,0.08); overflow: hidden; display: flex; justify-content: center">
+<article style="width: 100%; max-width: 620px; padding: 64px 32px; box-sizing: border-box">
+<p style="margin: 0 0 10px; font-size: 13px; color: #9A9A9A">Field notes</p>
+<h1 style="margin: 0 0 18px; font-size: 32px; line-height: 1.15; font-weight: 600">Glass, with the tabs as icons</h1>
+<p style="margin: 0 0 14px; font-size: 16px; line-height: 1.65; color: #D0D0D0">With Glass on, the desktop shows through the frame and the column, blurred. The page stays solid.</p>
+<p style="margin: 0; font-size: 16px; line-height: 1.65; color: #D0D0D0">Icons only: a 52 px column, here on the right. The window lights, then back, forward and reload, then one icon a tab.</p>
+</article>
+</main>
+
+<nav aria-label="Tabs" style="width: 52px; flex: 0 0 52px; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0 10px">
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57"></span>
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E"></span>
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #28C840; margin-bottom: 8px"></span>
+<button aria-label="Back" style="width: 28px; height: 26px; border: 0; border-radius: 7px; background: transparent; display: flex; align-items: center; justify-content: center; color: #C8C8C8; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8l4.5 4.5"></path></svg></button>
+<button aria-label="Forward" style="width: 28px; height: 26px; border: 0; border-radius: 7px; background: transparent; display: flex; align-items: center; justify-content: center; color: #8A8A8A; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"></path></svg></button>
+<button aria-label="Reload" style="width: 28px; height: 26px; border: 0; border-radius: 7px; background: transparent; display: flex; align-items: center; justify-content: center; color: #C8C8C8; padding: 0; margin-bottom: 8px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6"></path><path d="M13 2.5V5h-2.5"></path></svg></button>
+<button aria-label="Field notes, current tab" aria-pressed="true" style="width: 32px; height: 32px; border: 0; border-radius: 9px; background: rgba(255,255,255,0.14); display: flex; align-items: center; justify-content: center; padding: 0"><span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 4px; background: #2F6F4F; color: #FFFFFF; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">F</span></button>
+<button aria-label="Hacker News" style="width: 32px; height: 32px; border: 0; border-radius: 9px; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0"><span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 4px; background: #FF6600; color: #FFFFFF; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">Y</span></button>
+<button aria-label="Wikipedia" style="width: 32px; height: 32px; border: 0; border-radius: 9px; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0"><span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 4px; background: #3B7DE9; color: #FFFFFF; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">W</span></button>
+<button aria-label="New tab" style="width: 32px; height: 32px; border: 0; border-radius: 9px; background: transparent; color: #C8C8C8; display: flex; align-items: center; justify-content: center; padding: 0"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"></path></svg></button>
+<span style="flex: 1"></span>
+<button aria-label="Bookmarks" style="width: 28px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: #C8C8C8; display: flex; align-items: center; justify-content: center; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 2.5h7v11L8 11l-3.5 2.5z"></path></svg></button>
+<button aria-label="Home" style="width: 28px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: #C8C8C8; display: flex; align-items: center; justify-content: center; padding: 0"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.5 8 3l5.5 4.5V13h-3.6V9.6H6.1V13H2.5z"></path></svg></button>
+</nav>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

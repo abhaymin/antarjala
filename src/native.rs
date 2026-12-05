@@ -1,0 +1,614 @@
+// What only one OS's web engine can do, behind the same few functions.
+//
+// - Linux, WebKitGTK: the block list compiled by WebKit, hidden things worn
+//   before the first paint, WebKit's favicon store, its find with highlights,
+//   keys taken back from the page, the video floated in a window of its own,
+//   and KWin's blur behind the glass.
+// - macOS, WKWebView: the same block list as a WKContentRuleList; the rest
+//   through the page bridge (shared/bridge.js) and the OS's picture in picture.
+// - Windows, WebView2: the block list read by `rules` on every request, its
+//   hiding rules worn by the bridge, keys and find through the bridge too.
+//
+// Only the Linux half is built and run here; the others are written for
+// their OS and need building there.
+
+pub use imp::*;
+
+#[cfg(target_os = "linux")]
+mod imp {
+    use crate::browser::Browser;
+    use crate::keys;
+    use crate::store;
+    use crate::web;
+    use glib::translate::ToGlibPtr;
+    use gpui_kit::*;
+    use gtk::{gdk, gio, glib, prelude::*};
+    use std::sync::Arc;
+    use webkit2gtk::{
+        ffi, FaviconDatabaseExt, FindControllerExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
+        ResponsePolicyDecisionExt, SettingsExt, UserContentInjectedFrames, UserContentManager, UserContentManagerExt,
+        UserScript, UserScriptInjectionTime, UserStyleLevel, UserStyleSheet, WebContextExt, WebViewExt,
+    };
+    use wry::WebViewExtUnix;
+
+    pub const PAGE_KEYS: bool = false;
+    pub const NATIVE_SHEETS: bool = true;
+    pub const NATIVE_SHIELD_CSS: bool = true;
+    pub const NATIVE_CONTENT_SCRIPTS: bool = true;
+    pub const NATIVE_ICONS: bool = true;
+    pub const FLOAT_IN_WINDOW: bool = true;
+
+    #[derive(Default)]
+    pub struct Shield {
+        /// The compiled block list, as WebKit's pointer (0 until it is ready).
+        filter: usize,
+        icons: bool,
+    }
+
+    /// A video floated out of its tab: the window it sits in, and where it came from.
+    pub struct Floating(pub u64, gtk::Window, gtk::Container);
+
+    type Page = webkit2gtk::WebView;
+
+    fn page(b: &Browser, id: u64) -> Option<Page> {
+        b.tab(id).and_then(|t| t.handle.as_ref()).map(|h| h.raw().webview())
+    }
+
+    /// No Rust binding exists for WebKit's content filters, so they are called directly.
+    pub fn compile_shield(b: &mut Browser) {
+        let dir = std::ffi::CString::new(store::home().join("filters").to_string_lossy().as_bytes()).unwrap();
+        let rules = glib::Bytes::from_static(web::SHIELD.as_bytes());
+        unsafe {
+            let store = ffi::webkit_user_content_filter_store_new(dir.as_ptr());
+            let ptr: *mut glib::ffi::GBytes = rules.to_glib_none().0;
+            let data = Box::into_raw(Box::new(b.link.clone())) as glib::ffi::gpointer;
+            ffi::webkit_user_content_filter_store_save(store, c"search-shield".as_ptr(), ptr, std::ptr::null_mut(), Some(compiled), data);
+        }
+    }
+
+    unsafe extern "C" fn compiled(source: *mut glib::gobject_ffi::GObject, res: *mut gio::ffi::GAsyncResult, data: glib::ffi::gpointer) {
+        let link: Box<web::Link> = Box::from_raw(data as *mut web::Link);
+        let mut err: *mut glib::ffi::GError = std::ptr::null_mut();
+        let filter = ffi::webkit_user_content_filter_store_save_finish(source as *mut _, res, &mut err) as usize;
+        let why = if err.is_null() { String::new() } else { std::ffi::CStr::from_ptr((*err).message).to_string_lossy().to_string() };
+        glib::gobject_ffi::g_object_unref(source);
+        link.send(move |b, _, cx| {
+            if filter == 0 {
+                b.note(&format!("The ad blocker couldn't start: {why}"), cx);
+            }
+            b.web.shield.filter = filter;
+            web::settle(b);
+        });
+    }
+
+    /// The ad blocker on or off for this page's site.
+    pub fn tune(b: &Browser, id: u64, host: &str) {
+        let on = b.settings.shield && !web::paused(&b.settings.shield_paused, host);
+        let Some(ucm) = page(b, id).and_then(|p| p.user_content_manager()) else { return };
+        unsafe {
+            let m: *mut ffi::WebKitUserContentManager = ucm.to_glib_none().0;
+            ffi::webkit_user_content_manager_remove_all_filters(m);
+            if on && b.web.shield.filter != 0 {
+                ffi::webkit_user_content_manager_add_filter(m, b.web.shield.filter as *mut ffi::WebKitUserContentFilter);
+            }
+        }
+    }
+
+    /// Each site's hidden things, worn from before the first paint.
+    fn sheets(b: &Browser, ucm: &UserContentManager) {
+        ucm.remove_all_style_sheets();
+        for (host, items) in &b.hidden {
+            if items.is_empty() {
+                continue;
+            }
+            let css = items.iter().map(|h| web::rule(&h.selector)).collect::<Vec<_>>().join("\n");
+            let allow = [format!("*://{host}/*"), format!("*://*.{host}/*")];
+            let allow: Vec<&str> = allow.iter().map(String::as_str).collect();
+            ucm.add_style_sheet(&UserStyleSheet::new(&css, UserContentInjectedFrames::AllFrames, UserStyleLevel::User, &allow, &[]));
+        }
+    }
+
+    pub fn sheets_all(b: &Browser) {
+        for t in b.tabs_all() {
+            if let Some(ucm) = page(b, t.id).and_then(|p| p.user_content_manager()) {
+                sheets(b, &ucm);
+            }
+        }
+    }
+
+    /// The page's own icon as a picture for the column.
+    fn image(surface: &gtk::cairo::Surface) -> Option<Arc<Image>> {
+        let img = gtk::cairo::ImageSurface::try_from(surface.clone()).ok()?;
+        let pb = gdk::pixbuf_get_from_surface(&img, 0, 0, img.width(), img.height())?;
+        let bytes = pb.save_to_bufferv("png", &[]).ok()?;
+        Some(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
+    }
+
+    /// The script world extensions' content scripts run in, apart from the page's own, as
+    /// Chrome's isolated worlds are: the page can't reach their chrome.*, and its CSP and
+    /// Trusted Types don't stop them.
+    const WORLD: &str = "search-extensions";
+
+    /// Extensions' content scripts as WebKit's own user scripts in their world, each
+    /// injected only where its patterns match; their messages come back from that world.
+    pub fn content_scripts(b: &Browser, id: u64, wv: &wry::WebView, shim: &str, scripts: &[crate::ext::Injected]) {
+        let Some(ucm) = wv.webview().user_content_manager() else { return };
+        if shim.is_empty() {
+            return;
+        }
+        ucm.register_script_message_handler_in_world("searchExt", WORLD);
+        let link = b.link.clone();
+        ucm.connect_script_message_received(Some("searchExt"), move |_, r| {
+            use javascriptcore::ValueExt;
+            let Some(m) = r.js_value().map(|v| v.to_str().to_string()) else { return };
+            link.send(move |b, w, cx| crate::ext::message(b, crate::ext::Ctx::Tab(id), &m, w, cx));
+        });
+        let all = UserContentInjectedFrames::AllFrames;
+        ucm.add_script(&UserScript::for_world(shim, all, UserScriptInjectionTime::Start, WORLD, &[], &[]));
+        for s in scripts {
+            let allow: Vec<&str> = s.allow.iter().map(String::as_str).collect();
+            let block: Vec<&str> = s.block.iter().map(String::as_str).collect();
+            let frames = if s.all_frames { all } else { UserContentInjectedFrames::TopFrame };
+            let time = if s.start { UserScriptInjectionTime::Start } else { UserScriptInjectionTime::End };
+            let script = if s.main {
+                UserScript::new(&s.source, frames, time, &allow, &block)
+            } else {
+                UserScript::for_world(&s.source, frames, time, WORLD, &allow, &block)
+            };
+            ucm.add_script(&script);
+        }
+    }
+
+    /// SEARCH_CONSOLE: an extension page's console, written out, for whoever is working on Search.
+    pub fn console(wv: &wry::WebView) {
+        if let Some(s) = WebViewExt::settings(&wv.webview()) {
+            s.set_enable_write_console_messages_to_stdout(std::env::var("SEARCH_CONSOLE").is_ok());
+        }
+    }
+
+    /// A script for the extensions' world in a tab's page.
+    pub fn run_in_world(b: &Browser, id: u64, js: &str) {
+        if let Some(p) = page(b, id) {
+            p.evaluate_javascript(js, Some(WORLD), None, None::<&gio::Cancellable>, |_| {});
+        }
+    }
+
+    pub fn attach(b: &mut Browser, id: u64, wv: &wry::WebView) {
+        let p = wv.webview();
+        if !b.web.shield.icons {
+            // WebKit keeps favicons only once it is told where.
+            if let Some(c) = p.context() {
+                c.set_favicon_database_directory(Some(store::home().join("icons").to_str().unwrap_or("")));
+            }
+            b.web.shield.icons = true;
+        }
+        if let Some(s) = WebViewExt::settings(&p) {
+            s.set_enable_write_console_messages_to_stdout(std::env::var("SEARCH_CONSOLE").is_ok());
+            s.set_enable_developer_extras(true);
+            s.set_enable_smooth_scrolling(true);
+            s.set_javascript_can_open_windows_automatically(false);
+        }
+        if let Some(ucm) = p.user_content_manager() {
+            sheets(b, &ucm);
+        }
+        let link = b.link.clone();
+        let l = link.clone();
+        p.connect_favicon_notify(move |p| {
+            let icon = p.favicon().and_then(|s| image(&s));
+            l.send(move |b, _, cx| {
+                if let Some(t) = b.tab_mut(id) {
+                    if icon.is_some() {
+                        t.icon = icon;
+                    }
+                }
+                cx.notify();
+            });
+        });
+        let l = link.clone();
+        p.connect_close(move |_| l.send(move |b, w, cx| b.close(id, w, cx)));
+        p.connect_decide_policy(|_, d, kind| {
+            if kind == PolicyDecisionType::Response {
+                if let Some(r) = d.downcast_ref::<ResponsePolicyDecision>() {
+                    if !r.is_mime_type_supported() {
+                        d.download();
+                        return true;
+                    }
+                }
+            }
+            false
+        });
+        // While the page has the keyboard, the browser's keys still belong to the browser.
+        let (l, overlay) = (link.clone(), b.web.overlay.clone());
+        p.connect_key_press_event(move |_, ev| {
+            let m = ev.state();
+            let name = ev.keyval().name().map(|n| n.to_string()).unwrap_or_default();
+            let key = keys::gtk_key(&name, ev.keyval().to_unicode());
+            let ctrl = m.contains(gdk::ModifierType::CONTROL_MASK);
+            let mods = keys::Mods {
+                primary: ctrl,
+                ctrl,
+                shift: m.contains(gdk::ModifierType::SHIFT_MASK) || name == "ISO_Left_Tab",
+                alt: m.contains(gdk::ModifierType::MOD1_MASK),
+            };
+            match keys::command(false, mods, &key) {
+                Some(keys::Cmd::Escape) if !overlay.get() => glib::Propagation::Proceed,
+                Some(c) => {
+                    l.send(move |b, w, cx| {
+                        b.run(c, w, cx);
+                    });
+                    glib::Propagation::Stop
+                }
+                None => glib::Propagation::Proceed,
+            }
+        });
+        if let Some(fc) = p.find_controller() {
+            let l = link.clone();
+            fc.connect_counted_matches(move |_, n| {
+                l.send(move |b, _, cx| {
+                    b.find_count = if n == 1 { "1 match".into() } else { format!("{n} matches") };
+                    cx.notify();
+                })
+            });
+            let l = link.clone();
+            fc.connect_failed_to_find_text(move |_| {
+                l.send(|b, _, cx| {
+                    b.find_count = "Not found".into();
+                    cx.notify();
+                })
+            });
+        }
+        // A video going full screen takes the whole window, not wry's own.
+        let l = link.clone();
+        p.connect_enter_fullscreen(move |_| {
+            l.send(|b, w, cx| {
+                b.full = true;
+                if !w.is_fullscreen() {
+                    w.toggle_fullscreen();
+                }
+                cx.notify();
+            });
+            true
+        });
+        let l = link;
+        p.connect_leave_fullscreen(move |_| {
+            l.send(|b, w, cx| {
+                b.full = false;
+                if w.is_fullscreen() {
+                    w.toggle_fullscreen();
+                }
+                cx.notify();
+            });
+            true
+        });
+    }
+
+    /// Restored tabs ask WebKit's icon store once, so they show their icon before they load.
+    pub fn stored_icons(b: &mut Browser) {
+        let Some(db) = b
+            .spaces
+            .iter()
+            .flat_map(|s| s.tabs.iter())
+            .find_map(|t| t.handle.as_ref())
+            .and_then(|h| h.raw().webview().context())
+            .and_then(|c| c.favicon_database())
+        else {
+            return;
+        };
+        let ask: Vec<(u64, String)> = b
+            .spaces
+            .iter()
+            .flat_map(|s| s.tabs.iter())
+            .filter(|t| t.icon.is_none() && !t.asked_icon && !t.url.is_empty())
+            .map(|t| (t.id, t.url.clone()))
+            .collect();
+        for (id, url) in ask {
+            if let Some(t) = b.tab_mut(id) {
+                t.asked_icon = true;
+            }
+            let l = b.link.clone();
+            db.favicon(&url, None::<&gio::Cancellable>, move |res| {
+                if let Some(icon) = res.ok().and_then(|s| image(&s)) {
+                    l.send(move |b, _, cx| {
+                        if let Some(t) = b.tab_mut(id) {
+                            t.icon = Some(icon);
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+        }
+    }
+
+    pub fn playing(h: &gpui_webview::WebViewHandle) -> bool {
+        h.raw().webview().is_playing_audio()
+    }
+
+    pub fn reload_origin(b: &Browser, id: u64) -> bool {
+        page(b, id).map(|p| p.reload_bypass_cache()).is_some()
+    }
+
+    pub fn find(b: &mut Browser, text: &str) -> bool {
+        let Some(fc) = page(b, b.active()).and_then(|p| p.find_controller()) else { return true };
+        if text.is_empty() {
+            fc.search_finish();
+            b.find_count.clear();
+            return true;
+        }
+        let opts = webkit2gtk::FindOptions::CASE_INSENSITIVE | webkit2gtk::FindOptions::WRAP_AROUND;
+        fc.count_matches(text, opts.bits(), 1000);
+        fc.search(text, opts.bits(), 1000);
+        true
+    }
+
+    pub fn find_step(b: &mut Browser, forward: bool) -> bool {
+        if let Some(fc) = page(b, b.active()).and_then(|p| p.find_controller()) {
+            if forward {
+                fc.search_next()
+            } else {
+                fc.search_previous()
+            }
+        }
+        true
+    }
+
+    /// The page's video is styled to fill its view; the view goes into a small window above the rest.
+    pub fn floated(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
+        let Some(p) = page(b, id) else { return };
+        let Some(parent) = p.parent().and_then(|w| w.downcast::<gtk::Container>().ok()) else { return };
+        let win = gtk::Window::new(gtk::WindowType::Toplevel);
+        win.set_title("Antarjāla — video");
+        win.set_default_size(480, 270);
+        win.set_keep_above(true);
+        parent.remove(&p);
+        win.add(&p);
+        win.show_all();
+        let l = b.link.clone();
+        win.connect_delete_event(move |_, _| {
+            l.send(|b, _, cx| unfloat(b, cx));
+            glib::Propagation::Stop
+        });
+        b.floating = Some(Floating(id, win, parent));
+        b.sync_views(cx);
+        cx.notify();
+    }
+
+    pub fn unfloat(b: &mut Browser, cx: &mut Context<Browser>) {
+        let Some(Floating(id, win, parent)) = b.floating.take() else { return };
+        if let Some(p) = page(b, id) {
+            web::run_js(b, id, "window.__searchFloat && window.__searchFloat(false)");
+            win.remove(&p);
+            parent.add(&p);
+            p.show();
+        }
+        unsafe { win.destroy() };
+        b.sync_views(cx);
+        cx.notify();
+    }
+
+    /// Glass: KWin blurs what is behind the window, inside `region` (x, y, width, height in
+    /// device pixels: the window less its shadow margin), or nowhere.
+    pub fn blur(window: &Window, region: Option<[i64; 4]>) {
+        use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+        let xid = match handle.as_raw() {
+            RawWindowHandle::Xcb(h) => h.window.get() as u64,
+            RawWindowHandle::Xlib(h) => h.window as u64,
+            _ => return,
+        };
+        unsafe {
+            let d = x11::xlib::XOpenDisplay(std::ptr::null());
+            if d.is_null() {
+                return;
+            }
+            let atom = x11::xlib::XInternAtom(d, c"_KDE_NET_WM_BLUR_BEHIND_REGION".as_ptr(), 0);
+            match region {
+                Some(r) => {
+                    // Xlib takes 32-bit properties as C longs.
+                    let data: [std::os::raw::c_long; 4] = [r[0] as _, r[1] as _, r[2] as _, r[3] as _];
+                    x11::xlib::XChangeProperty(d, xid, atom, x11::xlib::XA_CARDINAL, 32, x11::xlib::PropModeReplace, data.as_ptr() as *const u8, 4);
+                }
+                None => {
+                    x11::xlib::XDeleteProperty(d, xid, atom);
+                }
+            }
+            x11::xlib::XFlush(d);
+            x11::xlib::XCloseDisplay(d);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use crate::browser::Browser;
+    use crate::web;
+    use gpui_kit::*;
+    use objc2::rc::Retained;
+    use objc2_foundation::{NSError, NSString};
+    use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore};
+    use std::cell::RefCell;
+    use wry::WebViewExtMacOS;
+
+    pub const PAGE_KEYS: bool = false;
+    pub const NATIVE_SHEETS: bool = false;
+    pub const NATIVE_SHIELD_CSS: bool = true;
+    pub const NATIVE_ICONS: bool = false;
+    pub const FLOAT_IN_WINDOW: bool = false;
+
+    #[derive(Default)]
+    pub struct Shield;
+
+    pub struct Floating(pub u64);
+
+    thread_local! {
+        static LIST: RefCell<Option<Retained<WKContentRuleList>>> = const { RefCell::new(None) };
+    }
+
+    /// WebKit compiles the same rules Search's Shield.swift does, as a WKContentRuleList.
+    pub fn compile_shield(b: &mut Browser) {
+        let link = b.link.clone();
+        unsafe {
+            let Some(store) = WKContentRuleListStore::defaultStore() else { return };
+            let done = block2::RcBlock::new(move |list: *mut WKContentRuleList, _err: *mut NSError| {
+                if let Some(list) = Retained::retain(list) {
+                    LIST.with(|l| *l.borrow_mut() = Some(list));
+                }
+                link.send(|b, _, _| web::settle(b));
+            });
+            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+                Some(&NSString::from_str("search-shield")),
+                Some(&NSString::from_str(web::SHIELD)),
+                &done,
+            );
+        }
+    }
+
+    pub fn tune(b: &Browser, id: u64, host: &str) {
+        let on = b.settings.shield && !web::paused(&b.settings.shield_paused, host);
+        let Some(h) = b.tab(id).and_then(|t| t.handle.as_ref()) else { return };
+        let view = h.raw().webview();
+        unsafe {
+            let ucc = view.configuration().userContentController();
+            ucc.removeAllContentRuleLists();
+            if on {
+                LIST.with(|l| {
+                    if let Some(list) = l.borrow().as_ref() {
+                        ucc.addContentRuleList(list);
+                    }
+                });
+            }
+        }
+    }
+
+    pub fn sheets_all(_: &Browser) {}
+    pub fn attach(_: &mut Browser, _: u64, _: &wry::WebView) {}
+    pub const NATIVE_CONTENT_SCRIPTS: bool = false;
+    pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
+    pub fn run_in_world(_: &Browser, _: u64, _: &str) {}
+    pub fn console(_: &wry::WebView) {}
+    pub fn stored_icons(_: &mut Browser) {}
+    pub fn playing(_: &gpui_webview::WebViewHandle) -> bool {
+        false
+    }
+    pub fn reload_origin(_: &Browser, _: u64) -> bool {
+        false
+    }
+    pub fn find(_: &mut Browser, _: &str) -> bool {
+        false
+    }
+    pub fn find_step(_: &mut Browser, _: bool) -> bool {
+        false
+    }
+    pub fn floated(_: &mut Browser, _: u64, _: &mut Context<Browser>) {}
+    pub fn unfloat(b: &mut Browser, _: &mut Context<Browser>) {
+        b.floating = None;
+    }
+    /// The Mac blurs a see-through window itself (GPUI's Blurred background).
+    pub fn blur(_: &Window, _: Option<[i64; 4]>) {}
+}
+
+#[cfg(target_os = "windows")]
+mod imp {
+    use crate::address;
+    use crate::browser::Browser;
+    use crate::rules::Rules;
+    use crate::web;
+    use gpui_kit::*;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2WebResourceRequestedEventArgs, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    };
+    use webview2_com::WebResourceRequestedEventHandler;
+    use windows::core::{HSTRING, PWSTR};
+    use wry::WebViewExtWindows;
+
+    pub const PAGE_KEYS: bool = true;
+    pub const NATIVE_SHEETS: bool = false;
+    pub const NATIVE_SHIELD_CSS: bool = false;
+    pub const NATIVE_ICONS: bool = false;
+    pub const FLOAT_IN_WINDOW: bool = false;
+
+    /// The rules, read once, and whether each tab's site has them on.
+    #[derive(Default)]
+    pub struct Shield {
+        rules: Option<Rc<Rules>>,
+        on: RefCell<HashMap<u64, Rc<Cell<bool>>>>,
+    }
+
+    pub struct Floating(pub u64);
+
+    pub fn compile_shield(b: &mut Browser) {
+        b.web.shield.rules = Some(Rc::new(Rules::parse(web::SHIELD)));
+        web::settle(b);
+    }
+
+    pub fn tune(b: &Browser, id: u64, host: &str) {
+        let on = b.settings.shield && !web::paused(&b.settings.shield_paused, host);
+        if let Some(flag) = b.web.shield.on.borrow().get(&id) {
+            flag.set(on);
+        }
+    }
+
+    /// Every request the page makes is checked against the rules as WebKit would.
+    pub const NATIVE_CONTENT_SCRIPTS: bool = false;
+    pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
+    pub fn run_in_world(_: &Browser, _: u64, _: &str) {}
+    pub fn console(_: &wry::WebView) {}
+
+    pub fn attach(b: &mut Browser, id: u64, wv: &wry::WebView) {
+        let Some(rules) = b.web.shield.rules.clone() else { return };
+        let flag = Rc::new(Cell::new(b.settings.shield));
+        b.web.shield.on.borrow_mut().insert(id, flag.clone());
+        let core: ICoreWebView2 = wv.webview();
+        let env = wv.environment();
+        let handler = WebResourceRequestedEventHandler::create(Box::new(
+            move |sender: Option<ICoreWebView2>, args: Option<ICoreWebView2WebResourceRequestedEventArgs>| {
+                let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+                if !flag.get() {
+                    return Ok(());
+                }
+                unsafe {
+                    let mut uri = PWSTR::null();
+                    args.Request()?.Uri(&mut uri)?;
+                    let uri = webview2_com::take_pwstr(uri);
+                    let mut src = PWSTR::null();
+                    sender.Source(&mut src)?;
+                    let src = webview2_com::take_pwstr(src);
+                    if rules.blocks(&uri, &src) {
+                        let resp = env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
+                        args.SetResponse(&resp)?;
+                    }
+                }
+                Ok(())
+            },
+        ));
+        let mut token = Default::default();
+        unsafe {
+            let _ = core.AddWebResourceRequestedFilter(&HSTRING::from("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            let _ = core.add_WebResourceRequested(&handler, &mut token);
+        }
+        let _ = address::host;
+    }
+
+    pub fn sheets_all(_: &Browser) {}
+    pub fn stored_icons(_: &mut Browser) {}
+    pub fn playing(_: &gpui_webview::WebViewHandle) -> bool {
+        false
+    }
+    pub fn reload_origin(_: &Browser, _: u64) -> bool {
+        false
+    }
+    pub fn find(_: &mut Browser, _: &str) -> bool {
+        false
+    }
+    pub fn find_step(_: &mut Browser, _: bool) -> bool {
+        false
+    }
+    pub fn floated(_: &mut Browser, _: u64, _: &mut Context<Browser>) {}
+    pub fn unfloat(b: &mut Browser, _: &mut Context<Browser>) {
+        b.floating = None;
+    }
+    /// Windows blurs a see-through window itself (GPUI's Blurred background).
+    pub fn blur(_: &Window, _: Option<[i64; 4]>) {}
+}

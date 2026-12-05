@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The field: suggestions, security, refusal</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#EDEDED}a:hover{color:#FFFFFF}
+button,input{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 100%; height: 820px; display: flex; flex-wrap: wrap; background: #161616; font-family: Inter, system-ui, sans-serif; color: #EDEDED; overflow: hidden; box-sizing: border-box">
+
+<nav aria-label="Tabs" style="width: 232px; flex: 0 0 232px; height: 100%; display: flex; flex-direction: column; box-sizing: border-box">
+<div style="height: 52px; flex: none; display: flex; align-items: center; padding: 0 10px 0 19px; gap: 8px">
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57"></span>
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E"></span>
+<span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 50%; background: #28C840"></span>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 0 10px">
+<div style="height: 28px; border-radius: 9px; display: flex; align-items: center; gap: 6px; padding: 0 7px 0 11px; background: rgba(255,255,255,0.09)">
+<svg role="img" aria-label="Not secure" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#F0B429" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7.5" width="9" height="6" rx="1.5"></rect><path d="M5.5 7.5V5.2a2.5 2.5 0 0 1 4.6-1.3"></path></svg>
+<span style="flex: 1; min-width: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><span style="color: #F0B429">Not secure</span>  <span style="font-weight: 500">oldforum.example</span></span>
+</div>
+<div style="height: 28px; border-radius: 9px; display: flex; align-items: center; gap: 6px; padding: 0 7px 0 11px">
+<span aria-hidden="true" style="width: 15px; height: 15px; border-radius: 4px; background: #2F6F4F; color: #FFFFFF; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center">F</span>
+<span style="flex: 1; min-width: 0; font-size: 12.5px; color: #C8C8C8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Ada Lovelace — Field notes</span>
+</div>
+</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; height: calc(100% - 16px); margin: 8px 8px 8px 0; background: #1E1E1E; border-radius: 10px; box-shadow: 0 1px 6px rgba(0,0,0,0.35), 0 0 0 1px rgba(255,255,255,0.08); overflow: hidden; position: relative">
+<div aria-hidden="true" style="padding: 72px 96px; color: #D0D0D0">
+<p style="margin: 0 0 12px; font-size: 30px; font-weight: 600; color: #EDEDED">Old forum</p>
+<p style="margin: 0; font-size: 16px; line-height: 1.65">A page that came over plain http. It stays where it was, behind the veil, while the field is up.</p>
+</div>
+<div style="position: absolute; inset: 0; background: rgba(28,28,28,0.74)"></div>
+
+<div style="position: absolute; left: 0; right: 0; top: 230px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 24px">
+<h1 style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0">The address field</h1>
+<div style="width: 100%; max-width: 560px; height: 50px; box-sizing: border-box; padding: 0 22px; display: flex; align-items: center; gap: 8px; background: #1C1C1C; border: 1px solid #6E6E6E; border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.35)">
+<label for="field" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Address</label>
+<input id="field" type="text" value="fieldnotes.example/ada-lovelace" style="flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 15px">
+<span style="font-size: 12px; color: #9A9A9A; white-space: nowrap">You typed “fie”. Return goes here.</span>
+</div>
+<div role="listbox" aria-label="Suggestions" style="width: 100%; max-width: 560px; box-sizing: border-box; padding: 6px; background: #1C1C1C; border: 1px solid #333333; border-radius: 14px; box-shadow: 0 6px 20px rgba(0,0,0,0.4); display: flex; flex-direction: column">
+<div role="option" aria-selected="true" style="display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 9px; background: #2D2D2D">
+<span aria-hidden="true" style="width: 14px; height: 14px; border-radius: 3px; background: #2F6F4F; font-size: 8px; font-weight: 700; color: #FFFFFF; display: flex; align-items: center; justify-content: center; flex: none">F</span>
+<span style="font-size: 13px; white-space: nowrap">Ada Lovelace — Field notes</span>
+<span style="font-size: 12px; color: #9A9A9A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0">fieldnotes.example/ada-lovelace</span>
+<span style="margin-left: auto; font-size: 12px; color: #9A9A9A; white-space: nowrap">Switch to tab</span>
+</div>
+<div role="option" aria-selected="false" style="display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 9px">
+<span aria-hidden="true" style="width: 14px; height: 14px; border-radius: 3px; background: #2F6F4F; font-size: 8px; font-weight: 700; color: #FFFFFF; display: flex; align-items: center; justify-content: center; flex: none">F</span>
+<span style="font-size: 13px; white-space: nowrap">Analytical Engine</span>
+<span style="font-size: 12px; color: #9A9A9A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0">fieldnotes.example/analytical-engine</span>
+<svg role="img" aria-label="Bookmarked" style="margin-left: auto; flex: none" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#9A9A9A" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 2.5h7v11L8 11l-3.5 2.5z"></path></svg>
+</div>
+<div role="option" aria-selected="false" style="display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 9px">
+<svg aria-hidden="true" style="flex: none" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#9A9A9A" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path></svg>
+<span style="font-size: 13px; white-space: nowrap">Search Google for “fie”</span>
+</div>
+</div>
+</div>
+
+<div style="position: absolute; left: 0; right: 0; bottom: 40px; display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; padding: 0 24px">
+<div style="display: flex; flex-direction: column; gap: 8px; width: 300px">
+<span style="font-size: 12px; color: #B8B8B8">At rest on an empty tab: a slow breath under the field</span>
+<div style="height: 50px; box-sizing: border-box; padding: 0 22px; display: flex; align-items: center; background: #1C1C1C; border: 1px solid #333333; border-radius: 14px; box-shadow: 0 0 40px rgba(255,255,255,0.05), 0 8px 24px rgba(0,0,0,0.35); font-size: 15px; color: #8F8F8F">Search or enter address</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; width: 300px">
+<span style="font-size: 12px; color: #B8B8B8">Refused: it shakes once and its edge reddens</span>
+<div style="height: 50px; box-sizing: border-box; padding: 0 22px; display: flex; align-items: center; background: #1C1C1C; border: 1px solid #E5484D; border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.35); font-size: 15px; transform: translateX(6px)">javascript:alert(1)</div>
+<span role="alert" style="font-size: 12px; color: #FF8A8A">Search can't open that. Type a site's address, or words to search for.</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; width: 300px">
+<span style="font-size: 12px; color: #B8B8B8">A look-alike name is shown as what it really is</span>
+<div style="height: 50px; box-sizing: border-box; padding: 0 22px; display: flex; align-items: center; background: #1C1C1C; border: 1px solid #6E6E6E; border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.35); font-size: 15px">xn--80ak6aa92e.com</div>
+</div>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

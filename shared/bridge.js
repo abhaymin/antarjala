@@ -1,0 +1,120 @@
+// search-rs's way between page and browser on every OS (wry's window.ipc),
+// and the page-side pieces each OS's web view doesn't do natively.
+// The browser sets window.__searchSetup ({keys, hidden, shieldCss}) before this runs.
+(function () {
+  if (window.__searchPost) return;
+  var setup = window.__searchSetup || {};
+  window.__searchPost = function (h, m) {
+    var s = typeof m === 'string' ? m : JSON.stringify(m);
+    if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(JSON.stringify({ h: h, m: s }));
+    else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[h])
+      window.webkit.messageHandlers[h].postMessage(s);
+  };
+  var top = window === window.top;
+
+  // A site's own rules, applied before the page draws: hidden things, and the
+  // ad blocker's hiding rules where the web view has no rule lists of its own.
+  function matches(host, site) {
+    site = site.replace(/^\*/, '');
+    return host === site || host.slice(-site.length - 1) === '.' + site || (site.charAt(0) === '.' && host.slice(-site.length) === site);
+  }
+  window.__searchSheet = function (id, css) {
+    try {
+      var all = window.__searchSheets || (window.__searchSheets = {});
+      var made = all[id] || (all[id] = new CSSStyleSheet());
+      made.replaceSync(css);
+      if (document.adoptedStyleSheets.indexOf(made) < 0) document.adoptedStyleSheets = document.adoptedStyleSheets.concat([made]);
+    } catch (e) {
+      var el = document.getElementById(id) || document.createElement('style');
+      el.id = id;
+      el.textContent = css;
+      if (!el.parentNode) (document.head || document.documentElement).appendChild(el);
+    }
+  };
+  var host = location.hostname;
+  var hidden = [];
+  for (var h in (setup.hidden || {})) if (matches(host, h)) hidden.push(setup.hidden[h]);
+  if (hidden.length) window.__searchSheet('search-veil', hidden.join('\n'));
+  var shield = (setup.shieldCss || []).filter(function (r) {
+    return !r.domains || r.domains.some(function (d) { return matches(host, d); });
+  }).map(function (r) { return r.selector + '{display:none!important}'; });
+  if (shield.length) window.__searchSheet('search-shield', shield.join('\n'));
+
+  if (!top) return;
+
+  // Where the page is now, as a single-page app moves without loading.
+  function report() { window.__searchPost('searchPage', { url: location.href, title: document.title }); }
+  ['pushState', 'replaceState'].forEach(function (k) {
+    var was = history[k];
+    history[k] = function () { var r = was.apply(this, arguments); setTimeout(report, 0); return r; };
+  });
+  window.addEventListener('popstate', report);
+  window.addEventListener('hashchange', report);
+
+  // The page's icon, fetched by the page itself (its own origin, so no CORS trouble).
+  function icon() {
+    var link = document.querySelector('link[rel~="icon"][href], link[rel="shortcut icon"][href], link[rel="apple-touch-icon"][href]');
+    var url = link ? link.href : location.origin + '/favicon.ico';
+    fetch(url, { credentials: 'include' }).then(function (r) {
+      if (!r.ok) throw r.status;
+      var type = (r.headers.get('content-type') || '').split(';')[0];
+      return r.arrayBuffer().then(function (b) { return { type: type, bytes: new Uint8Array(b) }; });
+    }).then(function (got) {
+      if (!got.bytes.length || got.bytes.length > 512 * 1024) return;
+      var bin = '';
+      for (var i = 0; i < got.bytes.length; i++) bin += String.fromCharCode(got.bytes[i]);
+      window.__searchPost('searchPage', { icon: btoa(bin), type: got.type || 'image/x-icon' });
+    }).catch(function () {});
+  }
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    if (document.readyState === 'complete') icon(); else window.addEventListener('load', icon);
+  }
+
+  // The page's own ground, for the card it sits in: its corners are drawn by the browser.
+  function ground() {
+    var seen = function (el) {
+      var c = el ? getComputedStyle(el).backgroundColor : '';
+      var m = (c || '').match(/[\d.]+/g);
+      return m && m.length >= 3 && (m.length < 4 || +m[3] > 0.5) ? c : null;
+    };
+    var c = seen(document.body) || seen(document.documentElement);
+    if (c) window.__searchPost('searchPage', { bg: c });
+  }
+  window.addEventListener('DOMContentLoaded', ground);
+  window.addEventListener('load', function () { setTimeout(ground, 300); });
+
+  // The browser's keys, where the OS hands every key to the page.
+  var keys = setup.keys || [];
+  if (keys.length) {
+    document.addEventListener('keydown', function (e) {
+      var k = e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase().replace('arrow', '');
+      if (k === 'shift' || k === 'control' || k === 'alt' || k === 'meta') return;
+      var combo = (e.ctrlKey ? 'ctrl+' : '') + (e.metaKey ? 'cmd+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey ? 'shift+' : '') + k;
+      if (k === 'escape') { window.__searchPost('searchKey', { combo: combo }); return; }
+      if (keys.indexOf(combo) < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      window.__searchPost('searchKey', { combo: combo });
+    }, true);
+  }
+
+  // Find on the page, where the web view has no find of its own.
+  window.__searchFind = function (text, back) {
+    if (!text) { window.getSelection().removeAllRanges(); return '0'; }
+    var hay = (document.body ? document.body.innerText : '').toLowerCase();
+    var n = 0, at = hay.indexOf(text.toLowerCase());
+    while (at >= 0) { n++; at = hay.indexOf(text.toLowerCase(), at + text.length); }
+    if (n) window.find(text, false, !!back, true, false, false, false);
+    return String(n);
+  };
+
+  // Float the video, as the OS's own picture in picture.
+  window.__searchPip = function () {
+    var v = Array.prototype.slice.call(document.querySelectorAll('video'))
+      .sort(function (a, b) { return b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight; })[0];
+    if (!v || !document.pictureInPictureEnabled) return 'none';
+    if (document.pictureInPictureElement) { document.exitPictureInPicture(); return 'off'; }
+    v.requestPictureInPicture();
+    return 'ok';
+  };
+})();

@@ -1,0 +1,116 @@
+// The column, driven as a hand would: GPUI Kit's headless window, with the
+// pointer pressed, moved and let go. No desktop input is faked.
+
+use crate::browser::Browser;
+use gpui_kit::test::{TestEventExt, TestWindowExt};
+use gpui_kit::{point, px, size, AppContext, Bounds, Entity, Focusable, TestAppContext, WindowBounds, WindowOptions};
+
+fn seeded_home() {
+    let home = std::env::temp_dir().join(format!("search-ui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("settings.json"), r#"{"glass":false,"shield":false}"#).unwrap();
+    std::fs::write(
+        home.join("session.json"),
+        r#"{"space":0,"spaces":[{"name":"Home","active":4,"tabs":[
+            {"url":"https://p.example/","title":"P","pinned":true},
+            {"url":"https://a.example/","title":"A"},
+            {"url":"https://b.example/","title":"B"},
+            {"url":"https://c.example/","title":"C"},
+            {"url":"","title":""}]}]}"#,
+    )
+    .unwrap();
+    std::env::set_var("SEARCH_HOME", &home);
+}
+
+/// (title, pinned, in a group) in the column's order: pins, then rows.
+fn column(b: &Entity<Browser>, cx: &mut TestAppContext) -> Vec<(String, bool, bool)> {
+    b.read_with(cx, |b, _| {
+        b.order().into_iter().filter_map(|id| b.tab(id)).map(|t| (t.title.clone(), t.pinned, t.group != 0)).collect()
+    })
+}
+
+fn row(title: &str, pinned: bool, grouped: bool) -> (String, bool, bool) {
+    (title.into(), pinned, grouped)
+}
+
+#[gpui_kit::test]
+fn tabs_are_dragged_onto_rows_pins_and_group_headings(cx: &mut TestAppContext) {
+    seeded_home();
+    cx.update(gpui_kit::init);
+    let (window, b) = cx.update(|cx| {
+        let bounds = Bounds { origin: point(px(0.), px(0.)), size: size(px(1000.), px(700.)) };
+        let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Browser::new(window, cx))).expect("window")
+    });
+    let window: gpui_kit::AnyWindowHandle = window.into();
+    // The column: lights 52 tall, one row of 33 px pins with 10 below, then 28 px rows 2 apart.
+    let (x, pin, first_row) = (px(120.), point(px(26.), px(68.)), 95.);
+    let at = |i: f32| point(x, px(first_row + i * 30. + 14.));
+    cx.update_window(window, |_, w, cx| w.render_frame(cx)).unwrap();
+    assert_eq!(column(&b, cx), vec![row("P", true, false), row("A", false, false), row("B", false, false), row("C", false, false), row("", false, false)]);
+
+    // C let go on A: before it.
+    cx.update_window(window, |_, w, cx| w.drag(at(2.), at(0.), cx)).unwrap();
+    assert_eq!(column(&b, cx), vec![row("P", true, false), row("C", false, false), row("A", false, false), row("B", false, false), row("", false, false)]);
+
+    // B let go on the pin: pinned, before it.
+    cx.update_window(window, |_, w, cx| w.drag(at(2.), pin, cx)).unwrap();
+    assert_eq!(column(&b, cx), vec![row("B", true, false), row("P", true, false), row("C", false, false), row("A", false, false), row("", false, false)]);
+
+    // A in a group of its own; C let go on the group's heading joins it, at its end.
+    cx.update_window(window, |_, w, cx| {
+        b.update(cx, |b, cx| {
+            let a = b.cur().tabs.iter().find(|t| t.title == "A").unwrap().id;
+            b.add_to_new_group(a, w, cx);
+            b.finish_rename(cx);
+        });
+        w.render_frame(cx);
+    })
+    .unwrap();
+    // Rows now: C, the heading (26 tall), A, the blank tab.
+    let heading = point(x, px(first_row + 30. + 13.));
+    cx.update_window(window, |_, w, cx| w.drag(at(0.), heading, cx)).unwrap();
+    assert_eq!(column(&b, cx), vec![row("B", true, false), row("P", true, false), row("A", false, true), row("C", false, true), row("", false, false)]);
+
+    // The group's tab back out onto the blank tab's row: before it, in no group.
+    let c_row = point(x, px(first_row + 28. + 2. + 30. + 14.));
+    let blank_row = point(x, px(first_row + 28. + 2. + 30. * 2. + 14.));
+    cx.update_window(window, |_, w, cx| w.drag(c_row, blank_row, cx)).unwrap();
+    assert_eq!(column(&b, cx), vec![row("B", true, false), row("P", true, false), row("A", false, true), row("C", false, false), row("", false, false)]);
+
+    // The + tile on the blank tab takes the keys and keeps them (Home tiles on, the field
+    // open as a new tab has it).
+    cx.update_window(window, |_, w, cx| {
+        b.update(cx, |b, cx| {
+            b.settings.tiles = true;
+            b.open_field(crate::browser::Mode::Address, w, cx);
+        });
+        w.render_frame(cx);
+        // The stage is a card now: 8 px in from the top and the right.
+        let plus = point(px(612.), px(192.));
+        w.pointer_move(plus, None, cx);
+        w.pointer_down(plus, gpui_kit::MouseButton::Left, cx);
+        w.pointer_up(plus, gpui_kit::MouseButton::Left, cx);
+        w.render_frame(cx);
+        w.render_frame(cx);
+        let typing = b.read(cx).tile.read(cx).focus_handle(cx).is_focused(w);
+        assert!(typing, "the + tile's entry has the keys");
+    })
+    .unwrap();
+    assert!(b.read_with(cx, |b, _| b.adding_tile), "the + tile's entry stays open");
+
+    // Hidden sidebar: the window's edge brings it back.
+    cx.update_window(window, |_, w, cx| {
+        b.update(cx, |b, _| {
+            b.adding_tile = false;
+            b.settings.side_hides = true;
+        });
+        w.render_frame(cx);
+        w.pointer_move(point(px(2.), px(300.)), None, cx);
+        w.render_frame(cx);
+    })
+    .unwrap();
+    assert!(b.read_with(cx, |b, _| b.side_shown), "the edge strip brings the column back");
+    cx.update(|cx| b.update(cx, |b, _| b.release_pages()));
+}

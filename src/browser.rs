@@ -1,0 +1,1690 @@
+// The browser: Search's Browser/Tab, as one GPUI entity. Tabs are records;
+// a tab's page (a WebKit view) is made only when it is first shown.
+
+use crate::address::{self, Hit, Kind, Known};
+use crate::keys::Cmd;
+use crate::store::{self, Bookmark, Download, HiddenBySite, SavedGroup, SavedSpace, SavedTab, Session, Settings, Visit};
+use crate::native;
+use crate::web::{self, Link, Web};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::*;
+use gpui_webview::{WebView, WebViewHandle};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub struct Tab {
+    pub id: u64,
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+    pub private: bool,
+    pub view: Option<Entity<WebView>>,
+    pub handle: Option<WebViewHandle>,
+    pub icon: Option<Arc<Image>>,
+    pub asked_icon: bool,
+    pub used: u64,
+    /// The group it is in; 0 for none.
+    pub group: u64,
+    /// Before Translate Page: the address Show Original goes back to.
+    pub original: Option<String>,
+    /// The page's own ground, as it reported it: what shows at the card's corners.
+    pub bg: Option<Rgba>,
+}
+
+impl Tab {
+    pub fn new(id: u64, url: &str, title: &str, pinned: bool, private: bool) -> Tab {
+        Tab {
+            id,
+            url: url.into(),
+            title: title.into(),
+            pinned,
+            private,
+            view: None,
+            handle: None,
+            icon: None,
+            asked_icon: false,
+            used: store::now(),
+            group: 0,
+            original: None,
+            bg: None,
+        }
+    }
+
+    pub fn name(&self) -> String {
+        if !self.title.is_empty() {
+            self.title.clone()
+        } else if !self.url.is_empty() {
+            address::bare(&self.url)
+        } else {
+            "New tab".into()
+        }
+    }
+}
+
+/// A named run of ordinary tabs in a space (TabGroup.swift).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub id: u64,
+    pub name: String,
+    pub collapsed: bool,
+    pub colour: usize,
+}
+
+/// Search's group colours (Spaces.colours); the first is none.
+pub const GROUP_COLOURS: [(u32, &str); 6] =
+    [(0x737885, "None"), (0x4285f5, "Blue"), (0x33a873, "Green"), (0xf59e33, "Orange"), (0xe65466, "Red"), (0x9e66e6, "Violet")];
+
+pub struct Space {
+    pub name: String,
+    /// In the column's order; pins are drawn first, in their order here.
+    pub tabs: Vec<Tab>,
+    pub groups: Vec<Group>,
+    pub active: u64,
+    pub split: Option<(u64, u64)>,
+    pub right: bool,
+    pub ratio: f32,
+}
+
+impl Space {
+    pub fn new(name: &str, tabs: Vec<Tab>, active: u64) -> Space {
+        Space { name: name.into(), tabs, groups: vec![], active, split: None, right: false, ratio: 0.5 }
+    }
+
+    /// The one order every step along the row uses: pins, then rows.
+    pub fn order(&self) -> Vec<u64> {
+        self.tabs.iter().filter(|t| t.pinned).chain(self.tabs.iter().filter(|t| !t.pinned)).map(|t| t.id).collect()
+    }
+
+    pub fn group(&self, id: u64) -> Option<&Group> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+
+    /// Search's rules, after any change: no pin or private tab in a group, a group's
+    /// tabs together at its first tab's place, and no group left empty.
+    pub fn tidy(&mut self) {
+        for t in self.tabs.iter_mut().filter(|t| t.pinned || t.private) {
+            t.group = 0;
+        }
+        let mut rest: Vec<Option<Tab>> = std::mem::take(&mut self.tabs).into_iter().map(Some).collect();
+        let mut out = Vec::with_capacity(rest.len());
+        for i in 0..rest.len() {
+            let Some(t) = rest[i].take() else { continue };
+            let g = t.group;
+            out.push(t);
+            if g != 0 {
+                for later in rest[i + 1..].iter_mut() {
+                    if later.as_ref().map_or(false, |x| x.group == g && !x.pinned) {
+                        out.push(later.take().unwrap());
+                    }
+                }
+            }
+        }
+        self.tabs = out;
+        let tabs = &self.tabs;
+        self.groups.retain(|g| tabs.iter().any(|t| t.group == g.id));
+    }
+
+    /// A tab let go somewhere: before `before` (or at the end), pinned or not, in `group` (0: none).
+    pub fn place(&mut self, id: u64, before: Option<u64>, pinned: bool, group: u64) {
+        if before == Some(id) {
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                t.pinned = pinned && !t.private;
+                t.group = if t.pinned { 0 } else { group };
+            }
+            self.tidy();
+            return;
+        }
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let mut tab = self.tabs.remove(i);
+        tab.pinned = pinned && !tab.private;
+        tab.group = if tab.pinned { 0 } else { group };
+        match before.and_then(|b| self.tabs.iter().position(|t| t.id == b)) {
+            Some(at) => self.tabs.insert(at, tab),
+            None => self.tabs.push(tab),
+        }
+        self.tidy();
+    }
+
+    /// The tab right after group `g`'s last one, where a tab dropped on its heading goes before.
+    pub fn after_group(&self, g: u64) -> Option<u64> {
+        let last = self.tabs.iter().rposition(|t| t.group == g)?;
+        self.tabs[last + 1..].iter().find(|t| !t.pinned).map(|t| t.id)
+    }
+
+    /// Tab menu › Add to New Group: `Group N`, holding the tab where it is.
+    pub fn new_group(&mut self, tab: u64, gid: u64) -> Option<u64> {
+        let t = self.tabs.iter_mut().find(|t| t.id == tab)?;
+        if t.pinned || t.private {
+            return None;
+        }
+        t.group = gid;
+        let name = format!("Group {}", self.groups.len() + 1);
+        self.groups.push(Group { id: gid, name, collapsed: false, colour: 0 });
+        self.tidy();
+        Some(gid)
+    }
+
+    /// Ungroup Tabs: the group goes, its tabs stay where they are.
+    pub fn ungroup(&mut self, g: u64) {
+        for t in self.tabs.iter_mut().filter(|t| t.group == g) {
+            t.group = 0;
+        }
+        self.tidy();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Address,
+    Tabs,
+}
+
+pub type Act = Rc<dyn Fn(&mut Browser, &mut Window, &mut Context<Browser>)>;
+
+/// What a right-click opened a menu on.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MenuFor {
+    Tab(u64),
+    Group(u64),
+}
+
+/// Where a dragged tab was let go (PinDrop.swift's targets).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Drop {
+    /// On a row or a chip: before it, in its group, pinned as it is.
+    Before(u64),
+    /// On a group's heading: at the group's end.
+    Heading(u64),
+    /// On the pins' area: pinned, at the end.
+    Pins,
+    /// On + New tab: at the end, in no group.
+    End,
+}
+
+/// A tab being dragged, as GPUI carries it.
+#[derive(Clone, Copy)]
+pub struct Dragged(pub u64);
+
+/// A link's page in a panel over this one (Peek.swift): a tab held outside the row.
+pub struct Peek {
+    pub tab: Tab,
+    pub from: u64,
+}
+
+pub struct Offer {
+    pub text: String,
+    pub yes: Option<(String, Act)>,
+    pub stamp: u64,
+}
+
+fn is_tile(b: &Bookmark) -> bool {
+    b.folder.eq_ignore_ascii_case("home") && (b.url.starts_with("https://") || b.url.starts_with("http://"))
+}
+
+/// The language pages are translated into: the setting, else the desktop's (`$LANG`), else English.
+pub fn language(setting: &str) -> String {
+    if !setting.trim().is_empty() {
+        return setting.trim().to_string();
+    }
+    let lang = std::env::var("LANG").unwrap_or_default();
+    match lang.split(['.', '@']).next().unwrap_or("") {
+        "" | "C" | "POSIX" => "en".into(),
+        l if l.starts_with("zh") => l.replace('_', "-"),
+        l => l.split('_').next().unwrap_or("en").to_string(),
+    }
+}
+
+/// Google's website translator, for one address.
+pub fn translate_url(url: &str, lang: &str) -> String {
+    let u = address::search(url, "%s").unwrap_or_default();
+    format!("https://translate.google.com/translate?sl=auto&tl={lang}&u={u}")
+}
+
+pub struct Browser {
+    pub spaces: Vec<Space>,
+    pub space: usize,
+    pub next: u64,
+    pub closed: Vec<SavedTab>,
+    pub settings: Settings,
+    pub history: Vec<Visit>,
+    pub bookmarks: Vec<Bookmark>,
+    pub hidden: HiddenBySite,
+    pub downloads: Vec<Download>,
+    pub pill: Option<String>,
+    pub system_dark: bool,
+    pub saving: bool,
+
+    pub field: Entity<InputState>,
+    pub field_open: bool,
+    pub mode: Mode,
+    pub hits: Vec<Hit>,
+    pub hit: Option<usize>,
+    pub typed: String,
+    pub quiet: bool,
+
+    pub panel: Option<String>,
+    pub query: Entity<InputState>,
+    pub inputs: Vec<(String, Entity<InputState>)>,
+    pub find: Entity<InputState>,
+    pub find_open: bool,
+    pub find_count: String,
+    pub offer: Option<Offer>,
+    pub stamp: u64,
+
+    pub web: Web,
+    pub exts: crate::ext::Exts,
+    pub link: Link,
+    pub reading: Vec<u64>,
+    pub dusk_paused: bool,
+    pub floating: Option<native::Floating>,
+    pub vault_pending: Option<(u64, String, String, String)>,
+    pub dragging: Option<&'static str>,
+    pub full: bool,
+    pub menu: Option<(MenuFor, Point<Pixels>)>,
+    /// The group whose name is being typed, in `rename`.
+    pub renaming: Option<u64>,
+    pub rename: Entity<InputState>,
+    pub peek: Option<Peek>,
+    /// The + tile's address, while it is being typed.
+    pub tile: Entity<InputState>,
+    pub adding_tile: bool,
+    /// The column brought back over the page by the pointer at the window's edge.
+    pub side_shown: bool,
+    /// The region KWin was last told to blur, so it is set again only when the window changes.
+    pub glass_box: Option<[i64; 4]>,
+    /// A card closed or the tab changed: the browser takes GPUI's focus back at the next frame.
+    pub refocus: bool,
+    pub focus: FocusHandle,
+    _subs: Vec<Subscription>,
+}
+
+impl Browser {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // WebKitGTK's context is made here, before any page: GTK has to be up, on X11 as
+        // gpui-webview starts it (it then drives GTK's loop once the first page exists).
+        #[cfg(target_os = "linux")]
+        if !gtk::is_initialized_main_thread() {
+            gtk::gdk::set_allowed_backends("x11");
+            gtk::init().expect("GTK could not start");
+        }
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find on page"));
+        let rename = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
+        let tile = cx.new(|cx| InputState::new(window, cx).placeholder("Site address"));
+        let mut subs = vec![
+            cx.subscribe_in(&field, window, |b, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => b.typed_changed(window, cx),
+                InputEvent::PressEnter { .. } => b.go(window, cx),
+                _ => {}
+            }),
+            cx.subscribe_in(&query, window, |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify()
+                }
+            }),
+            cx.subscribe_in(&rename, window, |b, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    b.finish_rename(cx);
+                }
+            }),
+            cx.subscribe_in(&tile, window, |b, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => b.add_typed_tile(window, cx),
+                InputEvent::Blur => {
+                    b.adding_tile = false;
+                    cx.notify();
+                }
+                _ => {}
+            }),
+            cx.subscribe_in(&find, window, |b, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::Change => {
+                    let text = b.find.read(cx).value().to_string();
+                    web::find(b, &text, cx);
+                }
+                InputEvent::PressEnter { shift, .. } => web::find_step(b, !shift, cx),
+                _ => {}
+            }),
+        ];
+        // However it quits, it saves, and every page goes before the window does.
+        subs.push(cx.on_app_quit(|b, _| {
+            b.save_now();
+            b.release_pages();
+            async {}
+        }));
+        let link = Link::new(cx.weak_entity(), window.to_async(cx));
+        let system_dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+        let mut b = Browser {
+            spaces: vec![],
+            space: 0,
+            next: 1,
+            closed: vec![],
+            settings: store::load("settings.json"),
+            history: store::load("history.json"),
+            bookmarks: store::load("bookmarks.json"),
+            hidden: store::load("hidden.json"),
+            downloads: store::load("downloads.json"),
+            pill: None,
+            system_dark,
+            saving: false,
+            field,
+            field_open: false,
+            mode: Mode::Address,
+            hits: vec![],
+            hit: None,
+            typed: String::new(),
+            quiet: false,
+            panel: None,
+            query,
+            inputs: vec![],
+            find,
+            find_open: false,
+            find_count: String::new(),
+            offer: None,
+            stamp: 0,
+            web: Web::new(),
+            exts: crate::ext::Exts::new(),
+            link,
+            reading: vec![],
+            dusk_paused: false,
+            floating: None,
+            vault_pending: None,
+            dragging: None,
+            full: false,
+            menu: None,
+            renaming: None,
+            rename,
+            peek: None,
+            tile,
+            adding_tile: false,
+            side_shown: false,
+            glass_box: None,
+            refocus: false,
+            focus: cx.focus_handle(),
+            _subs: subs,
+        };
+        b.restore();
+        web::prepare(&mut b);
+        // Tabs not looked at for a while give their page back.
+        cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(60)).await;
+            if this.update_in(cx, |b, _, cx| b.sleep_idle(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
+        b
+    }
+
+    /// What came back from last time; no page is made until a tab is shown.
+    fn restore(&mut self) {
+        let session: Session = store::load("session.json");
+        let mut next = 1;
+        for s in &session.spaces {
+            // The file's group ids, as this launch numbers them.
+            let mut ids = std::collections::HashMap::new();
+            let groups: Vec<Group> = s
+                .groups
+                .iter()
+                .filter(|g| g.id != 0)
+                .map(|g| {
+                    ids.insert(g.id, next);
+                    next += 1;
+                    Group { id: next - 1, name: g.name.clone(), collapsed: g.collapsed, colour: g.colour.min(GROUP_COLOURS.len() - 1) }
+                })
+                .collect();
+            let tabs: Vec<Tab> = s
+                .tabs
+                .iter()
+                .map(|t| {
+                    next += 1;
+                    let mut tab = Tab::new(next - 1, &t.url, &t.title, t.pinned, false);
+                    tab.group = ids.get(&t.group).copied().unwrap_or(0);
+                    tab
+                })
+                .collect();
+            let active = tabs.get(s.active.min(tabs.len().saturating_sub(1))).map_or(0, |t| t.id);
+            let mut space = Space::new(&s.name, tabs, active);
+            space.groups = groups;
+            space.tidy();
+            self.spaces.push(space);
+        }
+        if self.spaces.is_empty() {
+            self.spaces.push(Space::new("Home", vec![], 0));
+        }
+        for s in self.spaces.iter_mut() {
+            if s.tabs.is_empty() {
+                s.tabs.push(Tab::new(next, "", "", false, false));
+                s.active = next;
+                next += 1;
+            }
+        }
+        self.next = next;
+        self.space = session.space.min(self.spaces.len() - 1);
+    }
+
+    pub fn session(&self) -> Session {
+        Session {
+            space: self.space,
+            spaces: self
+                .spaces
+                .iter()
+                .map(|s| {
+                    let kept: Vec<&Tab> = s.tabs.iter().filter(|t| !t.private).collect();
+                    SavedSpace {
+                        name: s.name.clone(),
+                        active: kept.iter().position(|t| t.id == s.active).unwrap_or(0),
+                        groups: s
+                            .groups
+                            .iter()
+                            .map(|g| SavedGroup { id: g.id, name: g.name.clone(), collapsed: g.collapsed, colour: g.colour })
+                            .collect(),
+                        tabs: kept
+                            .iter()
+                            .map(|t| SavedTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, group: t.group })
+                            .collect(),
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    pub fn save_soon(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.saving, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let _ = this.update(cx, |b, _| b.save_now());
+        })
+        .detach();
+    }
+
+    /// Lets every page go (gpui-webview needs them gone before their window is).
+    pub fn release_pages(&mut self) {
+        crate::ext::release(self);
+        self.web.held.clear();
+        self.floating = None;
+        for t in self.tabs_all_mut() {
+            t.view = None;
+            t.handle = None;
+        }
+    }
+
+    /// Saves, lets every page go while the window is still there, then quits a moment
+    /// later: a page let go in the same breath as the window leaves X requests behind
+    /// for windows that are already gone.
+    pub fn quit(&mut self, cx: &mut Context<Self>) {
+        self.save_now();
+        self.release_pages();
+        cx.notify();
+        self.link.later(Duration::from_millis(250), |_, _, cx| cx.quit());
+    }
+
+    pub fn save_now(&mut self) {
+        self.saving = false;
+        store::save("session.json", &self.session());
+        store::save("settings.json", &self.settings);
+        store::save("history.json", &self.history);
+        store::save("bookmarks.json", &self.bookmarks);
+        store::save("hidden.json", &self.hidden);
+        store::save("downloads.json", &self.downloads);
+    }
+
+    // ---- tabs ----
+
+    pub fn cur(&self) -> &Space {
+        &self.spaces[self.space]
+    }
+
+    pub fn cur_mut(&mut self) -> &mut Space {
+        let i = self.space;
+        &mut self.spaces[i]
+    }
+
+    /// Every tab, the peek's included: what the page passes (theme, tuning, darkening) go over.
+    pub fn tabs_all(&self) -> impl Iterator<Item = &Tab> {
+        self.spaces.iter().flat_map(|s| s.tabs.iter()).chain(self.peek.as_ref().map(|p| &p.tab))
+    }
+
+    pub fn tabs_all_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
+        self.spaces.iter_mut().flat_map(|s| s.tabs.iter_mut()).chain(self.peek.as_mut().map(|p| &mut p.tab))
+    }
+
+    pub fn tab(&self, id: u64) -> Option<&Tab> {
+        self.tabs_all().find(|t| t.id == id)
+    }
+
+    pub fn tab_mut(&mut self, id: u64) -> Option<&mut Tab> {
+        self.tabs_all_mut().find(|t| t.id == id)
+    }
+
+    pub fn template(&self) -> String {
+        address::template(&self.settings.engine, &self.settings.custom_engine)
+    }
+
+    pub fn dark(&self) -> bool {
+        match self.settings.theme.as_str() {
+            "dark" => true,
+            "light" => false,
+            _ => self.system_dark,
+        }
+    }
+
+    /// Pins first, then the rest, as the column shows them.
+    pub fn order(&self) -> Vec<u64> {
+        self.cur().order()
+    }
+
+    /// The tab with the keyboard: in a split, the focused half.
+    pub fn active(&self) -> u64 {
+        let s = self.cur();
+        match s.split {
+            Some((l, r)) => {
+                if s.right {
+                    r
+                } else {
+                    l
+                }
+            }
+            None => s.active,
+        }
+    }
+
+    /// The tabs on screen now.
+    pub fn shown(&self) -> Vec<u64> {
+        let s = self.cur();
+        match s.split {
+            Some((l, r)) => vec![l, r],
+            None => vec![s.active],
+        }
+    }
+
+    /// A tab opened next to another joins its group, as a link opened from a grouped tab does.
+    pub fn new_tab(&mut self, url: &str, private: bool, after: Option<u64>) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        let s = self.cur_mut();
+        let mut tab = Tab::new(id, url, "", false, private);
+        match after.and_then(|a| s.tabs.iter().position(|t| t.id == a)) {
+            Some(i) => {
+                tab.group = s.tabs[i].group;
+                s.tabs.insert(i + 1, tab)
+            }
+            None => s.tabs.push(tab),
+        }
+        s.tidy();
+        id
+    }
+
+    pub fn select(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(space) = self.spaces.iter().position(|s| s.tabs.iter().any(|t| t.id == id)) else { return };
+        if self.peek.as_ref().map_or(false, |p| p.from != id) {
+            self.close_peek(cx);
+        }
+        if self.floating.as_ref().map_or(false, |f| f.0 == id) {
+            native::unfloat(self, cx);
+        }
+        self.space = space;
+        let s = self.cur_mut();
+        match s.split {
+            Some((l, r)) if id == l || id == r => s.right = id == r,
+            _ => {
+                s.active = id;
+                s.split = None;
+            }
+        }
+        if let Some(t) = self.tab_mut(id) {
+            t.used = store::now();
+        }
+        for shown in self.shown() {
+            let has_url = self.tab(shown).map_or(false, |t| !t.url.is_empty());
+            if has_url || self.cur().split.is_some() {
+                self.ensure_view(shown, window, cx);
+            }
+        }
+        self.sync_views(cx);
+        self.refocus = true;
+        if !self.field_open {
+            self.focus_page(cx);
+        }
+        let name = self.tab(id).map(|t| t.name()).unwrap_or_default();
+        window.set_window_title(&format!("{name} — Antarjāla"));
+        crate::ext::broadcast(self, "tabs.onActivated", serde_json::json!([{ "tabId": id, "windowId": 1 }]));
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    /// Only the pages on screen are shown; the rest are kept hidden.
+    pub fn sync_views(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown();
+        let floating = self.floating.as_ref().map(|f| f.0);
+        let peek = self.peek.as_ref().map(|p| p.tab.id);
+        let views: Vec<(u64, Entity<WebView>)> = self.tabs_all().filter_map(|t| t.view.clone().map(|v| (t.id, v))).collect();
+        for (id, v) in views {
+            let on = (shown.contains(&id) || Some(id) == peek) && Some(id) != floating;
+            v.update(cx, |w, _| if on { w.show() } else { w.hide() });
+        }
+    }
+
+    pub fn focus_page(&mut self, cx: &mut Context<Self>) {
+        if let Some(v) = self.view(self.active()) {
+            let _ = v.read(cx).focus();
+        }
+    }
+
+    pub fn view(&self, id: u64) -> Option<Entity<WebView>> {
+        self.tab(id).and_then(|t| t.view.clone())
+    }
+
+    /// The tab's page, made now if it has none (a restored or sleeping tab).
+    pub fn ensure_view(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<WebView>> {
+        if let Some(v) = self.view(id) {
+            return Some(v);
+        }
+        let (url, private) = self.tab(id).map(|t| (t.url.clone(), t.private))?;
+        let v = web::make(self, id, private, window, cx)?;
+        let handle = v.read(cx).handle();
+        if let Some(t) = self.tab_mut(id) {
+            t.view = Some(v.clone());
+            t.handle = Some(handle.clone());
+        }
+        native::stored_icons(self);
+        if !url.is_empty() {
+            web::open(self, &handle, &url);
+        }
+        Some(v)
+    }
+
+    pub fn load(&mut self, id: u64, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if id == self.active() {
+            self.close_field(cx);
+        }
+        if let Some(t) = self.tab_mut(id) {
+            t.url = url.to_string();
+        }
+        match self.tab(id).and_then(|t| t.handle.clone()) {
+            Some(h) => web::open(self, &h, url),
+            None => {
+                self.ensure_view(id, window, cx);
+            }
+        }
+        self.select(id, window, cx);
+    }
+
+    pub fn new_tab_and_field(&mut self, private: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.new_tab("", private, None);
+        self.select(id, window, cx);
+        self.open_field(Mode::Address, window, cx);
+    }
+
+    pub fn close(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(si) = self.spaces.iter().position(|s| s.tabs.iter().any(|t| t.id == id)) else { return };
+        if self.floating.as_ref().map_or(false, |f| f.0 == id) {
+            native::unfloat(self, cx);
+        }
+        let order = self.spaces[si].order();
+        let at = order.iter().position(|x| *x == id).unwrap_or(0);
+        let s = &mut self.spaces[si];
+        if let Some((l, r)) = s.split {
+            if l == id || r == id {
+                s.split = None;
+                s.active = if l == id { r } else { l };
+            }
+        }
+        let i = s.tabs.iter().position(|t| t.id == id).unwrap();
+        let tab = s.tabs.remove(i);
+        s.tidy();
+        let next = if s.active == id {
+            order.get(at + 1).or(at.checked_sub(1).and_then(|p| order.get(p))).copied()
+        } else {
+            Some(s.active)
+        };
+        if !tab.private && !tab.url.is_empty() {
+            self.closed.push(SavedTab { url: tab.url.clone(), title: tab.title.clone(), pinned: false, group: 0 });
+        }
+        drop(tab);
+        self.reading.retain(|r| *r != id);
+        crate::ext::broadcast(self, "tabs.onRemoved", serde_json::json!([id, { "windowId": 1, "isWindowClosing": false }]));
+        match next {
+            Some(n) => self.select(n, window, cx),
+            None => self.new_tab_and_field(false, window, cx),
+        }
+    }
+
+    pub fn close_others(&mut self, keep: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let others: Vec<u64> = self.cur().tabs.iter().filter(|t| t.id != keep && !t.pinned).map(|t| t.id).collect();
+        for id in others {
+            self.close(id, window, cx);
+        }
+        self.select(keep, window, cx);
+    }
+
+    pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = self.closed.pop() {
+            let id = self.new_tab(&t.url, false, None);
+            if let Some(tab) = self.tab_mut(id) {
+                tab.title = t.title;
+            }
+            self.select(id, window, cx);
+        }
+    }
+
+    pub fn duplicate(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((url, private)) = self.tab(id).map(|t| (t.url.clone(), t.private)) else { return };
+        let n = self.new_tab(&url, private, Some(id));
+        self.select(n, window, cx);
+    }
+
+    pub fn toggle_pin(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(t) = self.tab_mut(id) {
+            if !t.private {
+                t.pinned = !t.pinned;
+            }
+        }
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    /// Ctrl+Tab and Ctrl+Shift+[ / ]: along the row, wrapping.
+    pub fn step(&mut self, by: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let order = self.order();
+        if order.is_empty() {
+            return;
+        }
+        let i = order.iter().position(|x| *x == self.cur().active).unwrap_or(0) as i64;
+        let n = order.len() as i64;
+        self.select(order[((i + by) % n + n) as usize % n as usize], window, cx);
+    }
+
+    pub fn jump(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let order = self.order();
+        let pick = if n == 9 { order.last() } else { order.get(n - 1) };
+        if let Some(id) = pick.copied() {
+            self.select(id, window, cx);
+        }
+    }
+
+    pub fn switch_space(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if n >= self.spaces.len() {
+            if n != self.spaces.len() || n >= 9 {
+                return;
+            }
+            let id = self.next;
+            self.next += 1;
+            self.spaces.push(Space::new(&format!("Space {}", n + 1), vec![Tab::new(id, "", "", false, false)], id));
+        }
+        let target = self.spaces[n].active;
+        self.space = n;
+        self.select(target, window, cx);
+        let name = self.cur().name.clone();
+        self.note(&name, cx);
+    }
+
+    pub fn toggle_bookmark(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some((url, title)) = self.tab(id).map(|t| (t.url.clone(), t.title.clone())) else { return };
+        if url.is_empty() {
+            return;
+        }
+        let added = if self.bookmarks.iter().any(|b| b.url == url) {
+            self.bookmarks.retain(|b| b.url != url);
+            false
+        } else {
+            self.bookmarks.push(Bookmark { url, title, folder: String::new() });
+            true
+        };
+        self.save_soon(cx);
+        self.note(if added { "Bookmarked" } else { "Bookmark removed" }, cx);
+    }
+
+    pub fn copy_address(&mut self, id: u64, cx: &mut Context<Self>) {
+        let url = self.tab(id).map(|t| t.url.clone()).unwrap_or_default();
+        if !url.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(url));
+            self.note("Address copied", cx);
+        }
+    }
+
+    pub fn paste_and_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+        if let Some(url) = address::destination(&text, &self.template(), &self.settings.keywords) {
+            let id = self.active();
+            self.load(id, &url, window, cx);
+        }
+    }
+
+    // ---- notes and offers ----
+
+    pub fn offer(&mut self, text: &str, yes: Option<(&str, Act)>, cx: &mut Context<Self>) {
+        self.stamp += 1;
+        let stamp = self.stamp;
+        let lasting = yes.is_some();
+        self.offer = Some(Offer { text: text.into(), yes: yes.map(|(l, a)| (l.to_string(), a)), stamp });
+        if !lasting {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(2200)).await;
+                let _ = this.update(cx, |b, cx| {
+                    if b.offer.as_ref().map_or(false, |o| o.stamp == stamp) {
+                        b.offer = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// A note that goes by itself.
+    pub fn note(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.offer(text, None, cx);
+    }
+
+    // ---- the field (Ctrl+L, Ctrl+T) and the switcher (Ctrl+K) ----
+
+    pub fn open_field(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = mode;
+        self.panel = None;
+        let url = self.tab(self.active()).map(|t| t.url.clone()).unwrap_or_default();
+        let text = if mode == Mode::Address && !url.is_empty() { address::editable(&url) } else { String::new() };
+        self.typed = text.clone();
+        self.quiet = true;
+        let place = if mode == Mode::Tabs { "Switch to tab" } else { "Search or enter address" };
+        self.field.update(cx, |s, cx| {
+            s.set_placeholder(place, window, cx);
+            s.set_value(text, window, cx);
+            s.select_all(window, cx);
+            s.focus(window, cx);
+        });
+        self.quiet = false;
+        self.field_open = true;
+        self.refocus = false;
+        self.overlay();
+        self.refresh_hits(if mode == Mode::Tabs { Some("") } else { None });
+        cx.notify();
+    }
+
+    /// Whether something of the browser's is open over the page, so Esc in the page is the browser's.
+    pub fn overlay(&mut self) {
+        let open = self.field_open
+            || self.panel.is_some()
+            || self.find_open
+            || self.peek.is_some()
+            || self.renaming.is_some()
+            || self.exts.popup.is_some();
+        self.web.overlay.set(open);
+    }
+
+    pub fn close_field(&mut self, cx: &mut Context<Self>) {
+        if self.field_open {
+            self.field_open = false;
+            self.refocus = true;
+            self.overlay();
+            self.focus_page(cx);
+            cx.notify();
+        }
+    }
+
+    fn typed_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quiet || !self.field_open {
+            return;
+        }
+        let text = self.field.read(cx).value().to_string();
+        let grew = text.len() > self.typed.len();
+        self.typed = text.clone();
+        self.refresh_hits(Some(&text));
+        let at_end = self.field.read(cx).cursor() == text.len();
+        if grew && at_end && self.mode == Mode::Address {
+            if let Some(done) = address::complete(&text, &self.hits) {
+                self.quiet = true;
+                let from = text.len();
+                self.field.update(cx, |s, cx| {
+                    s.set_value(done.clone(), window, cx);
+                    s.set_selected_range(from..done.len(), cx);
+                });
+                self.quiet = false;
+            }
+        }
+        cx.notify();
+    }
+
+    /// The suggestions for `text`; `None` when the field just opened on a page.
+    pub fn refresh_hits(&mut self, text: Option<&str>) {
+        let tabs: Vec<&Tab> = self.spaces.iter().flat_map(|s| s.tabs.iter()).filter(|t| !t.url.is_empty()).collect();
+        self.hits = match text {
+            None => vec![],
+            Some(t) if self.mode == Mode::Tabs && t.trim().is_empty() => {
+                let mut all = tabs.clone();
+                all.sort_by(|a, b| b.used.cmp(&a.used));
+                all.iter().map(|t| Hit { kind: Kind::Tab(t.id), title: t.name(), url: t.url.clone() }).take(12).collect()
+            }
+            Some(t) => {
+                let mut known: Vec<Known> = tabs
+                    .iter()
+                    .map(|t| Known { kind: Kind::Tab(t.id), title: &t.title, url: &t.url, visits: 0, last: t.used })
+                    .collect();
+                if self.mode == Mode::Address {
+                    known.extend(self.bookmarks.iter().map(|b| Known {
+                        kind: Kind::Bookmark,
+                        title: &b.title,
+                        url: &b.url,
+                        visits: 0,
+                        last: 0,
+                    }));
+                    known.extend(self.history.iter().map(|v| Known {
+                        kind: Kind::History,
+                        title: &v.title,
+                        url: &v.url,
+                        visits: v.visits,
+                        last: v.last,
+                    }));
+                }
+                address::suggest(t, &known)
+            }
+        };
+        self.hit = if self.mode == Mode::Tabs && !self.hits.is_empty() { Some(0) } else { None };
+    }
+
+    /// The rows under the field: the hits, then "Search … for …" when something was typed.
+    pub fn rows(&self) -> usize {
+        let url = self.tab(self.active()).map(|t| t.url.clone()).unwrap_or_default();
+        let on_page = !url.is_empty() && self.typed == address::editable(&url);
+        self.hits.len() + usize::from(self.mode == Mode::Address && !self.typed.trim().is_empty() && !on_page)
+    }
+
+    pub fn move_hit(&mut self, by: i32, cx: &mut Context<Self>) {
+        let n = self.rows() as i32;
+        if n == 0 {
+            return;
+        }
+        let at = self.hit.map_or(-1, |h| h as i32);
+        let next = if by > 0 { if at + 1 >= n { 0 } else { at + 1 } } else if at <= 0 { n - 1 } else { at - 1 };
+        self.hit = Some(next as usize);
+        cx.notify();
+    }
+
+    pub fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.field_open {
+            return;
+        }
+        let text = self.field.read(cx).value().to_string();
+        let template = self.template();
+        let here = self.active();
+        let pick = self.hit;
+        let hit = pick.and_then(|i| self.hits.get(i).cloned());
+        self.close_field(cx);
+        match (self.mode, hit, pick) {
+            (_, Some(Hit { kind: Kind::Tab(id), .. }), _) => {
+                let blank = self.tab(here).map_or(false, |t| t.url.is_empty() && t.view.is_none());
+                self.select(id, window, cx);
+                if blank && here != id {
+                    self.close(here, window, cx);
+                    self.select(id, window, cx);
+                }
+            }
+            (Mode::Address, Some(h), _) => self.load(here, &h.url, window, cx),
+            (Mode::Address, None, Some(_)) => {
+                let keyword = address::keyword(&text, &self.settings.keywords).map(|(_, u)| u);
+                if let Some(u) = keyword.or_else(|| address::search(&text, &template)) {
+                    self.load(here, &u, window, cx)
+                }
+            }
+            (Mode::Address, None, None) => {
+                if let Some(u) = address::destination(&text, &template, &self.settings.keywords) {
+                    self.load(here, &u, window, cx)
+                }
+            }
+            (Mode::Tabs, _, _) => {}
+        }
+    }
+
+    // ---- cards ----
+
+    pub fn open_panel(&mut self, which: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.as_deref() == Some(which) {
+            self.close_panel(cx);
+            return;
+        }
+        self.field_open = false;
+        self.refocus = false;
+        self.panel = Some(which.to_string());
+        self.overlay();
+        self.inputs.clear();
+        self.query.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        if which == "extensions" {
+            for (key, hint) in [("ext_store", "A Chrome Web Store link, or an extension's id"), ("ext_folder", "An unpacked extension's folder, e.g. ~/my-extension")] {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+                self.inputs.push((key.to_string(), input));
+            }
+        }
+        if which == "settings" {
+            let fields = [
+                ("custom_engine", self.settings.custom_engine.clone(), "Custom engine: kagi.com/search?q=%s"),
+                ("wall_value", self.settings.wall_value.clone(), "#hex, or a picture's path"),
+                ("space", self.cur().name.clone(), "This space's name"),
+                ("kw_word", String::new(), "yt"),
+                ("kw_template", String::new(), "youtube.com/results?search_query=%s"),
+            ];
+            for (key, value, hint) in fields {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
+                let k = key.to_string();
+                let sub = cx.subscribe_in(&input, window, move |b, s, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        let v = s.read(cx).value().to_string();
+                        match k.as_str() {
+                            "custom_engine" => b.settings.custom_engine = v,
+                            "wall_value" => b.settings.wall_value = v,
+                            "space" if !v.trim().is_empty() => b.cur_mut().name = v.trim().to_string(),
+                            _ => {}
+                        }
+                        b.save_soon(cx);
+                        cx.notify();
+                    }
+                });
+                self._subs.push(sub);
+                self.inputs.push((key.to_string(), input));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Settings › Site keywords › Add: kept only when Keyword.problem has nothing to say.
+    pub fn add_keyword(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = |b: &Browser, k: &str, cx: &Context<Self>| {
+            b.inputs.iter().find(|(key, _)| key == k).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default()
+        };
+        let (word, template) = (value(self, "kw_word", cx), value(self, "kw_template", cx));
+        if let Some(problem) = address::keyword_problem(&word, &template, &self.settings.keywords) {
+            self.note(&problem, cx);
+            return;
+        }
+        self.settings.keywords.push(store::Keyword { keyword: word.trim().into(), template: address::keyword_address(&template) });
+        for (k, i) in &self.inputs {
+            if k.starts_with("kw_") {
+                i.update(cx, |s, cx| s.set_value("", window, cx));
+            }
+        }
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    /// Puts `value` in a settings box, as if typed.
+    pub fn sync_input(&mut self, key: &str, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, i)) = self.inputs.iter().find(|(k, _)| k == key) {
+            i.update(cx, |s, cx| s.set_value(value.to_string(), window, cx));
+        }
+    }
+
+    pub fn close_panel(&mut self, cx: &mut Context<Self>) {
+        if self.panel.take().is_some() {
+            self.refocus = true;
+            self.overlay();
+            self.focus_page(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_open = true;
+        self.refocus = false;
+        self.overlay();
+        self.find.update(cx, |s, cx| {
+            s.select_all(window, cx);
+            s.focus(window, cx);
+        });
+        let text = self.find.read(cx).value().to_string();
+        if !text.is_empty() {
+            web::find(self, &text, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn close_find(&mut self, cx: &mut Context<Self>) {
+        if self.find_open {
+            self.refocus = true;
+            web::find(self, "", cx);
+            self.find_open = false;
+            self.overlay();
+            self.focus_page(cx);
+            cx.notify();
+        }
+    }
+
+    // ---- groups and dragging (TabGroups.swift, PinDrop.swift) ----
+
+    fn space_of(&self, id: u64) -> Option<usize> {
+        self.spaces.iter().position(|s| s.tabs.iter().any(|t| t.id == id) || s.groups.iter().any(|g| g.id == id))
+    }
+
+    /// A tab let go on `at`, in the space it is in.
+    pub fn drop_tab(&mut self, id: u64, at: Drop, cx: &mut Context<Self>) {
+        let Some(si) = self.space_of(id) else { return };
+        let s = &mut self.spaces[si];
+        let target = |x: u64| s.tabs.iter().find(|t| t.id == x).map(|t| (t.pinned, t.group));
+        match at {
+            Drop::Before(x) => {
+                let Some((pinned, group)) = target(x) else { return };
+                s.place(id, Some(x), pinned, group);
+            }
+            Drop::Heading(g) => {
+                let before = s.after_group(g);
+                s.place(id, before, false, g);
+            }
+            Drop::Pins => {
+                let before = s.tabs.iter().find(|t| !t.pinned).map(|t| t.id);
+                let after_last_pin = s.tabs.iter().rposition(|t| t.pinned).and_then(|i| s.tabs.get(i + 1)).map(|t| t.id);
+                s.place(id, after_last_pin.or(before), true, 0);
+            }
+            Drop::End => s.place(id, None, false, 0),
+        }
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    pub fn add_to_new_group(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(si) = self.space_of(id) else { return };
+        let gid = self.next;
+        if self.spaces[si].new_group(id, gid).is_none() {
+            self.note("A pinned or private tab can't be in a group", cx);
+            return;
+        }
+        self.next += 1;
+        self.start_rename(gid, window, cx);
+        self.save_soon(cx);
+    }
+
+    /// Remove from Group: out of it, just after it.
+    pub fn remove_from_group(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(si) = self.space_of(id) {
+            let s = &mut self.spaces[si];
+            let g = s.tabs.iter().find(|t| t.id == id).map_or(0, |t| t.group);
+            if g != 0 {
+                let after = s.after_group(g);
+                s.place(id, after, false, 0);
+            }
+        }
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    pub fn group_mut(&mut self, g: u64) -> Option<&mut Group> {
+        self.spaces.iter_mut().flat_map(|s| s.groups.iter_mut()).find(|x| x.id == g)
+    }
+
+    pub fn toggle_group(&mut self, g: u64, cx: &mut Context<Self>) {
+        if let Some(x) = self.group_mut(g) {
+            x.collapsed = !x.collapsed;
+        }
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    pub fn colour_group(&mut self, g: u64, colour: usize, cx: &mut Context<Self>) {
+        if let Some(x) = self.group_mut(g) {
+            x.colour = colour.min(GROUP_COLOURS.len() - 1);
+        }
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    pub fn start_rename(&mut self, g: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.spaces.iter().find_map(|s| s.group(g)).map(|x| x.name.clone()).unwrap_or_default();
+        self.renaming = Some(g);
+        self.refocus = false;
+        self.rename.update(cx, |s, cx| {
+            s.set_value(name, window, cx);
+            s.select_all(window, cx);
+            s.focus(window, cx);
+        });
+        self.overlay();
+        cx.notify();
+    }
+
+    /// The typed name, kept unless it is empty.
+    pub fn finish_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(g) = self.renaming.take() else { return };
+        let name = self.rename.read(cx).value().trim().to_string();
+        if let Some(x) = self.group_mut(g) {
+            if !name.is_empty() {
+                x.name = name;
+            }
+        }
+        self.refocus = true;
+        self.overlay();
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    pub fn ungroup(&mut self, g: u64, cx: &mut Context<Self>) {
+        if let Some(si) = self.space_of(g) {
+            self.spaces[si].ungroup(g);
+        }
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    /// Close Group: the group and every tab in it.
+    pub fn close_group(&mut self, g: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self.spaces.iter().flat_map(|s| s.tabs.iter()).filter(|t| t.group == g).map(|t| t.id).collect();
+        for id in ids {
+            self.close(id, window, cx);
+        }
+    }
+
+    /// New Tab in Group: at the group's end, with the field.
+    pub fn new_tab_in_group(&mut self, g: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(si) = self.space_of(g) else { return };
+        let Some(last) = self.spaces[si].tabs.iter().rev().find(|t| t.group == g).map(|t| t.id) else { return };
+        if let Some(x) = self.group_mut(g) {
+            x.collapsed = false;
+        }
+        self.space = si;
+        let id = self.new_tab("", false, Some(last));
+        self.select(id, window, cx);
+        self.open_field(Mode::Address, window, cx);
+    }
+
+    // ---- link peek (Peek.swift) ----
+
+    pub fn open_peek(&mut self, url: &str, from: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let private = self.tab(from).map_or(false, |t| t.private);
+        if !self.settings.peek {
+            let n = self.new_tab(url, private, Some(from));
+            self.select(n, window, cx);
+            return;
+        }
+        self.close_peek(cx);
+        let id = self.next;
+        self.next += 1;
+        self.peek = Some(Peek { tab: Tab::new(id, url, "", false, private), from });
+        if let Some(v) = web::make(self, id, private, window, cx) {
+            let handle = v.read(cx).handle();
+            if let Some(p) = self.peek.as_mut() {
+                p.tab.view = Some(v);
+                p.tab.handle = Some(handle.clone());
+            }
+            web::open(self, &handle, url);
+        }
+        self.overlay();
+        cx.notify();
+    }
+
+    pub fn close_peek(&mut self, cx: &mut Context<Self>) {
+        if self.peek.take().is_some() {
+            self.refocus = true;
+            self.overlay();
+            self.focus_page(cx);
+            cx.notify();
+        }
+    }
+
+    /// Open as Tab: the peek's page into the row after the tab it came from, loaded as it is.
+    pub fn keep_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Peek { mut tab, from }) = self.peek.take() else { return };
+        let si = self.space_of(from).unwrap_or(self.space);
+        let s = &mut self.spaces[si];
+        let at = s.tabs.iter().position(|t| t.id == from).map_or(s.tabs.len(), |i| i + 1);
+        tab.group = s.tabs.iter().find(|t| t.id == from).map_or(0, |t| t.group);
+        let id = tab.id;
+        s.tabs.insert(at, tab);
+        s.tidy();
+        self.overlay();
+        self.select(id, window, cx);
+    }
+
+    // ---- translate (another engine: Google's website translator) ----
+
+    /// Translate Page, or Show Original on a page already translated.
+    pub fn translate(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((url, original)) = self.tab(id).map(|t| (t.url.clone(), t.original.clone())) else { return };
+        if let Some(back) = original {
+            if let Some(t) = self.tab_mut(id) {
+                t.original = None;
+            }
+            self.load(id, &back, window, cx);
+            return;
+        }
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            self.note("Only a website can be translated", cx);
+            return;
+        }
+        let to = translate_url(&url, &language(&self.settings.translate_to));
+        if let Some(t) = self.tab_mut(id) {
+            t.original = Some(url);
+        }
+        self.load(id, &to, window, cx);
+    }
+
+    // ---- Home tiles (HomeTiles.swift) ----
+
+    /// The sites of the bookmark folder called Home, in its order; 12 at most.
+    pub fn tiles(&self) -> Vec<&Bookmark> {
+        self.bookmarks.iter().filter(|b| is_tile(b)).take(12).collect()
+    }
+
+    pub fn add_tile(&mut self, url: &str, title: &str, cx: &mut Context<Self>) {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            self.note("Only a website's address, http or https, can be a tile.", cx);
+            return;
+        }
+        if self.tiles().iter().any(|b| b.url == url) {
+            self.note("That site is a tile already.", cx);
+            return;
+        }
+        if self.tiles().len() >= 12 {
+            self.note("There's room for 12 tiles.", cx);
+            return;
+        }
+        self.bookmarks.push(Bookmark { url: url.into(), title: title.into(), folder: "Home".into() });
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    pub fn add_typed_tile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.tile.read(cx).value().to_string();
+        self.adding_tile = false;
+        self.tile.update(cx, |s, cx| s.set_value("", window, cx));
+        match address::address(&typed).filter(|u| u.starts_with("http")) {
+            Some(url) => {
+                let title = address::bare(&url);
+                self.add_tile(&url, &title, cx);
+            }
+            None => self.note("That isn't a website's address.", cx),
+        }
+        self.refocus = true;
+        cx.notify();
+    }
+
+    /// × on a tile: out of Home, and so off the new tab.
+    pub fn remove_tile(&mut self, url: &str, cx: &mut Context<Self>) {
+        self.bookmarks.retain(|b| !(is_tile(b) && b.url == url));
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    /// A tile dragged onto another takes its place; nothing else in the bookmarks moves.
+    pub fn move_tile(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        let slots: Vec<usize> = self.bookmarks.iter().enumerate().filter(|(_, b)| is_tile(b)).map(|(i, _)| i).collect();
+        let mut tiles: Vec<Bookmark> = slots.iter().map(|i| self.bookmarks[*i].clone()).collect();
+        let (Some(a), Some(b)) = (tiles.iter().position(|t| t.url == from), tiles.iter().position(|t| t.url == to)) else { return };
+        let moved = tiles.remove(a);
+        tiles.insert(b, moved);
+        for (slot, tile) in slots.into_iter().zip(tiles) {
+            self.bookmarks[slot] = tile;
+        }
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    // ---- layout ----
+
+    pub fn toggle_layout(&mut self, cx: &mut Context<Self>) {
+        self.settings.layout = if self.settings.layout == "top" { "side".into() } else { "top".into() };
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_fold(&mut self, cx: &mut Context<Self>) {
+        if self.settings.layout != "top" {
+            self.settings.folded = !self.settings.folded;
+            self.save_soon(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        web::theme(self, cx);
+        web::tune_all(self);
+        web::dusk_all(self);
+        crate::glass(window, self.settings.glass);
+        self.glass_box = None;
+        crate::component_theme(self.dark(), cx);
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    // ---- split view ----
+
+    pub fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.settings.split_view {
+            self.note("Turn on Split View in Settings › Tabs", cx);
+            return;
+        }
+        if let Some((l, _)) = self.cur().split {
+            // Tabs › Separate Split Tabs: both stay open, apart.
+            self.cur_mut().split = None;
+            self.select(l, window, cx);
+            return;
+        }
+        let cur = self.cur().active;
+        let order: Vec<u64> = self.cur().tabs.iter().filter(|t| !t.pinned).map(|t| t.id).collect();
+        let other = order.iter().position(|x| *x == cur).and_then(|i| order.get(i + 1)).copied();
+        let other = other.unwrap_or_else(|| self.new_tab("", false, Some(cur)));
+        let s = self.cur_mut();
+        s.split = Some((cur, other));
+        s.right = true;
+        s.ratio = 0.5;
+        self.select(other, window, cx);
+        if self.tab(other).map_or(true, |t| t.url.is_empty()) {
+            self.open_field(Mode::Address, window, cx);
+        }
+    }
+
+    pub fn split_focus(&mut self, right: bool, cx: &mut Context<Self>) {
+        if self.cur().split.is_some() {
+            self.cur_mut().right = right;
+            self.focus_page(cx);
+            cx.notify();
+        }
+    }
+
+    // ---- sleep ----
+
+    /// Tabs not looked at for a while give their page back, as Search's do;
+    /// a site kept awake, one playing sound, or the floating one never does.
+    pub fn sleep_idle(&mut self, cx: &mut Context<Self>) {
+        let minutes = self.settings.sleep_minutes as u64;
+        if minutes == 0 {
+            return;
+        }
+        let now = store::now();
+        let live: Vec<u64> = self
+            .spaces
+            .iter()
+            .flat_map(|s| [Some(s.active), s.split.map(|p| p.0), s.split.map(|p| p.1)])
+            .flatten()
+            .collect();
+        let floating = self.floating.as_ref().map(|f| f.0);
+        let keep = self.settings.keep_awake;
+        let awake = self.settings.awake_sites.clone();
+        let mut slept = false;
+        for t in self.spaces.iter_mut().flat_map(|s| s.tabs.iter_mut()) {
+            let idle = now.saturating_sub(t.used) > minutes * 60;
+            let kept = keep && web::paused(&awake, &address::host(&t.url));
+            if t.view.is_some() && idle && !kept && !live.contains(&t.id) && Some(t.id) != floating && !t.private {
+                let playing = t.handle.as_ref().map_or(false, native::playing);
+                if !playing {
+                    t.view = None;
+                    t.handle = None;
+                    slept = true;
+                }
+            }
+        }
+        if slept {
+            cx.notify();
+        }
+    }
+
+    // ---- every key ----
+
+    /// Runs one of Search's commands; false when it isn't one here (Esc with nothing open).
+    pub fn run(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let id = self.active();
+        let page = self.tab(id).and_then(|t| t.handle.clone());
+        use Cmd::*;
+        match cmd {
+            Escape => {
+                if self.field_open {
+                    self.close_field(cx)
+                } else if self.panel.is_some() {
+                    self.close_panel(cx)
+                } else if self.find_open {
+                    self.close_find(cx)
+                } else if self.renaming.is_some() {
+                    self.finish_rename(cx)
+                } else if self.exts.popup.is_some() {
+                    crate::ext::close_popup(self, cx)
+                } else if self.peek.is_some() {
+                    self.close_peek(cx)
+                } else if self.offer.is_some() {
+                    self.offer = None;
+                    web::run_js(self, id, "window.__searchVeil && window.__searchVeil.off()");
+                    cx.notify();
+                } else {
+                    return false;
+                }
+            }
+            Address => self.open_field(Mode::Address, window, cx),
+            Switcher => self.open_field(Mode::Tabs, window, cx),
+            NewTab => self.new_tab_and_field(false, window, cx),
+            NewPrivate => self.new_tab_and_field(true, window, cx),
+            Close => self.close(id, window, cx),
+            Reopen => self.reopen(window, cx),
+            Back => {
+                if let Some(p) = page {
+                    let _ = p.raw().go_back();
+                }
+            }
+            Forward => {
+                if let Some(p) = page {
+                    let _ = p.raw().go_forward();
+                }
+            }
+            PrevTab => self.step(-1, window, cx),
+            NextTab => self.step(1, window, cx),
+            Jump(n) => self.jump(n, window, cx),
+            Layout => self.toggle_layout(cx),
+            Fold => self.toggle_fold(cx),
+            Bookmark => self.toggle_bookmark(id, cx),
+            Read => web::read(self, cx),
+            Float => web::float(self, cx),
+            Hide => web::pick(self, cx),
+            Hidden => self.open_panel("hidden", window, cx),
+            Find => self.open_find(window, cx),
+            FindNext => web::find_step(self, true, cx),
+            FindPrev => web::find_step(self, false, cx),
+            Duplicate => self.duplicate(id, window, cx),
+            CopyAddress => self.copy_address(id, cx),
+            PasteGo => self.paste_and_go(window, cx),
+            History => self.open_panel("history", window, cx),
+            Downloads => self.open_panel("downloads", window, cx),
+            Settings => self.open_panel("settings", window, cx),
+            Passwords => self.open_panel("passwords", window, cx),
+            Reload => {
+                if let Some(p) = page {
+                    let _ = p.raw().reload();
+                }
+            }
+            ReloadOrigin => web::reload_origin(self, id),
+            ZoomIn => web::zoom(self, 0.1, cx),
+            ZoomOut => web::zoom(self, -0.1, cx),
+            ZoomReset => web::zoom(self, 0.0, cx),
+            Split => self.split(window, cx),
+            SplitLeft => self.split_focus(false, cx),
+            SplitRight => self.split_focus(true, cx),
+            DuskHere => web::dusk_here(self, cx),
+            DuskPause => {
+                self.dusk_paused = !self.dusk_paused;
+                web::dusk_all(self);
+                self.note(if self.dusk_paused { "Darkening paused everywhere" } else { "Darkening back on" }, cx);
+            }
+            Space(n) => self.switch_space(n, window, cx),
+            Fullscreen => window.toggle_fullscreen(),
+            Inspect => web::inspect(self, id),
+            Quit => self.quit(cx),
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{language, translate_url, Group, Space, Tab};
+
+    fn space(spec: &[(u64, bool, u64)]) -> Space {
+        let tabs = spec
+            .iter()
+            .map(|(id, pinned, group)| {
+                let mut t = Tab::new(*id, "https://example.org", "", *pinned, false);
+                t.group = *group;
+                t
+            })
+            .collect();
+        let mut s = Space::new("Home", tabs, 1);
+        for g in [100, 200] {
+            s.groups.push(Group { id: g, name: format!("G{g}"), collapsed: false, colour: 0 });
+        }
+        s
+    }
+
+    fn ids(s: &Space) -> Vec<(u64, bool, u64)> {
+        s.tabs.iter().map(|t| (t.id, t.pinned, t.group)).collect()
+    }
+
+    #[test]
+    fn groups_and_drops_keep_searchs_rules() {
+        // A group's tabs come together at its first tab's place; empty groups go.
+        let mut s = space(&[(1, false, 100), (2, false, 0), (3, false, 100), (4, true, 100)]);
+        s.tidy();
+        assert_eq!(ids(&s), vec![(1, false, 100), (3, false, 100), (2, false, 0), (4, true, 0)]);
+        assert_eq!(s.groups.iter().map(|g| g.id).collect::<Vec<_>>(), vec![100]);
+        assert_eq!(s.order(), vec![4, 1, 3, 2]);
+
+        // On a row: before it, in its group.
+        let mut s = space(&[(1, false, 100), (2, false, 100), (3, false, 0), (4, false, 0)]);
+        s.place(4, Some(2), false, 100);
+        assert_eq!(ids(&s), vec![(1, false, 100), (4, false, 100), (2, false, 100), (3, false, 0)]);
+        // Out of the group onto a loose row; the group stays whole.
+        s.place(1, Some(3), false, 0);
+        assert_eq!(ids(&s), vec![(4, false, 100), (2, false, 100), (1, false, 0), (3, false, 0)]);
+        // Onto a heading: at the group's end.
+        let after = s.after_group(100);
+        assert_eq!(after, Some(1));
+        s.place(3, after, false, 100);
+        assert_eq!(ids(&s), vec![(4, false, 100), (2, false, 100), (3, false, 100), (1, false, 0)]);
+        // Pinned: out of any group; the last tab out takes the group with it.
+        s.place(4, None, true, 100);
+        s.place(2, None, true, 0);
+        s.place(3, None, true, 0);
+        assert_eq!(ids(&s), vec![(1, false, 0), (4, true, 0), (2, true, 0), (3, true, 0)]);
+        assert!(s.groups.is_empty());
+
+        // A private tab is never pinned nor grouped, only moved.
+        let mut s = space(&[(1, false, 0), (2, false, 0)]);
+        s.tabs[1].private = true;
+        s.place(2, Some(1), true, 100);
+        assert_eq!(ids(&s), vec![(2, false, 0), (1, false, 0)]);
+        assert_eq!(s.new_group(2, 300), None);
+
+        // Add to New Group names it by count; Ungroup leaves the tabs where they are.
+        let mut s = space(&[(1, false, 0), (2, false, 0)]);
+        s.groups.clear();
+        assert_eq!(s.new_group(2, 300), Some(300));
+        assert_eq!(s.groups[0].name, "Group 1");
+        s.ungroup(300);
+        assert_eq!(ids(&s), vec![(1, false, 0), (2, false, 0)]);
+        assert!(s.groups.is_empty());
+    }
+
+    #[test]
+    fn translate_goes_to_googles_website_translator() {
+        assert_eq!(
+            translate_url("https://www.lemonde.fr/a?b=1&c=d e", "en"),
+            "https://translate.google.com/translate?sl=auto&tl=en&u=https%3A%2F%2Fwww.lemonde.fr%2Fa%3Fb%3D1%26c%3Dd%20e"
+        );
+        assert_eq!(language("fr"), "fr");
+    }
+}

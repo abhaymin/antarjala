@@ -1,0 +1,10 @@
+/* Search's Design.swift palette, light. */
+@define-color ground #ffffff;
+@define-color ink #171717;
+@define-color muted #8c8c8c;
+@define-color faint #d4d4d4;
+@define-color hairline #e8e8e8;
+@define-color wash #efefef;
+@define-color hover #f6f6f6;
+@define-color frame #f3f3f3;
+@define-color shadow rgba(0, 0, 0, 0.14);
