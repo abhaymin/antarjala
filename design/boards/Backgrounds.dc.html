@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backgrounds: pastel or noir</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 1280px; height: 820px; box-sizing: border-box; padding: 48px 56px; background: #FFF8EE; font-family: Inter, system-ui, sans-serif; color: #171717; display: flex; flex-direction: column; gap: 26px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h1 style="margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.01em">Backgrounds: pastel or noir</h1>
+<p style="margin: 0; font-size: 14px; color: #5C5C5C">Behind a blank tab, and behind the column when asked. No purple. Wheat is the default; names saved before the change open as their nearest.</p>
+</div>
+
+<div role="radiogroup" aria-label="Gradients" style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px">
+<button role="radio" aria-checked="true" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 8px; text-align: left"><span aria-hidden="true" style="height: 150px; border-radius: 14px; background: linear-gradient(160deg, #FFF8EE, #FEDAB8); box-shadow: 0 0 0 2px #171717"></span><span style="font-size: 14px; font-weight: 600">Wheat</span><span style="font-size: 12px; color: #5C5C5C">#FFF8EE → #FEDAB8 · default</span></button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 8px; text-align: left"><span aria-hidden="true" style="height: 150px; border-radius: 14px; background: linear-gradient(160deg, #FEF2DC, #FFC98F); box-shadow: 0 0 0 1px #E2D8CC"></span><span style="font-size: 14px; font-weight: 600">Melon</span><span style="font-size: 12px; color: #5C5C5C">#FEF2DC → #FFC98F</span></button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 8px; text-align: left"><span aria-hidden="true" style="height: 150px; border-radius: 14px; background: linear-gradient(160deg, #D5E3E3, #7799A5)"></span><span style="font-size: 14px; font-weight: 600">Lagoon</span><span style="font-size: 12px; color: #5C5C5C">#D5E3E3 → #7799A5</span></button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 8px; text-align: left"><span aria-hidden="true" style="height: 150px; border-radius: 14px; background: linear-gradient(160deg, #82C0CC, #16697A)"></span><span style="font-size: 14px; font-weight: 600">Tide</span><span style="font-size: 12px; color: #5C5C5C">#82C0CC → #16697A</span></button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 8px; text-align: left"><span aria-hidden="true" style="height: 150px; border-radius: 14px; background: linear-gradient(160deg, #254A50, #0E1F22)"></span><span style="font-size: 14px; font-weight: 600">Seaweed</span><span style="font-size: 12px; color: #5C5C5C">#254A50 → #0E1F22 · noir</span></button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; gap: 8px; text-align: left"><span aria-hidden="true" style="height: 150px; border-radius: 14px; background: linear-gradient(160deg, #1E1E1E, #0B0B0B)"></span><span style="font-size: 14px; font-weight: 600">Noir</span><span style="font-size: 12px; color: #5C5C5C">#1E1E1E → #0B0B0B · noir</span></button>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 15px; font-weight: 600">A colour</h2>
+<div role="radiogroup" aria-label="Colours" style="display: flex; flex-wrap: wrap; gap: 14px">
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #3D3D3D"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 12px; background: #D5E3E3"></span>Silver lake</button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #3D3D3D"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 12px; background: #7799A5"></span>Lagoon</button>
+<button role="radio" aria-checked="true" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; font-weight: 600"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 12px; background: #254A50; box-shadow: 0 0 0 2px #FFF8EE, 0 0 0 4px #171717"></span>Seaweed</button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #3D3D3D"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 12px; background: #FEF2DC; box-shadow: 0 0 0 1px #E2D8CC"></span>Wheat</button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #3D3D3D"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 12px; background: #FEDAB8"></span>Melon</button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #3D3D3D"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 12px; background: #FFF8EE; box-shadow: 0 0 0 1px #E2D8CC"></span>Cream</button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #3D3D3D"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 12px; background: #EDE7E3; box-shadow: 0 0 0 1px #DAD2CC"></span>Stone</button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #3D3D3D"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 12px; background: #FFA62B"></span>Amber</button>
+<button role="radio" aria-checked="false" style="border: 0; background: transparent; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #3D3D3D"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 12px; background: #131313"></span>Noir</button>
+</div>
+</div>
+
+<div style="flex: 1; min-height: 0; border-radius: 16px; background: linear-gradient(160deg, #FFF8EE, #FEDAB8); box-shadow: 0 0 0 1px #E8DCCB; display: flex; align-items: center; justify-content: center">
+<div style="width: 460px; height: 46px; box-sizing: border-box; padding: 0 18px; display: flex; align-items: center; background: #FFFFFF; border: 1px solid #D8CDBF; border-radius: 14px; box-shadow: 0 8px 24px rgba(80,60,30,0.12); font-size: 14px; color: #6B6B6B">Search or enter address</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
