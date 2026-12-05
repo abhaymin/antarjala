@@ -38,11 +38,11 @@ wait 4000
 expect title Ada Lovelace
 
 # How far you've read: half way down, the tab fills half way.
-js window.scrollTo(0, ((document.scrollingElement || document.documentElement).scrollHeight - innerHeight) / 2) || 'scrolled' => scrolled
+js (window.scrollTo(0, ((document.scrollingElement || document.documentElement).scrollHeight - innerHeight) / 2), 'scrolled') => scrolled
 wait 800
 expect read 0.5
 mark reading
-js window.scrollTo(0, 0) || 'top' => top
+js (window.scrollTo(0, 0), 'top') => top
 wait 800
 expect read 0
 
