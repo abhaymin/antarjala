@@ -318,6 +318,11 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
             match (r["what"].as_str().unwrap_or(""), r["r"].as_str().unwrap_or("")) {
                 ("read", "read") => b.reading.push(id),
                 ("read", _) => b.note("This page has no article to read.", cx),
+                ("test", r) => {
+                    if let Some(t) = b.selftest.as_mut() {
+                        t.answer = Some(r.to_string());
+                    }
+                }
                 ("float", "ok") => native::floated(b, id, cx),
                 ("float", "off") => {}
                 ("float", _) => b.note("There's no video on this page to float.", cx),
@@ -403,6 +408,11 @@ pub fn run_js(b: &Browser, id: u64, js: &str) {
     if let Some(h) = b.tab(id).and_then(|t| t.handle.as_ref()) {
         let _ = h.raw().evaluate_script(js);
     }
+}
+
+/// The self-test's question to the page; the answer comes back as a `searchResult` "test".
+pub fn ask_test(b: &Browser, id: u64, js: &str) {
+    run_js(b, id, &format!("(function(){{ var post = function(v){{ window.__searchPost && window.__searchPost('searchResult', {{ what: 'test', r: String(v) }}) }}; try {{ Promise.resolve((function(){{ return {js}; }})()).then(post, function(e){{ post('error: ' + e) }}) }} catch (e) {{ post('error: ' + e) }} }})()"));
 }
 
 /// Runs `js` and hands its answer back through the bridge as a `searchResult`.

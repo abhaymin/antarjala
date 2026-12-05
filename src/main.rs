@@ -13,6 +13,7 @@
 mod address;
 mod browser;
 mod ext;
+mod selftest;
 mod keys;
 mod native;
 #[cfg(any(windows, test))]
@@ -108,6 +109,7 @@ fn main() {
                     }
                 }
                 ext::start(b, window, cx);
+                selftest::start(b, cx);
             });
         });
         cx.on_window_closed(|cx, _| cx.quit()).detach();

@@ -1,0 +1,91 @@
+# The whole-app check, the same on every system. Start with one blank tab.
+# Run: SEARCH_HOME=<empty dir> SEARCH_TEST=tools/selftest/full.test antarjala
+
+# A new tab is ready to type in; a site loads and the field goes away.
+expect field open
+go example.com
+wait 3000
+expect url example.com
+expect field closed
+js document.title => Example Domain
+mark page
+
+# Words are searched with the chosen engine.
+key NewTab
+expect tabs 2
+expect field open
+go ada lovelace analytical engine
+wait 3000
+expect url lovelace
+mark search
+
+# A second site, back, forward, reload.
+go en.wikipedia.org/wiki/Ada_Lovelace
+wait 6000
+expect url wikipedia.org/wiki/Ada_Lovelace
+expect title Ada Lovelace
+key Back
+wait 3000
+expect url lovelace
+key Forward
+wait 4000
+expect url wikipedia.org
+key Reload
+wait 4000
+expect title Ada Lovelace
+
+# Find on the page.
+find Babbage
+mark find
+key Escape
+
+# Dark mode for pages that stay light.
+set theme "dark"
+set dusk true
+wait 2500
+js getComputedStyle(document.documentElement).colorScheme + ' ' + getComputedStyle(document.body).backgroundColor => rgb
+mark dark
+set dusk false
+set theme "light"
+
+# Ad blocking: a known ad server is refused.
+set shield true
+key Reload
+wait 4000
+js fetch('https://securepubads.g.doubleclick.net/tag/js/gpt.js', {mode: 'no-cors'}).then(function(){ return 'loaded' }, function(){ return 'blocked' }) => blocked
+js fetch('https://en.wikipedia.org/static/favicon/wikipedia.ico', {mode: 'no-cors'}).then(function(){ return 'loaded' }, function(){ return 'blocked' }) => loaded
+
+# Split View (a switch in Settings, off at first): this page beside the other tab.
+set split_view true
+key Split
+wait 2500
+expect split on
+mark split
+key Split
+wait 1000
+
+# The page as a card, then edge to edge.
+set page_card false
+wait 800
+mark edge
+set page_card true
+
+# Settings as a tab.
+settings
+expect active settings
+section appearance
+mark settings
+key Close
+wait 800
+expect tabs 3
+
+# Closing and reopening a tab (Split View left a new tab beside the page).
+key Close
+expect tabs 2
+key Reopen
+wait 3000
+expect tabs 3
+
+# The session is saved.
+expect saved wikipedia.org
+quit

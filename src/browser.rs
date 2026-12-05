@@ -275,6 +275,8 @@ pub struct Browser {
     /// Settings: the section shown, and "Find a setting".
     pub settings_section: String,
     pub settings_find: Entity<InputState>,
+    /// SEARCH_TEST's script while it runs (selftest.rs).
+    pub selftest: Option<crate::selftest::SelfTest>,
     pub find: Entity<InputState>,
     pub find_open: bool,
     pub find_count: String,
@@ -396,6 +398,7 @@ impl Browser {
             // SEARCH_POSE=settings:<section> opens Settings at that section (for screenshots; inert unset).
             settings_section: std::env::var("SEARCH_POSE").ok().and_then(|p| p.strip_prefix("settings:").map(str::to_string)).unwrap_or_else(|| "general".into()),
             settings_find: settings_find.clone(),
+            selftest: None,
             find,
             find_open: false,
             find_count: String::new(),
