@@ -1,0 +1,7 @@
+{"space":0,"spaces":[{"name":"Home","active":5,"tabs":[
+ {"url":"https://mail.example/","title":"Mail","pinned":true},
+ {"url":"https://calendar.example/","title":"Calendar","pinned":true},
+ {"url":"https://github.example/","title":"GitHub","pinned":true},
+ {"url":"https://news.ycombinator.com/","title":"Hacker News"},
+ {"url":"https://settings.example/","title":"Settings"},
+ {"url":"file://@SEEDS@/page.html","title":"Ada Lovelace — Field notes"}]}]}

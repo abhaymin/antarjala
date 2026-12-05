@@ -1,0 +1,22 @@
+# Side tabs · the page as a card. x y tolerance note
+8 400 6 frame, column
+228 400 6 frame, just left of the card
+240 400 6 card, just inside its left edge
+400 4 6 frame, gap above the card
+400 12 6 card, just below its top edge
+1276 400 6 frame, gap right of the card
+1268 400 6 card, just inside its right edge
+400 816 6 frame, gap below the card
+400 808 6 card, just above its bottom edge
+25 26 12 close light
+45 26 12 minimise light
+65 26 12 zoom light
+14 69 6 pin tile ground, left edge
+50 56 6 pin tile ground, top
+62 69 6 gap between pin tiles
+130 69 6 third pin tile ground
+200 69 6 frame right of the pins
+150 92 6 frame between pins and rows
+196 170 6 live row ground (right end)
+196 140 6 row above, not live
+196 186 6 frame below the live row
