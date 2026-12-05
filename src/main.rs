@@ -77,10 +77,13 @@ fn main() {
             ..Default::default()
         };
         let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| browser::Browser::new(window, cx)));
-        let Ok((handle, b)) = opened else {
-            eprintln!("Antarjāla couldn't open its window");
-            cx.quit();
-            return;
+        let (handle, b) = match opened {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("Antarjāla couldn't open its window: {e:#}");
+                cx.quit();
+                return;
+            }
         };
         // Show the tab in front, or what the command line asked for, once the window is up.
         let _ = handle.update(cx, |_, window, cx| {
