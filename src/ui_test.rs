@@ -134,5 +134,18 @@ fn tabs_are_dragged_onto_rows_pins_and_group_headings(cx: &mut TestAppContext) {
         w.render_frame(cx);
     })
     .unwrap();
+    // A blank tab's field stays when something else is clicked; a page loaded in the tab puts it away.
+    cx.update_window(window, |_, w, cx| {
+        b.update(cx, |b, cx| {
+            b.new_tab_and_field(false, w, cx);
+            assert!(b.field_open, "a new tab shows its field");
+            b.close_field(cx);
+            assert!(b.field_open, "a click elsewhere leaves a blank tab's field in place");
+            let t = b.active();
+            b.load(t, "https://example.com/", w, cx);
+            assert!(!b.field_open, "loading a page puts the field away");
+        });
+    })
+    .unwrap();
     cx.update(|cx| b.update(cx, |b, _| b.release_pages()));
 }

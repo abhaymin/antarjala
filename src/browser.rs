@@ -671,6 +671,13 @@ impl Browser {
         if !self.field_open {
             self.focus_page(cx);
         }
+        if self.blank_in_front() && !self.field_open {
+            self.open_field(Mode::Address, window, cx);
+        } else if !self.blank_in_front() && self.field_open && self.mode == Mode::Address && self.typed.is_empty() {
+            // The field a blank tab was showing doesn't follow to a tab with a page.
+            self.field_open = false;
+            self.overlay();
+        }
         let name = self.tab(id).map(|t| t.name()).unwrap_or_default();
         window.set_window_title(&format!("{name} — Antarjāla"));
         crate::ext::broadcast(self, "tabs.onActivated", serde_json::json!([{ "tabId": id, "windowId": 1 }]));
@@ -727,11 +734,11 @@ impl Browser {
         if url == SETTINGS_URL || self.tab(id).map_or(false, |t| t.url == SETTINGS_URL) {
             return;
         }
-        if id == self.active() {
-            self.close_field(cx);
-        }
         if let Some(t) = self.tab_mut(id) {
             t.url = url.to_string();
+        }
+        if id == self.active() {
+            self.close_field(cx);
         }
         match self.tab(id).and_then(|t| t.handle.clone()) {
             Some(h) => web::open(self, &h, url),
@@ -934,6 +941,11 @@ impl Browser {
         cx.notify();
     }
 
+    /// The tab in front has no page yet (not Settings, which is a page of its own).
+    pub fn blank_in_front(&self) -> bool {
+        self.cur().split.is_none() && self.tab(self.active()).map_or(false, |t| t.url.is_empty())
+    }
+
     /// Whether something of the browser's is open over the page, so Esc in the page is the browser's.
     pub fn overlay(&mut self) {
         let open = self.field_open
@@ -946,6 +958,10 @@ impl Browser {
     }
 
     pub fn close_field(&mut self, cx: &mut Context<Self>) {
+        // A blank tab's field is the tab's content: a click elsewhere or Escape leaves it in place.
+        if self.blank_in_front() {
+            return;
+        }
         if self.field_open {
             self.field_open = false;
             self.refocus = true;
