@@ -169,7 +169,8 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
         },
         "mark" => {
             log(b, &format!("MARK {rest}"));
-            pause = 3000;
+            // Long enough for an outside screenshot; Windows' screenshot task starts slowly.
+            pause = if cfg!(windows) { 8000 } else { 3000 };
         }
         "expect" => {
             let (what, want) = rest.split_once(' ').unwrap_or((rest.as_str(), ""));
