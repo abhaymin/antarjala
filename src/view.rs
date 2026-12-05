@@ -35,7 +35,7 @@ pub fn pal(dark: bool) -> Pal {
     Pal {
         ground: pick(1.0, 0.11),
         ink: pick(0.09, 0.93),
-        muted: pick(0.55, 0.58),
+        muted: pick(0.43, 0.58),
         faint: pick(0.83, 0.32),
         hairline: pick(0.91, 0.20),
         wash: pick(0.937, 0.175),
@@ -1567,8 +1567,9 @@ impl Browser {
         } else {
             let hits: Vec<SettingEntry> =
                 entries.into_iter().filter(|e| e.title.to_lowercase().contains(&find) || e.words.to_lowercase().contains(&find)).collect();
-            (if hits.is_empty() { "No setting matches".into() } else { "Found".into() }, hits)
+            (if hits.is_empty() { format!("Nothing matches “{find}”") } else { format!("Settings matching “{find}”") }, hits)
         };
+        let empty = shown.is_empty();
         // Consecutive entries of one group share a box; a search shows the section as the group.
         let mut boxes: Vec<(String, Vec<AnyElement>)> = vec![];
         for e in shown {
@@ -1602,8 +1603,11 @@ impl Browser {
                     .bg(p.ground)
                     .flex()
                     .items_center()
+                    .gap(px(4.))
                     .text_size(px(12.5))
-                    .child(Input::new(&self.settings_find).appearance(false)),
+                    .text_color(p.muted)
+                    .child(icon("search", 13.))
+                    .child(div().flex_1().text_color(p.ink).child(Input::new(&self.settings_find).appearance(false).small())),
             )
             .children(SECTIONS.iter().map(|&(id, name, glyph, gap)| {
                 let on = find.is_empty() && id == section;
@@ -1618,8 +1622,9 @@ impl Browser {
                     .gap(px(9.))
                     .text_size(px(13.))
                     .text_color(if on { p.ink } else { p.muted })
-                    .when(on, |d| d.bg(p.wash).font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.hover(|st| st.bg(p.hover)))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(p.hairline).font_weight(FontWeight::MEDIUM))
+                    .when(!on, |d| d.hover(|st| st.bg(p.wash).text_color(p.ink)))
                     .child(icon(glyph, 15.))
                     .child(name)
                     .on_click(cx.listener(move |b, _, w, cx| {
@@ -1645,16 +1650,17 @@ impl Browser {
                     .max_w(px(560.))
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
-                    .child(div().pb(px(4.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .gap(px(22.))
+                    .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .when(empty, |d| d.child(div().text_size(px(13.)).text_color(p.muted).child("Try another word, like “glass”, “keywords” or “sleep”.")))
                     .children(boxes.into_iter().map(|(group, rows)| {
                         let n = rows.len();
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.))
+                            .gap(px(6.))
                             .when(!group.is_empty(), |d| {
-                                d.child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(group.to_uppercase()))
+                                d.child(div().px(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(group))
                             })
                             .child(
                                 div()
@@ -1677,7 +1683,7 @@ impl Browser {
     fn settings_entries(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<SettingEntry> {
         let s = self.settings.clone();
         let input = |key: &str| self.settings_inputs.iter().find(|(k, _)| k == key).map(|(_, i)| i.clone());
-        let box_row = |i: Entity<gpui_kit::component::input::InputState>| div().mt(px(8.)).h(px(32.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i)).into_any_element();
+        let box_row = |i: Entity<gpui_kit::component::input::InputState>| div().mt(px(8.)).h(px(32.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i).appearance(false).small()).into_any_element();
         let mut out: Vec<SettingEntry> = vec![];
         let mut add = |section, group, title: &str, desc: &str, below: bool, control: AnyElement| {
             out.push(SettingEntry { section, group, title: title.into(), desc: desc.into(), words: desc.into(), below, control: Some(control) });
@@ -1705,7 +1711,7 @@ impl Browser {
             kws.push(div().h(px(28.)).flex().items_center().gap(px(10.)).text_size(px(13.)).child(div().w(px(60.)).font_weight(FontWeight::MEDIUM).child(k.keyword.clone())).child(div().flex_1().text_color(p.muted).truncate().child(address::keyword_name(&k.template))).child(del).into_any_element());
         }
         if let (Some(w), Some(t)) = (input("kw_word"), input("kw_template")) {
-            let field = |i: Entity<gpui_kit::component::input::InputState>| div().h(px(30.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i));
+            let field = |i: Entity<gpui_kit::component::input::InputState>| div().h(px(30.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i).appearance(false).small());
             kws.push(div().mt(px(6.)).flex().items_center().gap(px(6.)).child(field(w).w(px(80.))).child(field(t).flex_1()).child(button("add-kw", "Add", p, cx, |b, w, cx| b.add_keyword(w, cx))).into_any_element());
         }
         add("general", "Search", "Site keywords", "Type a keyword and words, like “yt cats”, to search that site directly", true, div().flex().flex_col().children(kws).into_any_element());
@@ -1713,7 +1719,7 @@ impl Browser {
 
         // Appearance
         let themes = [("system", "System"), ("light", "Light"), ("dark", "Dark")].map(|(a, b)| (a.to_string(), b.to_string()));
-        add("appearance", "Window", "Appearance", "System follows your desktop", false, choices("theme", &themes, &s.theme, p, cx, |b, v| b.settings.theme = v));
+        add("appearance", "Window", "Light or dark", "System follows your desktop", false, choices("theme", &themes, &s.theme, p, cx, |b, v| b.settings.theme = v));
         add("appearance", "Window", "Glass", "What is behind the window shows through the column and the frame, blurred", false, toggle("set-glass", s.glass, p, cx, |b, _, _| b.settings.glass = !b.settings.glass));
         if s.glass {
             let clears = [("0", "Tinted"), ("0.5", "Half"), ("1", "Clear")].map(|(a, b)| (a.to_string(), b.to_string()));
@@ -1731,7 +1737,7 @@ impl Browser {
         if s.wall == "colour" || s.wall == "picture" {
             wall.extend(input("wall_value").map(box_row));
         }
-        add("appearance", "Background", "Background", "Behind a blank tab: pastel, noir, or a picture of your own", true, div().flex().flex_col().gap(px(4.)).children(wall).into_any_element());
+        add("appearance", "Background", "Behind a blank tab", "Pastel, noir, or a picture of your own", true, div().flex().flex_col().gap(px(4.)).children(wall).into_any_element());
         if s.wall != "none" {
             let strengths = [("1", "100%"), ("0.7", "70%"), ("0.4", "40%")].map(|(a, b)| (a.to_string(), b.to_string()));
             let strength_now = if s.wall_strength >= 0.85 { "1" } else if s.wall_strength >= 0.55 { "0.7" } else { "0.4" };
@@ -1876,6 +1882,7 @@ fn button(
         .px(px(10.))
         .py(px(3.))
         .rounded(px(8.))
+        .cursor_pointer()
         .bg(p.wash)
         .text_size(px(12.))
         .hover(|st| st.bg(p.faint))
@@ -1987,7 +1994,9 @@ fn toggle(
         .h(px(20.))
         .p(px(2.))
         .rounded_full()
+        .cursor_pointer()
         .bg(if on { p.ink } else { p.faint })
+        .hover(|st| st.opacity(0.85))
         .flex()
         .when(on, |d| d.justify_end())
         .child(div().size(px(16.)).rounded_full().bg(p.ground))
@@ -2013,9 +2022,10 @@ fn choices(id: &'static str, options: &[(String, String)], now: &str, p: &Pal, c
                 .py(px(4.))
                 .rounded(px(8.))
                 .text_size(px(12.))
+                .cursor_pointer()
                 .bg(if on { p.ink } else { p.wash })
                 .text_color(if on { p.ground } else { p.ink })
-                .hover(|st| st.opacity(0.85))
+                .when(!on, |d| d.hover(|st| st.bg(p.hairline)))
                 .child(label.clone())
                 .on_click(cx.listener(move |b, _, w, cx| {
                     set(b, value.clone());
@@ -2047,6 +2057,7 @@ fn pictures(id: &'static str, options: &[(&'static str, &'static str)], now: &st
                 .flex_col()
                 .items_center()
                 .gap(px(5.))
+                .cursor_pointer()
                 .child(
                     div()
                         .w(px(80.))
@@ -2056,6 +2067,7 @@ fn pictures(id: &'static str, options: &[(&'static str, &'static str)], now: &st
                         .bg(p.wash)
                         .border_2()
                         .border_color(if on { p.ink } else { p.hairline })
+                        .when(!on, |d| d.hover(|st| st.border_color(p.muted)))
                         .child(inner),
                 )
                 .child(div().text_size(px(12.)).text_color(if on { p.ink } else { p.muted }).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).child(label))
@@ -2083,6 +2095,7 @@ fn swatch_row(id: &'static str, items: Vec<(String, &'static str, Hsla, Option<H
             };
             div()
                 .id((id, i))
+                .cursor_pointer()
                 .flex()
                 .flex_col()
                 .items_center()
