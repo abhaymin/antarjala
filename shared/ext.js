@@ -246,7 +246,7 @@
         post({ ext: ext, op: 'connect', port: id, name: (info || {}).name || '', tab: tab, from: context });
         return p;
       },
-      captureVisibleTab: function () { var cb = arguments[arguments.length - 1]; return done(ext, undefined, typeof cb === 'function' ? cb : null, 'Not supported in Search'); },
+      captureVisibleTab: function () { var cb = arguments[arguments.length - 1]; return done(ext, undefined, typeof cb === 'function' ? cb : null, 'Not supported in this browser'); },
       detectLanguage: function (t, cb) { if (typeof t === 'function') cb = t; return done(ext, 'und', cb); },
       setZoom: stub(ext), getZoom: function (t, cb) { if (typeof t === 'function') cb = t; return done(ext, 1, cb); }
     });
@@ -388,8 +388,8 @@
     c.sidePanel = { setOptions: stub(ext), setPanelBehavior: stub(ext), open: stub(ext), getOptions: function (o, cb) { return done(ext, {}, cb); } };
     c.identity = {
       getRedirectURL: function (p) { return 'https://' + ext + '.chromiumapp.org/' + (p || ''); },
-      launchWebAuthFlow: function (d, cb) { return done(ext, undefined, cb, 'Signing in through an extension isn’t supported in Search'); },
-      getAuthToken: function (d, cb) { if (typeof d === 'function') cb = d; return done(ext, undefined, cb, 'Not supported in Search'); }
+      launchWebAuthFlow: function (d, cb) { return done(ext, undefined, cb, 'Signing in through an extension isn’t supported in this browser'); },
+      getAuthToken: function (d, cb) { if (typeof d === 'function') cb = d; return done(ext, undefined, cb, 'Not supported in this browser'); }
     };
     c.management = { getSelf: function (cb) { return done(ext, { id: ext, name: m.name, version: m.version, enabled: true, installType: 'normal', type: 'extension' }, cb); } };
     c.tts = { speak: stub(ext), stop: stub(ext), getVoices: function (cb) { return done(ext, [], cb); } };
