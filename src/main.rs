@@ -1,3 +1,6 @@
+// No console window beside the browser on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 // Search, on Linux: a replica of driceroland/Search (Swift/AppKit/WebKit) in
 // Rust. GPUI draws the browser; WebKitGTK draws the pages (through wry and
 // gpui-webview, in an X11 child window, so GPUI runs on X11 or XWayland).
