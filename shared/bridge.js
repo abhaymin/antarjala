@@ -59,7 +59,15 @@
     var r = max > 0 ? Math.round(Math.min(1, Math.max(0, window.scrollY / max)) * 100) / 100 : 0;
     if (r !== read) { read = r; window.__searchPost('searchPage', { read: r }); }
   }
-  window.addEventListener('scroll', function () { if (!due) { due = true; setTimeout(reading, 100); } }, { passive: true });
+  // The first scroll after a quiet spell is reported at once; the rest at most ten a second.
+  var last = 0;
+  window.addEventListener('scroll', function () {
+    if (due) return;
+    var wait = 100 - (Date.now() - last);
+    if (wait <= 0) { last = Date.now(); reading(); return; }
+    due = true;
+    setTimeout(function () { last = Date.now(); reading(); }, wait);
+  }, { passive: true });
   window.addEventListener('load', reading);
   window.addEventListener('hashchange', report);
 
