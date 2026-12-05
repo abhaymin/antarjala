@@ -48,3 +48,10 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# Windows built from Linux: GPUI only precompiles its shaders when the build itself runs on
+# Windows, so this profile keeps debug assertions on and GPUI compiles them at start instead.
+# ponytail: release builds for shipping are made on Windows (no runtime shader compile).
+[profile.wincross]
+inherits = "release"
+debug-assertions = true
