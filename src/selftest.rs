@@ -21,6 +21,7 @@
 //   expect split on|off        Split View
 //   expect saved <text>        session.json, after saving, contains <text>
 //   expect ext <id>            that extension is installed and on
+//   expect read <0..1>         how far the tab in front is read, within 0.1
 //   expect storebar on|off     the store bar shows for the page in front
 //   js <expression> => <text>  the page's answer to <expression> contains <text>
 //   quit                       end (the report is written as steps run)
@@ -114,15 +115,19 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
     let rest = rest.trim().to_string();
     let mut pause = 400u64;
     let id = b.active();
+    // After a step that loads a page, wait for its load to finish (up to 15 s) before going on.
+    let loads_before = b.tab(id).map_or(0, |t| t.loads);
+    let mut settle = false;
     match verb {
         "go" => {
             b.open_field(Mode::Address, w, cx);
             b.field.update(cx, |s, cx| s.set_value(rest.clone(), w, cx));
             b.go(w, cx);
-            pause = 1500;
+            settle = true;
         }
         "key" => match cmd(&rest) {
             Some(c) => {
+                settle = matches!(c, Cmd::Back | Cmd::Forward | Cmd::Reload);
                 b.run(c, w, cx);
             }
             None => judge(b, &line, false, "no such command".into()),
@@ -183,6 +188,11 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     let on = b.exts.list.iter().any(|e| e.info.id == want && e.info.enabled);
                     (on, b.exts.list.iter().map(|e| e.info.name.clone()).collect::<Vec<_>>().join(", "))
                 }
+                "read" => {
+                    let r = tab.map_or(0., |t| t.read);
+                    let want: f32 = want.parse().unwrap_or(-1.);
+                    ((r - want).abs() <= 0.1, format!("{r:.2}"))
+                }
                 "storebar" => {
                     let shows = tab.map_or(false, |t| crate::ext::store_page(&t.url).is_some());
                     (shows == (want == "on"), if shows { "on" } else { "off" }.into())
@@ -205,7 +215,7 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             crate::web::ask_test(b, id, expr.trim());
             // The answer arrives as a searchResult; it is judged after a short wait.
             let line2 = line.clone();
-            b.link.later(Duration::from_millis(5000), move |b, w, cx| {
+            b.link.later(Duration::from_millis(8000), move |b, w, cx| {
                 let want = line2.split_once("=>").map_or("", |x| x.1).trim().to_string();
                 let got = b.selftest.as_ref().and_then(|t| t.answer.clone());
                 let ok = got.as_deref().map_or(false, |g| g.contains(&want));
@@ -218,7 +228,24 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
         _ => judge(b, &line, false, "unknown step".into()),
     }
     let _ = (i, total);
+    if settle {
+        let tab = b.active();
+        return wait_load(b, tab, loads_before, 60);
+    }
     b.link.later(Duration::from_millis(pause), |b, w, cx| step(b, w, cx));
+}
+
+/// Polls every 250 ms until `tab` has finished one more load than `before`, or `tries` run out.
+fn wait_load(b: &mut Browser, tab: u64, before: u32, tries: u32) {
+    b.link.later(Duration::from_millis(250), move |b, w, cx| {
+        let done = b.tab(tab).map_or(true, |t| t.loads > before);
+        if done || tries == 0 {
+            b.link.later(Duration::from_millis(300), |b, w, cx| step(b, w, cx));
+        } else {
+            wait_load(b, tab, before, tries - 1);
+        }
+        let _ = (w, cx);
+    });
 }
 
 fn finish(b: &mut Browser, cx: &mut Context<Browser>) {

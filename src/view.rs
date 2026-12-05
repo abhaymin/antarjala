@@ -620,8 +620,12 @@ impl Browser {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .when(live, |d| d.bg(p.wash))
+            .when(live, |d| d.bg(p.wash).overflow_hidden())
             .when(!live, |d| d.hover(|st| st.bg(p.hover)))
+            // How far down its page you are: a faint fill of ink from the left, under the row's text.
+            .when(live && self.settings.shows_reading && t.read > 0., |d| {
+                d.child(div().absolute().top_0().bottom_0().left_0().w(relative(t.read.min(1.))).bg(Hsla { a: 0.055, ..p.ink }))
+            })
             .when_some(bar, |d, c| d.child(div().absolute().left(px(6.)).top(px(7.)).bottom(px(7.)).w(px(3.)).rounded_full().bg(c)))
             .child(if t.url == crate::browser::SETTINGS_URL {
                 div().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon("settings", 15.)).into_any_element()
@@ -804,8 +808,11 @@ impl Browser {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .when(live, |d| d.bg(p.ground))
+                    .when(live, |d| d.bg(p.ground).relative().overflow_hidden())
                     .when(!live, |d| d.hover(|st| st.bg(p.hover)))
+                    .when(live && self.settings.shows_reading && t.read > 0., |d| {
+                        d.child(div().absolute().top_0().bottom_0().left_0().w(relative(t.read.min(1.))).bg(Hsla { a: 0.055, ..p.ink }))
+                    })
                     .child(mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live))
                     .when(!t.pinned, |d| d.child(div().flex_1().min_w_0().truncate().child(t.name())))
                     .on_click(cx.listener(move |b, _, w, cx| b.select(id, w, cx)))
@@ -1086,10 +1093,25 @@ impl Browser {
         let on_page = self.mode == Mode::Address && !url.is_empty() && self.typed == address::editable(&url);
         let engine = address::engine_name(&self.settings.engine, &self.settings.custom_engine);
         let words = self.typed.trim().to_string();
-        div().absolute().top(px(96.)).left_0().right_0().flex().justify_center().child(
+        // In Split View the field sits over the half it types into, not across both.
+        let s = self.cur();
+        let half = s.split.map(|(l, _)| (s.active_half() == l, s.ratio));
+        div()
+            .absolute()
+            .top(px(96.))
+            .flex()
+            .justify_center()
+            .px(px(16.))
+            .map(|d| match half {
+                Some((true, r)) => d.left_0().w(relative(r)),
+                Some((false, r)) => d.right_0().w(relative(1. - r)),
+                None => d.left_0().right_0(),
+            })
+            .child(
             self.card(p)
                 .id("field")
                 .w(px(560.))
+                .max_w_full()
                 .flex()
                 .flex_col()
                 .gap(px(2.))
@@ -1871,6 +1893,7 @@ impl Browser {
         }));
         add("tabs", "Tabs", "Hide the New tab row", "Open a new tab with the keyboard or the plus instead", false, toggle("set-newtab", s.hide_new_tab_row, p, cx, |b, _, _| b.settings.hide_new_tab_row = !b.settings.hide_new_tab_row));
         add("tabs", "Tabs", "Site tiles on a new tab", "The sites in the Home folder of your bookmarks", false, toggle("set-tiles", s.tiles, p, cx, |b, _, _| b.settings.tiles = !b.settings.tiles));
+        add("tabs", "Tabs", "Show how far you've read", "The tab in front fills as you scroll down its page", false, toggle("set-reading", s.shows_reading, p, cx, |b, _, _| b.settings.shows_reading = !b.settings.shows_reading));
         add("tabs", "Tabs", "Split View", &format!("Two pages side by side ({})", shortcut("⌥⌘N", "Ctrl+Alt+N")), false, toggle("set-split", s.split_view, p, cx, |b, _, _| b.settings.split_view = !b.settings.split_view));
 
         // Browsing

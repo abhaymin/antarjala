@@ -37,6 +37,15 @@ key Reload
 wait 4000
 expect title Ada Lovelace
 
+# How far you've read: half way down, the tab fills half way.
+js window.scrollTo(0, ((document.scrollingElement || document.documentElement).scrollHeight - innerHeight) / 2) || 'scrolled' => scrolled
+wait 800
+expect read 0.5
+mark reading
+js window.scrollTo(0, 0) || 'top' => top
+wait 800
+expect read 0
+
 # Find on the page.
 find Babbage
 mark find
@@ -55,7 +64,7 @@ set theme "light"
 set shield true
 key Reload
 wait 4000
-js fetch('https://securepubads.g.doubleclick.net/tag/js/gpt.js', {mode: 'no-cors'}).then(function(){ return 'loaded' }, function(){ return 'blocked' }) => blocked
+js Promise.race([fetch('https://securepubads.g.doubleclick.net/tag/js/gpt.js', {mode: 'no-cors'}).then(function(){ return 'loaded' }, function(){ return 'blocked' }), new Promise(function(r){ setTimeout(function(){ r('still waiting after 6 s') }, 6000) })]) => blocked
 js fetch('https://en.wikipedia.org/static/favicon/wikipedia.ico', {mode: 'no-cors'}).then(function(){ return 'loaded' }, function(){ return 'blocked' }) => loaded
 
 # Split View (a switch in Settings, off at first): this page beside the other tab.
@@ -63,6 +72,7 @@ set split_view true
 key Split
 wait 2500
 expect split on
+expect field open
 mark split
 key Split
 wait 1000

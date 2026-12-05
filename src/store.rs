@@ -94,6 +94,8 @@ pub struct Settings {
     pub tiles: bool,
     /// The page as a card (Search 1.0.5's default) or reaching the window's edges.
     pub page_card: bool,
+    /// The tab in front fills as you scroll down its page (Search's "Show how far you've read").
+    pub shows_reading: bool,
 }
 
 /// "yt cats" goes to `template` with %s as the words (Keyword.swift).
@@ -135,6 +137,7 @@ impl Default for Settings {
             wall_strength: 1.0,
             tiles: false,
             page_card: true,
+            shows_reading: true,
         }
     }
 }

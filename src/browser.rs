@@ -30,6 +30,10 @@ pub struct Tab {
     pub original: Option<String>,
     /// The page's own ground, as it reported it: what shows at the card's corners.
     pub bg: Option<Rgba>,
+    /// How far down its page you are, nought to one (the live row fills with it).
+    pub read: f32,
+    /// Page loads finished in this tab (the self-test waits on it).
+    pub loads: u32,
 }
 
 impl Tab {
@@ -48,6 +52,8 @@ impl Tab {
             group: 0,
             original: None,
             bg: None,
+            read: 0.,
+            loads: 0,
         }
     }
 
@@ -96,6 +102,14 @@ impl Space {
     }
 
     /// The one order every step along the row uses: pins, then rows.
+    /// The half of Split View with the keyboard: the right one when `right`, else the left.
+    pub fn active_half(&self) -> u64 {
+        match self.split {
+            Some((l, r)) => if self.right { r } else { l },
+            None => self.active,
+        }
+    }
+
     pub fn order(&self) -> Vec<u64> {
         self.tabs.iter().filter(|t| t.pinned).chain(self.tabs.iter().filter(|t| !t.pinned)).map(|t| t.id).collect()
     }
@@ -802,6 +816,10 @@ impl Browser {
 
     pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = self.closed.pop() {
+            // Settings closed comes back as Settings (the app opens it; nothing else may).
+            if t.url == SETTINGS_URL {
+                return self.open_settings(window, cx);
+            }
             let id = self.new_tab(&t.url, false, None);
             if let Some(tab) = self.tab_mut(id) {
                 tab.title = t.title;

@@ -49,6 +49,18 @@
     history[k] = function () { var r = was.apply(this, arguments); setTimeout(report, 0); return r; };
   });
   window.addEventListener('popstate', report);
+
+  // How far down the page you are, nought to one, for the tab's fill (Search's ReadingFill).
+  var read = -1, due = false;
+  function reading() {
+    due = false;
+    var el = document.scrollingElement || document.documentElement;
+    var max = el.scrollHeight - window.innerHeight;
+    var r = max > 0 ? Math.round(Math.min(1, Math.max(0, window.scrollY / max)) * 100) / 100 : 0;
+    if (r !== read) { read = r; window.__searchPost('searchPage', { read: r }); }
+  }
+  window.addEventListener('scroll', function () { if (!due) { due = true; setTimeout(reading, 100); } }, { passive: true });
+  window.addEventListener('load', reading);
   window.addEventListener('hashchange', report);
 
   // The page's icon, fetched by the page itself (its own origin, so no CORS trouble).

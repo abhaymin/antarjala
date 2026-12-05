@@ -229,6 +229,10 @@ fn unique(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
 
 fn loaded(b: &mut Browser, id: u64, ev: wry::PageLoadEvent, url: String, cx: &mut Context<Browser>) {
     if let Some(t) = b.tab_mut(id) {
+        match ev {
+            wry::PageLoadEvent::Started => t.read = 0.,
+            wry::PageLoadEvent::Finished => t.loads += 1,
+        }
         if !url.is_empty() && url != "about:blank" {
             t.url = url.clone();
         }
@@ -292,6 +296,9 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
         "searchPage" => {
             let Ok(p) = serde_json::from_str::<serde_json::Value>(&m) else { return };
             if let Some(t) = b.tab_mut(id) {
+                if let Some(r) = p["read"].as_f64() {
+                    t.read = r as f32;
+                }
                 if let Some(url) = p["url"].as_str() {
                     t.url = url.to_string();
                 }
