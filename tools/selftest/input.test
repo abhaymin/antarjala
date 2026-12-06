@@ -1,0 +1,82 @@
+# Real input: every step is a click, a hover, a drag or a key, delivered to the window as the
+# system would deliver it (hit-testing, hover, drag and drop, the keymap), never a direct call.
+# Run: TEST=input tools/selftest/run-linux.sh <binary> <out-dir>. Starts with one blank tab.
+
+# Typing an address into the new tab's field and pressing Return.
+expect field open
+type example.com
+press enter
+expect url example.com
+expect field closed
+
+# A click on the New tab row opens a tab with its field ready.
+click newtab
+expect tabs 2
+expect field open
+type example.org
+press enter
+expect url example.org
+
+# A click on a row brings its tab to the front.
+click row example.com
+expect url example.com
+mark click-row
+
+# The pointer over a row shows its close button.
+hover row example.org
+mark hover
+
+# Dragging a row onto another moves it above that one.
+drag row example.org -> row example.com
+expect order example.org example.com
+mark drag
+
+# The close button closes its tab.
+click close example.org
+expect tabs 1
+expect url example.com
+
+# The keyboard: new tab, close, reopen.
+press mod-t
+expect tabs 2
+expect field open
+press mod-w
+expect tabs 1
+press mod-shift-t
+expect tabs 2
+press mod-w
+expect tabs 1
+
+# The gear opens Settings as a tab; sections, switches and pictures answer clicks.
+click door
+expect active settings
+click section tabs
+click switch set-reading
+expect setting shows_reading false
+click switch set-reading
+expect setting shows_reading true
+click picture page Edge to edge
+expect setting page_card false
+mark edge
+click picture page As a card
+expect setting page_card true
+click section appearance
+click choice theme Dark
+expect setting theme "dark"
+mark dark
+click choice theme Light
+expect setting theme "light"
+
+# Finding a setting by typing, then switching it.
+click find-setting
+type split
+expect part switch set-split
+mark find-setting
+click switch set-split
+expect setting split_view true
+
+# Right-clicking a row opens its menu.
+rclick row settings
+mark menu
+press escape
+quit

@@ -13,6 +13,19 @@ use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+thread_local! {
+    /// Where named parts were last drawn, for the self-test's clicks (see `probe`).
+    pub static PROBES: std::cell::RefCell<Vec<(String, Bounds<Pixels>)>> = Default::default();
+}
+
+/// An invisible layer over its parent that records where the parent was drawn, under `name`,
+/// so the self-test can click, hover and drag it with real mouse events. The parent must be
+/// `relative()`.
+fn probe(name: impl Into<String>) -> impl IntoElement {
+    let name = name.into();
+    canvas(move |b, _, _| PROBES.with(|p| p.borrow_mut().push((name, b))), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+}
+
 #[derive(Clone, Copy)]
 pub struct Pal {
     pub ground: Hsla,
@@ -73,6 +86,7 @@ pub fn shortcut(mac: &'static str, other: &'static str) -> &'static str {
 
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        PROBES.with(|p| p.borrow_mut().clear());
         let p = pal(self.dark());
         let top = self.settings.layout == "top";
         let hides = self.settings.side_hides && !top && !self.full;
@@ -190,6 +204,8 @@ impl Browser {
                 let id2 = id.clone();
                 div()
                     .id("store-add")
+                    .relative()
+                    .child(probe("store-add"))
                     .flex_none()
                     .cursor_pointer()
                     .px(px(14.))
@@ -468,6 +484,8 @@ impl Browser {
                         let name: SharedString = t.name().into();
                         div()
                             .id(("pin", id))
+                            .relative()
+                            .child(probe(format!("pin {} {}", address::bare(&t.url), t.title)))
                             // Four to a row, as Search lays them: 34 px tiles on their own ground.
                             .w(px(50.))
                             .h(px(34.))
@@ -505,6 +523,8 @@ impl Browser {
                         d.child(
                             div()
                                 .id("newtab")
+                                .relative()
+                                .child(probe("newtab"))
                                 .h(px(28.))
                                 .mx(px(10.))
                                 .px(px(11.))
@@ -555,6 +575,8 @@ impl Browser {
                     .child(
                         div()
                             .id("door")
+                            .relative()
+                            .child(probe("door"))
                             .size(px(26.))
                             .rounded(px(7.))
                             .flex()
@@ -573,6 +595,8 @@ impl Browser {
                     .child(
                         div()
                             .id("ext-door")
+                            .relative()
+                            .child(probe("ext-door"))
                             .size(px(26.))
                             .rounded(px(7.))
                             .flex()
@@ -611,6 +635,7 @@ impl Browser {
             .id(("tab", id))
             .group(hover_group.clone())
             .relative()
+            .child(probe(format!("row {} {}", address::bare(&t.url), t.title)))
             .h(px(28.))
             .mx(px(10.))
             .pl(px(if group.is_some() { 19. } else { 11. }))
@@ -636,6 +661,8 @@ impl Browser {
             .child(
                 div()
                     .id(("x", id))
+                    .relative()
+                    .child(probe(format!("close {} {}", address::bare(&t.url), t.title)))
                     .size(px(18.))
                     .rounded(px(5.))
                     .flex()
@@ -1110,6 +1137,8 @@ impl Browser {
             .child(
             self.card(p)
                 .id("field")
+                .relative()
+                .child(probe("field"))
                 .w(px(560.))
                 .max_w_full()
                 .flex()
@@ -1738,12 +1767,14 @@ impl Browser {
                     .text_size(px(12.5))
                     .text_color(p.muted)
                     .child(icon("search", 13.))
-                    .child(div().flex_1().text_color(p.ink).child(Input::new(&self.settings_find).appearance(false).small())),
+                    .child(div().flex_1().relative().text_color(p.ink).child(Input::new(&self.settings_find).appearance(false).small()).child(probe("find-setting"))),
             )
             .children(SECTIONS.iter().map(|&(id, name, glyph, gap)| {
                 let on = find.is_empty() && id == section;
                 div()
                     .id(SharedString::from(format!("section-{id}")))
+                    .relative()
+                    .child(probe(format!("section {id}")))
                     .when(gap, |d| d.mt(px(8.)))
                     .h(px(28.))
                     .px(px(9.))
@@ -2189,6 +2220,8 @@ fn toggle(
 ) -> AnyElement {
     div()
         .id(id)
+        .relative()
+        .child(probe(format!("switch {id}")))
         .w(px(34.))
         .h(px(20.))
         .p(px(2.))
@@ -2217,6 +2250,8 @@ fn choices(id: &'static str, options: &[(String, String)], now: &str, p: &Pal, c
             let value = value.clone();
             div()
                 .id((id, i))
+                .relative()
+                .child(probe(format!("choice {id} {label}")))
                 .px(px(10.))
                 .py(px(4.))
                 .rounded(px(8.))
@@ -2252,6 +2287,8 @@ fn pictures(id: &'static str, options: &[(&'static str, &'static str)], now: &st
             };
             div()
                 .id((id, i))
+                .relative()
+                .child(probe(format!("picture {id} {label}")))
                 .flex()
                 .flex_col()
                 .items_center()

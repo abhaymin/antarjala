@@ -13,6 +13,21 @@
 //   find <words>               find on the page
 //   store add                  press the store bar's Add to Antarjāla (on an extension's store page)
 //   mark <name>                print MARK <name> and hold 3 s, for an outside screenshot
+//
+// Real input: mouse and key events go into the window as the system would deliver them, through
+// hit-testing, hover, drag and the keymap. <part> is any piece of the name a part was drawn under
+// (view.rs `probe`): newtab, door, ext-door, field, store-add, find-setting, "row <address> <title>",
+// "close <address> <title>", "pin …", "section <id>", "switch <id>", "choice <id> <label>",
+// "picture <id> <label>". The last part drawn that matches wins.
+//   click <part>               press and release the left button on its middle
+//   dblclick <part> / rclick <part>
+//   hover <part>               move the pointer there
+//   drag <part> -> <part>      press on one, move in steps, release on the other
+//   type <text>                type the text, a key at a time
+//   press <keys>               one key combo: enter, escape, mod-t (⌘ on macOS, Ctrl elsewhere)…
+//   expect part <part>         that part is drawn now
+//   expect setting <key> <json> a setting has that value
+//   expect order <a> <b>       a tab whose address contains <a> comes before one with <b>
 //   expect url <text>          the tab in front's address contains <text>
 //   expect title <text>        its title contains <text>
 //   expect tabs <n>            this space has n tabs
@@ -29,6 +44,7 @@
 use crate::browser::{Browser, Mode, SETTINGS_URL};
 use crate::keys::Cmd;
 use gpui_kit::{Context, Window};
+use gpui_kit::{point, px, Bounds, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point};
 use std::io::Write;
 use std::time::Duration;
 
@@ -172,6 +188,73 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             // Long enough for an outside screenshot; Windows' screenshot task starts slowly.
             pause = if cfg!(windows) { 8000 } else { 3000 };
         }
+        "click" | "dblclick" | "rclick" | "hover" => match part(&rest) {
+            Some(b2) => {
+                let at = b2.center();
+                let (button, count) = match verb { "rclick" => (MouseButton::Right, 1), "dblclick" => (MouseButton::Left, 2), _ => (MouseButton::Left, 1) };
+                let mut evs = vec![mv(at, None)];
+                if verb != "hover" {
+                    for n in 1..=count {
+                        evs.push(PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers: Modifiers::default(), click_count: n, first_mouse: false }));
+                        evs.push(PlatformInput::MouseUp(MouseUpEvent { button, position: at, modifiers: Modifiers::default(), click_count: n }));
+                    }
+                }
+                send(b, evs);
+                pause = 700;
+            }
+            None => judge(b, &line, false, format!("nothing drawn as {rest:?}; drawn: {}", crate::view::PROBES.with(|p| p.borrow().iter().map(|x| x.0.clone()).collect::<Vec<_>>().join(" | ")))),
+        },
+        "drag" => {
+            let (from, to) = rest.split_once("->").map_or((rest.clone(), String::new()), |(a, z)| (a.trim().to_string(), z.trim().to_string()));
+            match (part(&from), part(&to)) {
+                (Some(a), Some(_)) => {
+                    // Press and move a little to start the drag, then aim at where the target is
+                    // drawn once dragging has begun (the column makes room to pin), as a person would.
+                    let a = a.center();
+                    let mut evs = vec![mv(a, None), PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: a, modifiers: Modifiers::default(), click_count: 1, first_mouse: false })];
+                    for i in 1..=3 {
+                        evs.push(mv(point(a.x, a.y - px(4. * i as f32)), Some(MouseButton::Left)));
+                    }
+                    send(b, evs);
+                    let line2 = line.clone();
+                    b.link.later(Duration::from_millis(500), move |b, _, _| {
+                        let Some(z) = part(&to) else { return judge(b, &line2, false, format!("{to:?} went away during the drag")) };
+                        let (s0, z) = (point(a.x, a.y - px(12.)), z.center());
+                        let mut evs: Vec<_> = (1..=8).map(|i| {
+                            let f = i as f32 / 8.;
+                            mv(point(s0.x + (z.x - s0.x) * f, s0.y + (z.y - s0.y) * f), Some(MouseButton::Left))
+                        }).collect();
+                        evs.push(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: z, modifiers: Modifiers::default(), click_count: 1 }));
+                        send(b, evs);
+                    });
+                    pause = 1500;
+                }
+                _ => judge(b, &line, false, format!("nothing drawn as {from:?} or {to:?}")),
+            }
+        }
+        "type" | "press" => {
+            let keys: Vec<String> = if verb == "press" {
+                let primary = if cfg!(target_os = "macos") { "cmd-" } else { "ctrl-" };
+                vec![rest.replace("mod-", primary)]
+            } else {
+                rest.chars().map(|c| match c { ' ' => "space".to_string(), c if c.is_ascii_uppercase() => format!("shift-{}", c.to_ascii_lowercase()), c => c.to_string() }).collect()
+            };
+            let mut bad = None;
+            let strokes: Vec<Keystroke> = keys.iter().filter_map(|k| Keystroke::parse(Box::leak(k.clone().into_boxed_str())).map_err(|_| bad = Some(k.clone())).ok()).collect();
+            if let Some(k) = bad {
+                judge(b, &line, false, format!("can't read the key {k:?}"));
+            } else {
+                // Each key in its own turn, so the field can update between them.
+                for (i, k) in strokes.into_iter().enumerate() {
+                    b.link.later(Duration::from_millis(30 * i as u64), move |_, w, cx| w.defer(cx, move |w, cx| {
+                        w.dispatch_keystroke(k, cx);
+                    }));
+                }
+                pause = 400 + 30 * keys.len() as u64;
+                // Return in the field opens a page: wait for it as `go` does.
+                settle = verb == "press" && rest == "enter";
+            }
+        }
         "expect" => {
             let (what, want) = rest.split_once(' ').unwrap_or((rest.as_str(), ""));
             let tab = b.tab(id);
@@ -197,6 +280,18 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                 "storebar" => {
                     let shows = tab.map_or(false, |t| crate::ext::store_page(&t.url).is_some());
                     (shows == (want == "on"), if shows { "on" } else { "off" }.into())
+                }
+                "part" => (part(want).is_some(), String::new()),
+                "setting" => {
+                    let (key, value) = want.split_once(' ').unwrap_or((want, "null"));
+                    let now = serde_json::to_value(&b.settings).unwrap_or_default().get(key).cloned().unwrap_or_default();
+                    (serde_json::from_str::<serde_json::Value>(value).map_or(false, |v| v == now), now.to_string())
+                }
+                "order" => {
+                    let (x, y) = want.split_once(' ').unwrap_or((want, ""));
+                    let at = |s: &str| b.cur().tabs.iter().position(|t| t.url.contains(s));
+                    let (i, j) = (at(x), at(y));
+                    (matches!((i, j), (Some(i), Some(j)) if i < j), format!("{i:?} {j:?}"))
                 }
                 "saved" => {
                     b.save_now();
@@ -234,6 +329,27 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
         return wait_load(b, tab, loads_before, 60);
     }
     b.link.later(Duration::from_millis(pause), |b, w, cx| step(b, w, cx));
+}
+
+/// Where the last-drawn part whose name contains `name` is (case ignored).
+fn part(name: &str) -> Option<Bounds<Pixels>> {
+    let name = name.to_lowercase();
+    crate::view::PROBES.with(|p| p.borrow().iter().rev().find(|(n, _)| n.to_lowercase().contains(&name)).map(|(_, b)| *b))
+}
+
+fn mv(position: Point<Pixels>, pressed_button: Option<MouseButton>) -> PlatformInput {
+    PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button, modifiers: Modifiers::default() })
+}
+
+/// Delivers mouse events to the window one per 40 ms, each outside the browser's own update,
+/// as the system would, so a frame is drawn between them (hover, drag-over) and handlers that
+/// update the browser can.
+fn send(b: &Browser, evs: Vec<PlatformInput>) {
+    for (i, ev) in evs.into_iter().enumerate() {
+        b.link.later(Duration::from_millis(40 * i as u64 + 20), move |_, w, cx| w.defer(cx, move |w, cx| {
+            w.dispatch_event(ev, cx);
+        }));
+    }
 }
 
 /// Polls every 250 ms until `tab` has finished one more load than `before`, or `tries` run out.
