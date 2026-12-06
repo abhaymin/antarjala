@@ -1,0 +1,33 @@
+Antarjāla self-test on macos (aarch64)
+PASS expect field open
+PASS expect url example.com
+PASS expect field closed
+PASS expect tabs 2
+PASS expect field open
+PASS expect url example.org
+PASS expect url example.com
+MARK click-row
+MARK hover
+PASS expect order example.org example.com
+MARK drag
+PASS expect tabs 1
+PASS expect url example.com
+PASS expect tabs 2
+PASS expect field open
+PASS expect tabs 1
+PASS expect tabs 2
+PASS expect tabs 1
+PASS expect active settings
+PASS expect setting shows_reading false
+PASS expect setting shows_reading true
+PASS expect setting page_card false
+MARK edge
+PASS expect setting page_card true
+PASS expect setting theme "dark"
+MARK dark
+PASS expect setting theme "light"
+PASS expect part switch set-split
+MARK find-setting
+PASS expect setting split_view true
+MARK menu
+DONE 24 passed, 0 failed

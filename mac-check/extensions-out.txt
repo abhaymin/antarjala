@@ -1,0 +1,10 @@
+PASS expect url eimadpbcbfnmbkopoojfekhnkhdbieeh
+PASS expect storebar on
+MARK store-bar
+PASS expect ext eimadpbcbfnmbkopoojfekhnkhdbieeh
+MARK store-installed
+PASS expect storebar off
+PASS js document.querySelectorAll('style.darkreader, style[class*="darkreader"]').length > 0 ? 'dark reader on' : 'not yet' => dark reader on
+MARK darkreader
+MARK settings-extensions
+DONE 5 passed, 0 failed
