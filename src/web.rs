@@ -134,6 +134,10 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
     let dark = b.dark();
     // Where the engine has script worlds (Linux), extensions run in their own; elsewhere with the page's setup.
     let extensions = if native::NATIVE_CONTENT_SCRIPTS { String::new() } else { crate::ext::page_script(b, private, true) };
+    // The sign-in script: in its own world where there are worlds (Linux), else with the page's, top frame only;
+    // not at all when a password manager's extension keeps the passwords.
+    let forms = crate::vault::keeper(&b.settings) != crate::vault::Keeper::Extension;
+    let page_forms = if forms && !native::NATIVE_FORMS { FORMS } else { "" };
     let setup = format!("{}\n{extensions}", setup_script(b));
     let builder = if private {
         wry::WebViewBuilder::new().with_incognito(true)
@@ -147,7 +151,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
         .with_initialization_script(setup)
         .with_initialization_script_for_main_only(PAGE, true)
         .with_initialization_script_for_main_only(VEIL, true)
-        .with_initialization_script_for_main_only(FORMS, false)
+        .with_initialization_script_for_main_only(page_forms, true)
         .with_ipc_handler(move |req| {
             let body = req.body().clone();
             l1.send(move |b, w, cx| message(b, id, &body, w, cx));
@@ -207,6 +211,9 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
     };
     let _ = wv.set_theme(if dark { wry::Theme::Dark } else { wry::Theme::Light });
     native::attach(b, id, wv.raw());
+    if forms && native::NATIVE_FORMS {
+        native::forms(b, id, wv.raw(), FORMS);
+    }
     if native::NATIVE_CONTENT_SCRIPTS {
         let shim = crate::ext::page_script(b, private, false);
         native::content_scripts(b, id, wv.raw(), &shim, &crate::ext::injected(b, private));
@@ -275,7 +282,8 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
     let m = env["m"].as_str().unwrap_or("").to_string();
     match env["h"].as_str().unwrap_or("") {
         "searchVeil" => veiled(b, id, &m, cx),
-        "searchForms" => crate::vault::message(b, id, &m, cx),
+        // Where the sign-in script has its own world, the page's bridge never speaks for it.
+        "searchForms" if !native::NATIVE_FORMS => crate::vault::message(b, id, &m, cx),
         "searchExt" => crate::ext::message(b, crate::ext::Ctx::Tab(id), &m, w, cx),
         "searchPeek" => {
             let Ok(p) = serde_json::from_str::<serde_json::Value>(&m) else { return };

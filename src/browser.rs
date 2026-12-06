@@ -304,6 +304,8 @@ pub struct Browser {
     pub dusk_paused: bool,
     pub floating: Option<native::Floating>,
     pub vault_pending: Option<(u64, String, String, String)>,
+    /// What a password manager's app listed for each tab's site, so a pick fills by its id.
+    pub vault_items: std::collections::HashMap<u64, Vec<crate::vault::Item>>,
     pub dragging: Option<&'static str>,
     pub full: bool,
     pub menu: Option<(MenuFor, Point<Pixels>)>,
@@ -425,6 +427,7 @@ impl Browser {
             dusk_paused: false,
             floating: None,
             vault_pending: None,
+            vault_items: Default::default(),
             dragging: None,
             full: false,
             menu: None,
@@ -1168,6 +1171,7 @@ impl Browser {
                 ("kw_template", String::new(), "youtube.com/results?search_query=%s"),
                 ("ext_store", String::new(), "chromewebstore.google.com/detail/…"),
                 ("ext_folder", String::new(), "~/my-extension"),
+                ("password_app_path", if crate::vault::APPS.iter().any(|a| a.0 == self.settings.password_app) { String::new() } else { self.settings.password_app.clone() }, "/full/path/to/your-adapter"),
             ];
             for (key, value, hint) in fields {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));

@@ -159,6 +159,29 @@ mod imp {
         }
     }
 
+    pub const NATIVE_FORMS: bool = true;
+    /// The sign-in script's own world: the page can neither call its message handler nor
+    /// reach the accounts it is given, and it runs only in the top frame, never in a site's frames.
+    const FORMS_WORLD: &str = "search-forms";
+
+    pub fn forms(b: &Browser, id: u64, wv: &wry::WebView, js: &str) {
+        let Some(ucm) = wv.webview().user_content_manager() else { return };
+        ucm.register_script_message_handler_in_world("searchForms", FORMS_WORLD);
+        let link = b.link.clone();
+        ucm.connect_script_message_received(Some("searchForms"), move |_, r| {
+            use javascriptcore::ValueExt;
+            let Some(m) = r.js_value().map(|v| v.to_str().to_string()) else { return };
+            link.send(move |b, _, cx| crate::vault::message(b, id, &m, cx));
+        });
+        ucm.add_script(&UserScript::for_world(js, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::End, FORMS_WORLD, &[], &[]));
+    }
+
+    pub fn run_in_forms(b: &Browser, id: u64, js: &str) {
+        if let Some(p) = page(b, id) {
+            p.evaluate_javascript(js, Some(FORMS_WORLD), None, None::<&gio::Cancellable>, |_| {});
+        }
+    }
+
     /// SEARCH_CONSOLE: an extension page's console, written out, for whoever is working on Search.
     pub fn console(wv: &wry::WebView) {
         if let Some(s) = WebViewExt::settings(&wv.webview()) {
@@ -483,6 +506,9 @@ mod imp {
     pub fn sheets_all(_: &Browser) {}
     pub fn attach(_: &mut Browser, _: u64, _: &wry::WebView) {}
     pub const NATIVE_CONTENT_SCRIPTS: bool = false;
+    pub const NATIVE_FORMS: bool = false;
+    pub fn forms(_: &Browser, _: u64, _: &wry::WebView, _: &str) {}
+    pub fn run_in_forms(_: &Browser, _: u64, _: &str) {}
     pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
     pub fn run_in_world(_: &Browser, _: u64, _: &str) {}
     pub fn console(_: &wry::WebView) {}
@@ -553,6 +579,9 @@ mod imp {
 
     /// Every request the page makes is checked against the rules as WebKit would.
     pub const NATIVE_CONTENT_SCRIPTS: bool = false;
+    pub const NATIVE_FORMS: bool = false;
+    pub fn forms(_: &Browser, _: u64, _: &wry::WebView, _: &str) {}
+    pub fn run_in_forms(_: &Browser, _: u64, _: &str) {}
     pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
     pub fn run_in_world(_: &Browser, _: u64, _: &str) {}
     pub fn console(_: &wry::WebView) {}

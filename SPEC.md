@@ -373,6 +373,36 @@ Reader (an MV3 service worker, content scripts in all frames messaging it both w
 `scripting.executeScript`, its full popup). Return YouTube Dislike installs, and its background
 and content script run and read storage, but it shows no counts; the cause wasn't found.
 
+## Password managers (antarjala/src/vault.rs, jnanadvara/vault.v; `shared/forms.js`, `shared/keepers/`)
+
+Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
+- `browser` (default): the browser's own store, as under Files.
+- `app`: a password manager's app, through an adapter (setting `password_app`): `rbw` (Bitwarden, any
+  server, Vaultwarden included, through [rbw](https://github.com/doy/rbw)), `pass` (browserpass's layout,
+  `<site>/<user>`), or the full path of your own. `password_app` is set only from Settings, never by an
+  extension, a page or sync: it is a program the browser runs.
+- `extension`: a password manager's extension (Bitwarden, 1Password, Proton Pass, KeePassXC-Browser).
+  The browser injects no sign-in script, offers nothing and fills nothing.
+
+The sign-in script runs in the top frame only, in a script world of its own where the engine has worlds
+(Linux: `search-forms`), so the page can't post for it or call it; its handler is registered only in that
+world and the page's bridge is refused for it. It fills only on a real click (`isTrusted`), and draws
+the accounts in a closed shadow root.
+
+An adapter is a program run with arguments (never through a shell), the browser waiting at most 20 s
+(5 minutes for `unlock`):
+
+| Call | Does | Prints |
+|---|---|---|
+| `list <url>` | The sign-ins that may belong to the page | JSON `[{"id", "user", "uris": [...]}]`; never a password |
+| `get <id>` | One sign-in's password | the password, first line |
+| `save <url> <user> [id]` | Saves a new sign-in, or changes `id`'s password; the password on stdin | nothing |
+| `unlock` | Unlocks in the manager's own window (pinentry, its app); the browser never sees the master password | nothing |
+
+Exit 0 is done, 3 locked (the menu under the field offers "Unlock …"), 4 not set up, anything else an
+error whose last stderr line is shown. The browser keeps only the entries whose `uris` belong to the
+page's host (the same host, or one under the other), and checks again before filling.
+
 ## Settings is a tab
 
 - Opened by the gear in the column's foot, the menu or the keyboard: the Settings tab already in this space, else a new one beside the current tab. Its address is `search://settings`, its row shows the gear.

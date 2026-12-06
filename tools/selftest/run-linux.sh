@@ -12,7 +12,7 @@ SEARCH_HOME="$R/home" SEARCH_TEST="$T" timeout 240 "$B" 2>"$R/err.log" | while I
     n=${line#MARK }; sleep 1
     ID=$(xwininfo -root -tree | grep -F "(\"$CLASS\" \"$CLASS\")" | grep -E '1320x860|1370x910' | head -1 | awk '{print $1}')
     # Only this window, read from X (covered or not): nothing else on the screen is captured.
-    import -window "$ID" "$R/w.png" && convert "$R/w.png" -crop 1280x820+$IN+$IN +repage "$R/$n.png";;
+    [ -n "$ID" ] && timeout 10 import -window "$ID" "$R/w.png" && convert "$R/w.png" -crop 1280x820+$IN+$IN +repage "$R/$n.png";;
   esac
 done
 cp "$R/home/test-report.txt" "$R/report.txt" 2>/dev/null; rm -f "$R/w.png"

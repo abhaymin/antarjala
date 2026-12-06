@@ -96,6 +96,12 @@ pub struct Settings {
     pub page_card: bool,
     /// The tab in front fills as you scroll down its page (Search's "Show how far you've read").
     pub shows_reading: bool,
+    /// Who keeps passwords: "browser" (the built-in store), "app" (a password manager's app, through
+    /// its adapter) or "extension" (a password manager's extension; the browser stays out of its way).
+    pub passwords: String,
+    /// The app, for "app": one of vault::APPS by name, or the full path of your own adapter.
+    /// Set only from Settings: it is a command the browser runs.
+    pub password_app: String,
 }
 
 /// "yt cats" goes to `template` with %s as the words (Keyword.swift).
@@ -138,6 +144,8 @@ impl Default for Settings {
             tiles: false,
             page_card: true,
             shows_reading: true,
+            passwords: "browser".into(),
+            password_app: "rbw".into(),
         }
     }
 }

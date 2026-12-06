@@ -1947,7 +1947,41 @@ impl Browser {
         }).into_any_element());
 
         // Passwords, Extensions
-        add("passwords", "", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element());
+        let keepers = [("browser", "This browser"), ("app", "A password manager app"), ("extension", "A password manager extension")].map(|(a, b)| (a.to_string(), b.to_string()));
+        add("passwords", "Passwords", "Who keeps your passwords", "Choose a password manager to have it save and fill sign-ins instead", true, choices("keeper", &keepers, &s.passwords, p, cx, |b, v| b.settings.passwords = v));
+        match crate::vault::keeper(&s) {
+            crate::vault::Keeper::Browser => add("passwords", "Passwords", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element()),
+            crate::vault::Keeper::Extension => add("passwords", "Passwords", "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. Antarjāla won't offer to save or fill on its own. Pages already open pick this up when reloaded", false, button("pw-store", "Open the store", p, cx, |b, w, cx| {
+                let t = b.new_tab("https://chromewebstore.google.com/search/password%20manager", false, Some(b.active()));
+                b.select(t, w, cx);
+            }).into_any_element()),
+            crate::vault::Keeper::App => {
+                let own = if crate::vault::APPS.iter().any(|a| a.0 == s.password_app) { s.password_app.clone() } else { "own".into() };
+                let mut apps: Vec<(String, String)> = crate::vault::APPS.iter().map(|a| (a.0.to_string(), a.1.to_string())).collect();
+                apps.push(("own".into(), "Your own adapter".into()));
+                let what = match own.as_str() {
+                    "rbw" => "Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window",
+                    "pass" => "The standard Unix password manager, in browserpass's layout: site/user",
+                    _ => "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes",
+                };
+                add("passwords", "Passwords", "Which app", what, true, choices("keeper-app", &apps, &own, p, cx, |b, v| b.settings.password_app = if v == "own" { String::new() } else { v }));
+                if own == "own" {
+                    if let Some(i) = input("password_app_path") {
+                        add("passwords", "Passwords", "Your adapter", "Its full path. Only this box can set it", true, div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i))).child(button("pw-use", "Use", p, cx, |b, w, cx| {
+                            let typed = b.settings_inputs.iter().find(|(k, _)| k == "password_app_path").map(|(_, i)| i.read(cx).value().trim().to_string()).unwrap_or_default();
+                            if std::path::Path::new(&typed).is_absolute() && std::path::Path::new(&typed).is_file() {
+                                b.settings.password_app = typed;
+                                b.settings_changed(w, cx);
+                                b.note("Your adapter is set", cx);
+                            } else {
+                                b.note("That isn't the full path of a file", cx);
+                            }
+                        })).into_any_element());
+                    }
+                }
+                add("passwords", "Passwords", "Check the connection", "Asks the app whether it is set up and unlocked", false, button("pw-check", "Check", p, cx, |b, _, cx| crate::vault::check(b, cx)).into_any_element());
+            }
+        }
         add("extensions", "Get extensions", "Chrome Web Store", "Choose an extension there, then Add to Antarjāla at the top of its page", false, button("open-store", "Open the store", p, cx, |b, w, cx| {
             let t = b.new_tab("https://chromewebstore.google.com/", false, Some(b.active()));
             b.select(t, w, cx);

@@ -1,6 +1,8 @@
 // Passwords, as Search does them: a sign-in that was sent is offered for
 // saving once the page moves on, and the saved accounts for the site are
-// listed under the field when it is clicked. Nothing is ever filled on its own.
+// listed under the field when it is clicked. Nothing is ever filled on its own, and only a real
+// click (never one a page script makes) fills. Where the browser has script worlds this runs in
+// its own, so the page can't post for it; the menu sits in a closed shadow root it can't read.
 (function () {
   if (window.__searchForms) return;
   window.__searchForms = true;
@@ -49,26 +51,49 @@
     return !!p && userFor(p) === t;
   }
   document.addEventListener('mousedown', function (e) {
-    if (menu && !menu.contains(e.target)) close();
+    if (!e.isTrusted) return;
+    if (menu && e.composedPath()[0] !== menu && !menu.contains(e.target)) close();
     if (signIn(e.target)) { field = e.target; post({ kind: 'focus' }); }
   }, true);
-  window.__searchAccounts = function (users) {
+  var CSS = ':host{all:initial;position:fixed;z-index:2147483647}' +
+    '.m{background:#fff8ee;color:#1e1e1e;border:1px solid #e9dcc8;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.16);' +
+    'padding:4px;font:13px system-ui,sans-serif;min-width:200px}' +
+    '.r{padding:7px 10px;border-radius:7px;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.r:hover{background:#fedab8}.n{color:#6b6b6b;font-size:12px;padding:4px 10px 2px}' +
+    '@media (prefers-color-scheme:dark){.m{background:#1e1e1e;color:#f2f2f2;border-color:#333}.r:hover{background:#254a50}.n{color:#a3a3a3}}';
+  // users: the site's sign-ins by name; locked: the password manager's name when it needs unlocking.
+  window.__searchAccounts = function (users, locked) {
     close();
-    if (!users.length || !field) return;
+    if (!field || (!users.length && !locked)) return;
     var r = field.getBoundingClientRect();
     menu = document.createElement('div');
-    menu.style.cssText = 'position:fixed;z-index:2147483647;background:#fff;color:#171717;border:1px solid #e8e8e8;' +
-      'border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.15);padding:4px;font:13px system-ui,sans-serif;min-width:' +
-      Math.max(200, r.width) + 'px;left:' + r.left + 'px;top:' + (r.bottom + 4) + 'px';
-    users.forEach(function (u) {
-      var row = document.createElement('div');
-      row.textContent = '🔑  ' + (u || '(no name)');
-      row.style.cssText = 'padding:7px 10px;border-radius:7px;cursor:default';
-      row.onmouseenter = function () { row.style.background = '#efefef'; };
-      row.onmouseleave = function () { row.style.background = ''; };
-      row.onmousedown = function (e) { e.preventDefault(); e.stopPropagation(); post({ kind: 'fill', user: u }); };
-      menu.appendChild(row);
-    });
+    menu.style.cssText = 'left:' + r.left + 'px;top:' + (r.bottom + 4) + 'px';
+    var root = menu.attachShadow({ mode: 'closed' });
+    var box = document.createElement('div');
+    box.className = 'm';
+    box.style.minWidth = Math.max(200, r.width) + 'px';
+    var style = document.createElement('style');
+    style.textContent = CSS;
+    root.appendChild(style);
+    root.appendChild(box);
+    function row(text, message) {
+      var d = document.createElement('div');
+      d.className = 'r';
+      d.textContent = text;
+      d.addEventListener('mousedown', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.isTrusted) { post(message); if (message.kind === 'unlock') close(); }
+      });
+      box.appendChild(d);
+    }
+    if (locked) {
+      var n = document.createElement('div');
+      n.className = 'n';
+      n.textContent = locked + ' is locked';
+      box.appendChild(n);
+      row('Unlock ' + locked + '…', { kind: 'unlock' });
+    }
+    users.forEach(function (u) { row(u || '(no name)', { kind: 'fill', user: u }); });
     document.documentElement.appendChild(menu);
   };
   function set(el, v) {

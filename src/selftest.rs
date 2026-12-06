@@ -167,6 +167,13 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             }
         }
         "settings" => b.open_settings(w, cx),
+        // What the sign-in script would say from its own world (a test can't make the real click it needs).
+        "vault" => crate::vault::message(b, id, &rest, cx),
+        // Presses the offer's button (Save, Update, Unlock).
+        "accept" => match b.offer.take().and_then(|o| o.yes) {
+            Some((_, act)) => act(b, w, cx),
+            None => judge(b, &line, false, "no offer to accept".into()),
+        },
         "section" => {
             b.settings_section = rest.clone();
             cx.notify();
@@ -292,6 +299,10 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     let at = |s: &str| b.cur().tabs.iter().position(|t| t.url.contains(s));
                     let (i, j) = (at(x), at(y));
                     (matches!((i, j), (Some(i), Some(j)) if i < j), format!("{i:?} {j:?}"))
+                }
+                "offer" => {
+                    let t = b.offer.as_ref().map(|o| o.text.clone()).unwrap_or_default();
+                    (t.contains(want), t)
                 }
                 "saved" => {
                     b.save_now();
