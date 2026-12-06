@@ -415,7 +415,7 @@ mod tests {
         }
         assert_eq!(destination("   ", &t, &[]), None);
         #[cfg(unix)]
-        assert_eq!(destination("/etc/hostname", &t, &[]), Some("file:///etc/hostname".into()));
+        assert_eq!(destination("/etc/hosts", &t, &[]), Some("file:///etc/hosts".into()));
         assert_eq!(template("custom", "kagi.com/search?q={searchTerms}"), "https://kagi.com/search?q=%s");
         assert_eq!(template("custom", "nonsense"), template("google", ""));
         assert_eq!(engine_name("custom", "https://www.ecosia.org/search?q=%s"), "ecosia.org");

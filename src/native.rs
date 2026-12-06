@@ -447,7 +447,8 @@ mod imp {
     pub fn compile_shield(b: &mut Browser) {
         let link = b.link.clone();
         unsafe {
-            let Some(store) = WKContentRuleListStore::defaultStore() else { return };
+            let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+            let Some(store) = WKContentRuleListStore::defaultStore(mtm) else { return };
             let done = block2::RcBlock::new(move |list: *mut WKContentRuleList, _err: *mut NSError| {
                 if let Some(list) = Retained::retain(list) {
                     LIST.with(|l| *l.borrow_mut() = Some(list));
@@ -457,7 +458,7 @@ mod imp {
             store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
                 Some(&NSString::from_str("search-shield")),
                 Some(&NSString::from_str(web::SHIELD)),
-                &done,
+                Some(&done),
             );
         }
     }
