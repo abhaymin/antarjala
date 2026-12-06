@@ -331,6 +331,26 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             });
             return;
         }
+        "popup" => crate::ext::click(b, rest.trim(), w, cx),
+        // `popjs expr => want`: like `js`, in the open extension popup.
+        "popjs" => {
+            let (expr, _) = rest.split_once("=>").unwrap_or((rest.as_str(), ""));
+            let got = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+            if let Some(pp) = b.exts.popup.as_ref() {
+                let js = format!("(function(){{try{{return String({})}}catch(e){{return 'error: '+e}}}})()", expr.trim());
+                let g = got.clone();
+                let _ = pp.view.read(cx).raw().evaluate_script_with_callback(&js, move |r| *g.lock().unwrap() = Some(r));
+            }
+            let line2 = line.clone();
+            b.link.later(Duration::from_millis(3000), move |b, w, cx| {
+                let want = line2.split_once("=>").map_or("", |x| x.1).trim().to_string();
+                let got = got.lock().unwrap().clone();
+                let ok = got.as_deref().map_or(false, |g| g.contains(&want));
+                judge(b, &line2, ok, format!("got {}", got.unwrap_or_else(|| "no answer".into())));
+                step(b, w, cx);
+            });
+            return;
+        }
         "quit" => return finish(b, cx),
         _ => judge(b, &line, false, "unknown step".into()),
     }

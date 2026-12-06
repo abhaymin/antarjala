@@ -103,6 +103,9 @@
   window.addEventListener('DOMContentLoaded', ground);
   window.addEventListener('load', function () { setTimeout(ground, 300); });
 
+  // A press on the page puts away what floats over it (an extension's popup), as in Chrome.
+  if (top) document.addEventListener('pointerdown', function () { window.__searchPost('searchDown', {}); }, true);
+
   // The browser's keys, where the OS hands every key to the page.
   var keys = setup.keys || [];
   if (keys.length) {

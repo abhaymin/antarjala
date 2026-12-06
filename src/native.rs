@@ -213,6 +213,13 @@ mod imp {
             // WebKit keeps favicons only once it is told where.
             if let Some(c) = p.context() {
                 c.set_favicon_database_directory(Some(store::home().join("icons").to_str().unwrap_or("")));
+                // A page (or a content script, which fetches as the page) may fetch an extension's
+                // web_accessible_resources, as Chrome allows; the handler refuses everything else.
+                if let Some(sm) = c.security_manager() {
+                    use webkit2gtk::SecurityManagerExt;
+                    sm.register_uri_scheme_as_cors_enabled(crate::ext::SCHEME);
+                    sm.register_uri_scheme_as_secure(crate::ext::SCHEME);
+                }
             }
             b.web.shield.icons = true;
         }

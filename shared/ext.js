@@ -193,20 +193,15 @@
         post({ ext: ext, op: 'connect', port: id, name: info.name || '', from: context });
         return p;
       },
-      // No native hosts here: Chrome's answer when none is installed.
+      // A manager's desktop app, through the host it registered with Chrome (or with this browser).
       connectNative: function (name) {
-        var p = { name: name, onMessage: event(), onDisconnect: event(), postMessage: function () {}, disconnect: function () {} };
-        setTimeout(function () {
-          rt.lastError = { message: 'Specified native messaging host not found.' };
-          try { p.onDisconnect._fire(p); } finally { rt.lastError = undefined; }
-        }, 0);
+        var id = context + '-native-' + (++n);
+        var p = makePort(ext, id, name, undefined);
+        post({ ext: ext, op: 'native.connect', port: id, name: String(name), from: context });
         return p;
       },
-      sendNativeMessage: function () {
-        var cb = [].slice.call(arguments).filter(function (a) { return typeof a === 'function'; })[0];
-        var err = new Error('Specified native messaging host not found.');
-        if (!cb) return Promise.reject(err);
-        setTimeout(function () { rt.lastError = { message: err.message }; try { cb(); } finally { rt.lastError = undefined; } }, 0);
+      sendNativeMessage: function (name, msg, cb) {
+        return call(ext, 'native.send', { name: String(name), msg: msg === undefined ? null : msg }, cb);
       },
       onMessage: event(), onConnect: event(), onInstalled: event(), onStartup: event(), onSuspend: event(),
       onUpdateAvailable: event(), onMessageExternal: event(), onConnectExternal: event(), onRestartRequired: event(),
@@ -476,7 +471,12 @@
         if (ports[pk.port]) ports[pk.port].port.onMessage._fire(pk.msg, ports[pk.port].port);
         break;
       case 'portClosed':
-        if (ports[pk.port]) { var p = ports[pk.port].port; delete ports[pk.port]; p.onDisconnect._fire(p); }
+        if (ports[pk.port]) {
+          var p = ports[pk.port].port, r = pk.error && api && api.runtime;
+          delete ports[pk.port];
+          if (r) r.lastError = { message: pk.error };
+          try { p.onDisconnect._fire(p); } finally { if (r) r.lastError = undefined; }
+        }
         break;
       case 'event':
         if (!api) break;
@@ -513,7 +513,12 @@
     if (!s.run) return;
     var go = function () {
       var api = apiFor(s.ext);
+      // Some bundles look for chrome on the global object as they load (webextension-polyfill).
+      // ponytail: one world for every extension, so the global is this one's only while it loads.
+      var was = [window.chrome, window.browser];
+      window.chrome = window.browser = api;
       try { s.run.call(window, api, api); } catch (e) { console.error('[extension ' + s.ext + ']', e); }
+      finally { window.chrome = was[0]; window.browser = was[1]; }
     };
     var ready = function (f) { if (document.readyState !== 'loading') f(); else document.addEventListener('DOMContentLoaded', f, { once: true }); };
     if (s.run_at === 'document_start') go();
@@ -579,13 +584,25 @@
   window.browser = target;
   if (kind === 'background') {
     // A service worker's own words, in a page.
+    var sw = (((exts[setup.id] || {}).manifest || {}).background || {}).service_worker;
+    var workerUrl = sw ? new URL(String(sw).replace(/^\//, ''), location.href).href : location.href;
     window.importScripts = function () {
       [].slice.call(arguments).forEach(function (u) {
         var req = new XMLHttpRequest();
-        req.open('GET', new URL(u, location.href).href, false);
+        // As in a worker: relative to the worker's own script, not to this page.
+        req.open('GET', new URL(u, workerUrl).href, false);
         req.send();
         if (req.status && req.status !== 200 || !req.responseText) throw new DOMException('Failed to load ' + u, 'NetworkError');
-        (0, eval)(req.responseText + '\n//# sourceURL=' + u);
+        // A classic script, as a worker runs it: its top-level declarations become globals even
+        // under 'use strict' (an indirect eval would keep them to itself). Its error is rethrown.
+        var el = document.createElement('script'), err;
+        var caught = function (e) { err = e.error || new Error(e.message); };
+        el.textContent = req.responseText + '\n//# sourceURL=' + new URL(u, workerUrl).href;
+        window.addEventListener('error', caught);
+        (document.head || document.documentElement).appendChild(el);
+        window.removeEventListener('error', caught);
+        el.remove();
+        if (err) throw err;
       });
     };
     window.registration = { scope: location.origin + '/', unregister: function () { return Promise.resolve(true); }, showNotification: function (t, o) { return api.notifications.create({ title: t, message: (o || {}).body || '' }); } };

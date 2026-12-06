@@ -932,32 +932,29 @@ impl Browser {
                     .child(deferred(self.peek_bar(p, cx)).with_priority(1))
             })
             .when_some(self.exts.popup.as_ref().map(|pp| (pp.view.clone(), pp.size, pp.ext.clone())), |d, (v, (w, h), id)| {
-                // An extension's popup: its page over this one, its bar an overlay above both.
+                // An extension's popup, as Chrome draws one: the page alone, beside the button
+                // that opened it, on a hairline and a soft shadow. Esc, the button again or a
+                // press anywhere else puts it away.
                 let right = self.settings.layout == "top" || self.settings.side_position == "right";
                 let top = self.settings.layout == "top";
                 let place = |d: Div| {
-                    let d = if right { d.right(px(12.)) } else { d.left(px(12.)) };
-                    if top { d.top(px(42.)) } else { d.bottom(px(12.)) }
+                    let d = if right { d.right(px(10.)) } else { d.left(px(10.)) };
+                    if top { d.top(px(10.)) } else { d.bottom(px(10.)) }
                 };
-                let name = self.exts.get(&id).map(|e| e.info.name.clone()).unwrap_or_default();
-                let bar = div()
-                    .absolute()
-                    .w(px(w))
-                    .h(px(30.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .bg(p.ground)
-                    .border_1()
-                    .border_color(p.hairline)
-                    .rounded_t(px(10.))
-                    .text_size(px(12.))
-                    .child(div().flex_1().truncate().text_color(p.muted).child(name))
-                    .child(glyph("popup-x", "close", p, cx, |b, _, cx| crate::ext::close_popup(b, cx)));
-                let bar = if right { bar.right(px(12.)) } else { bar.left(px(12.)) };
-                let bar = if top { bar.top(px(12.)) } else { bar.bottom(px(12. + h)) };
-                d.child(place(div().absolute().w(px(w)).h(px(h))).child(v)).child(deferred(bar).with_priority(2))
+                let _ = id;
+                let frame = place(div().absolute().w(px(w + 2.)).h(px(h + 2.)))
+                    .p(px(1.))
+                    .rounded(px(8.))
+                    .bg(p.hairline)
+                    .shadow(vec![BoxShadow {
+                        color: hsla(0., 0., 0., 0.22),
+                        offset: point(px(0.), px(8.)),
+                        blur_radius: px(28.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                    .child(v);
+                d.child(frame)
             })
             .when(self.field_open, |d| d.child(deferred(self.field_card(p, cx)).with_priority(1)))
             .when(self.panel.is_some(), |d| d.child(deferred(self.panel_card(p, window, cx)).with_priority(1)))

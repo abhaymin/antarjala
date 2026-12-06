@@ -13,6 +13,8 @@ gpui-webview = { version = "0.12.0", features = ["gpui-fast"] }
 wry = { version = "0.57", features = ["devtools"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Already in the build through GPUI: a native host's replies, from its reader thread to the window.
+async-channel = "2"
 regex = "1"
 keyring = "4"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }

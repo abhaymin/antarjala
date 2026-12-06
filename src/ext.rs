@@ -101,6 +101,8 @@ pub struct Exts {
     ext_pages_have_scheme: bool,
     storage: HashMap<String, Value>,
     ports: HashMap<String, (Ctx, Ctx)>,
+    /// Ports whose other end is a native messaging host: the app's stdin, and the process.
+    natives: HashMap<String, (std::process::ChildStdin, std::process::Child)>,
 }
 
 pub fn dir() -> PathBuf {
@@ -122,6 +124,7 @@ impl Exts {
             ext_pages_have_scheme: false,
             storage: HashMap::new(),
             ports: HashMap::new(),
+            natives: HashMap::new(),
         };
         for info in installed {
             if let Some(e) = read(info) {
@@ -902,6 +905,18 @@ pub fn message(b: &mut Browser, from: Ctx, body: &str, window: &mut Window, cx: 
             let packet = json!({ "kind": "connect", "ext": id, "port": port, "name": p["name"], "sender": sender(b, &id, &from, &p) });
             deliver(b, cx, &to, packet);
         }
+        // Only an extension's own pages, as in Chrome; not content scripts.
+        // ponytail: hosts live until their port closes or the browser quits, not tied to a page's life.
+        "native.connect" | "native.send" if own => native_open(b, &id, &from, op, &p, cx),
+        "port.post" | "port.close" if b.exts.natives.contains_key(p["port"].as_str().unwrap_or("")) => {
+            let port = p["port"].as_str().unwrap_or("").to_string();
+            if op == "port.close" {
+                native_close(b, &port);
+            } else if native_write(b, &port, &p["msg"]).is_err() {
+                native_close(b, &port);
+                deliver(b, cx, &from, json!({ "kind": "portClosed", "ext": id, "port": port, "error": "Error when communicating with the native messaging host." }));
+            }
+        }
         "port.post" | "port.close" => {
             let port = p["port"].as_str().unwrap_or("").to_string();
             let Some((a, z)) = b.exts.ports.get(&port).cloned() else { return };
@@ -1077,7 +1092,12 @@ pub fn message(b: &mut Browser, from: Ctx, body: &str, window: &mut Window, cx: 
             }
         }
         "popup.close" => close_popup(b, cx),
-        _ => reply(b, cx, &from, &n, Value::Null, Some(format!("{op} isn't supported in Search"))),
+        _ => {
+            if std::env::var_os("SEARCH_CONSOLE").is_some() {
+                eprintln!("[extension {id}] unsupported call: {op}");
+            }
+            reply(b, cx, &from, &n, Value::Null, Some(format!("{op} isn't supported in Search")))
+        }
     }
 }
 
@@ -1287,6 +1307,166 @@ fn check(folder: &Path) -> Result<Value, String> {
     Ok(manifest)
 }
 
+// ---- native messaging: a password manager's desktop app, reached as Chrome reaches it ----
+
+/// Where Chrome looks for native host manifests, then this browser's own folder. A manager
+/// that registered itself with Chrome or Chromium is found without a second setup.
+fn native_dirs() -> Vec<PathBuf> {
+    let home = store::user_home();
+    let mut dirs = vec![store::home().join("NativeMessagingHosts")];
+    if cfg!(target_os = "macos") {
+        let sup = home.join("Library/Application Support");
+        dirs.extend([sup.join("Google/Chrome/NativeMessagingHosts"), sup.join("Chromium/NativeMessagingHosts")]);
+        dirs.extend([PathBuf::from("/Library/Google/Chrome/NativeMessagingHosts"), PathBuf::from("/Library/Application Support/Chromium/NativeMessagingHosts")]);
+    } else {
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or(home.join(".config"));
+        dirs.extend([config.join("google-chrome/NativeMessagingHosts"), config.join("chromium/NativeMessagingHosts")]);
+        dirs.extend([PathBuf::from("/etc/opt/chrome/native-messaging-hosts"), PathBuf::from("/etc/chromium/native-messaging-hosts")]);
+    }
+    dirs
+}
+
+/// The host's program, if `name` is a host this extension may reach: Chrome's rules for
+/// the name, the manifest's own name and type, an absolute path, and the extension's
+/// origin among `allowed_origins`.
+pub fn native_host(name: &str, ext: &str, dirs: &[PathBuf]) -> Result<PathBuf, &'static str> {
+    const NOT_FOUND: &str = "Specified native messaging host not found.";
+    let ok_name = !name.is_empty()
+        && name.split('.').all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'));
+    if !ok_name {
+        return Err("Invalid native messaging host name specified.");
+    }
+    let origin = format!("chrome-extension://{ext}/");
+    for dir in dirs {
+        let Ok(text) = std::fs::read_to_string(dir.join(format!("{name}.json"))) else { continue };
+        let Ok(m) = serde_json::from_str::<Value>(&text) else { continue };
+        if m["name"].as_str() != Some(name) || m["type"].as_str() != Some("stdio") {
+            continue;
+        }
+        let path = PathBuf::from(m["path"].as_str().unwrap_or(""));
+        if !path.is_absolute() {
+            continue;
+        }
+        let allowed = m["allowed_origins"].as_array().map_or(false, |a| a.iter().any(|o| o.as_str() == Some(origin.as_str())));
+        return if allowed { Ok(path) } else { Err("Access to the specified native messaging host is forbidden.") };
+    }
+    Err(NOT_FOUND)
+}
+
+/// Chrome's framing: a 4-byte length in the machine's byte order, then UTF-8 JSON.
+fn frame(v: &Value) -> Vec<u8> {
+    let body = v.to_string().into_bytes();
+    let mut out = (body.len() as u32).to_ne_bytes().to_vec();
+    out.extend(body);
+    out
+}
+
+fn native_write(b: &mut Browser, port: &str, msg: &Value) -> std::io::Result<()> {
+    use std::io::Write;
+    let (stdin, _) = b.exts.natives.get_mut(port).ok_or(std::io::ErrorKind::NotConnected)?;
+    stdin.write_all(&frame(msg))?;
+    stdin.flush()
+}
+
+fn native_close(b: &mut Browser, port: &str) {
+    if let Some((stdin, mut child)) = b.exts.natives.remove(port) {
+        drop(stdin);
+        let _ = child.kill();
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+fn native_failed(b: &Browser, cx: &App, one: bool, from: &Ctx, n: &Value, id: &str, port: &str, e: &str) {
+    if one {
+        reply(b, cx, from, n, Value::Null, Some(e.into()));
+    } else {
+        deliver(b, cx, from, json!({ "kind": "portClosed", "ext": id, "port": port, "error": e }));
+    }
+}
+
+/// connectNative (a port) or sendNativeMessage (one message, the first answer back).
+fn native_open(b: &mut Browser, id: &str, from: &Ctx, op: &str, p: &Value, cx: &mut Context<Browser>) {
+    let one = op == "native.send";
+    let n = p["n"].clone();
+    let port = if one { format!("native-once-{}", token()) } else { p["port"].as_str().unwrap_or("").to_string() };
+    let fail = |b: &Browser, cx: &App, e: &str| native_failed(b, cx, one, from, &n, id, &port, e);
+    let asked = b.exts.get(id).map_or(false, |e| e.manifest["permissions"].as_array().map_or(false, |a| a.iter().any(|x| x == "nativeMessaging")));
+    if !asked {
+        return fail(b, cx, "Access to the specified native messaging host is forbidden.");
+    }
+    let path = match native_host(p["name"].as_str().unwrap_or(""), id, &native_dirs()) {
+        Ok(path) => path,
+        Err(e) => return fail(b, cx, e),
+    };
+    let spawned = std::process::Command::new(&path)
+        .arg(format!("chrome-extension://{id}/"))
+        .current_dir(path.parent().unwrap_or(Path::new("/")))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn();
+    let Ok(mut child) = spawned else { return fail(b, cx, "Failed to start native messaging host.") };
+    let (Some(stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else { return fail(b, cx, "Failed to start native messaging host.") };
+    b.exts.natives.insert(port.clone(), (stdin, child));
+    if one && native_write(b, &port, &p["msg"]).is_err() {
+        native_close(b, &port);
+        return fail(b, cx, "Error when communicating with the native messaging host.");
+    }
+    // The host's messages, read off the window's thread; at most 1 MB each, as in Chrome.
+    let (tx, rx) = async_channel::unbounded::<Value>();
+    std::thread::spawn(move || {
+        use std::io::Read;
+        loop {
+            let mut len = [0u8; 4];
+            if stdout.read_exact(&mut len).is_err() {
+                break;
+            }
+            let len = u32::from_ne_bytes(len) as usize;
+            if len > 1024 * 1024 {
+                break;
+            }
+            let mut body = vec![0u8; len];
+            if stdout.read_exact(&mut body).is_err() {
+                break;
+            }
+            let Ok(v) = serde_json::from_slice::<Value>(&body) else { break };
+            if tx.send_blocking(v).is_err() {
+                break;
+            }
+        }
+    });
+    let (id, from) = (id.to_string(), from.clone());
+    cx.spawn(async move |this, cx| {
+        while let Ok(msg) = rx.recv().await {
+            let open = this
+                .update(cx, |b, cx| {
+                    if !b.exts.natives.contains_key(&port) {
+                        return false;
+                    }
+                    if one {
+                        native_close(b, &port);
+                        reply(b, cx, &from, &n, msg, None);
+                        return false;
+                    }
+                    deliver(b, cx, &from, json!({ "kind": "port", "ext": id, "port": port, "msg": msg }));
+                    true
+                })
+                .unwrap_or(false);
+            if !open {
+                return;
+            }
+        }
+        // The host went away (or broke the framing): the port closes with Chrome's words.
+        let _ = this.update(cx, |b, cx| {
+            if b.exts.natives.contains_key(&port) {
+                native_close(b, &port);
+                native_failed(b, cx, one, &from, &n, &id, &port, "Native host has exited.");
+            }
+        });
+    })
+    .detach();
+}
+
 /// Settings › Extensions › Add: a store link or id, fetched off the window's thread.
 pub fn add_from_store(b: &mut Browser, typed: &str, cx: &mut Context<Browser>) {
     let Some(id) = store_id(typed) else {
@@ -1443,8 +1623,28 @@ mod store_page_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{glob, inside, letters, matches_pattern, percent_decode, store_id, unpack};
+    use super::{glob, inside, letters, matches_pattern, native_host, percent_decode, store_id, unpack};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn native_hosts_follow_chromes_rules() {
+        let dir = std::env::temp_dir().join(format!("search-nm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ext = "oboonakemofpalcgghocfoadofidjkkk";
+        let write = |name: &str, v: serde_json::Value| std::fs::write(dir.join(format!("{name}.json")), v.to_string()).unwrap();
+        write("org.keepassxc.keepassxc_browser", serde_json::json!({
+            "name": "org.keepassxc.keepassxc_browser", "type": "stdio", "path": "/usr/bin/keepassxc-proxy",
+            "allowed_origins": [format!("chrome-extension://{ext}/")] }));
+        write("rel.host", serde_json::json!({ "name": "rel.host", "type": "stdio", "path": "proxy", "allowed_origins": [format!("chrome-extension://{ext}/")] }));
+        let dirs = vec![dir.clone()];
+        assert_eq!(native_host("org.keepassxc.keepassxc_browser", ext, &dirs), Ok(PathBuf::from("/usr/bin/keepassxc-proxy")));
+        assert!(native_host("org.keepassxc.keepassxc_browser", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &dirs).unwrap_err().contains("forbidden"));
+        assert!(native_host("../../etc/passwd", ext, &dirs).unwrap_err().contains("Invalid"));
+        assert!(native_host("Org.Upper", ext, &dirs).unwrap_err().contains("Invalid"));
+        assert!(native_host("rel.host", ext, &dirs).unwrap_err().contains("not found"));
+        assert!(native_host("com.missing", ext, &dirs).unwrap_err().contains("not found"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn ids_links_and_patterns_read_as_chrome_reads_them() {

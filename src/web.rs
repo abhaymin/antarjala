@@ -285,6 +285,7 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
         // Where the sign-in script has its own world, the page's bridge never speaks for it.
         "searchForms" if !native::NATIVE_FORMS => crate::vault::message(b, id, &m, cx),
         "searchExt" => crate::ext::message(b, crate::ext::Ctx::Tab(id), &m, w, cx),
+        "searchDown" => crate::ext::close_popup(b, cx),
         "searchPeek" => {
             let Ok(p) = serde_json::from_str::<serde_json::Value>(&m) else { return };
             let url = p["url"].as_str().unwrap_or("");
