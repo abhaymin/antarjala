@@ -23,7 +23,7 @@ Reports are `*-report.txt`, stdout is `*-out.txt`. stderr was empty for all thre
 ## Size
 See `size.txt`: release binary 25,231,680 bytes, 6,215,012 bytes with `xz -9`.
 
-Small profile (`cargo build --profile small`, 1m 58s here, log in `build-small.log`): see `size.txt`. It was built and measured only, not run through the self-tests.
+Small profile (`cargo build --profile small`, 1m 58s here, log in `build-small.log`): see `size.txt`. The small binary also passes the three self-tests (`small-*-report.txt`, `small-*-out.txt`): full 26 passed, 0 failed; extensions 5 passed, 0 failed; input 24 passed, 0 failed. stderr was empty.
 
 ## Not done
 - No screenshots: Screen Recording is not granted to the app this session runs in, and no full-screen capture was taken.
