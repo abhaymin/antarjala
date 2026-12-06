@@ -276,8 +276,13 @@ Storage is `extensions/<id>.local.json` and `<id>.sync.json`; `session` is kept 
 
 - Its background, popup and options pages are web views of their own on that scheme, with
   `ext.js` set up as `{token, os, kind: "background"|"popup", id, exts: [...]}`. An MV3
-  service worker runs in a page made for it at `_search/background.html`, with `importScripts`
+  service worker runs in a page made for it at `_search_background.html` (at the root, so a
+  bundler that finds its chunks from the page address looks in the right folder), with `importScripts`
   done by synchronous XHR. The background view is never shown.
+- Those pages look like Chrome to the extension: Chrome's user agent (some extensions take
+  WebKit's for Safari and go down Safari's paths), `Symbol.dispose` where WebKit lacks it, and
+  the hosts the manifest grants are allowed across origins, as Chrome allows an extension. There
+  are no native messaging hosts: `connectNative` disconnects with Chrome's "host not found".
 - Web pages may load only the files listed in `web_accessible_resources`. The handler goes
   by which web view is asking, never by a header: WebKit sends no Referer to a custom
   scheme. A page's own CSP still applies to such a file: a site whose `script-src` lists

@@ -193,6 +193,21 @@
         post({ ext: ext, op: 'connect', port: id, name: info.name || '', from: context });
         return p;
       },
+      // No native hosts here: Chrome's answer when none is installed.
+      connectNative: function (name) {
+        var p = { name: name, onMessage: event(), onDisconnect: event(), postMessage: function () {}, disconnect: function () {} };
+        setTimeout(function () {
+          rt.lastError = { message: 'Specified native messaging host not found.' };
+          try { p.onDisconnect._fire(p); } finally { rt.lastError = undefined; }
+        }, 0);
+        return p;
+      },
+      sendNativeMessage: function () {
+        var cb = [].slice.call(arguments).filter(function (a) { return typeof a === 'function'; })[0];
+        var err = new Error('Specified native messaging host not found.');
+        if (!cb) return Promise.reject(err);
+        setTimeout(function () { rt.lastError = { message: err.message }; try { cb(); } finally { rt.lastError = undefined; } }, 0);
+      },
       onMessage: event(), onConnect: event(), onInstalled: event(), onStartup: event(), onSuspend: event(),
       onUpdateAvailable: event(), onMessageExternal: event(), onConnectExternal: event(), onRestartRequired: event(),
       getPlatformInfo: function (cb) { return done(ext, { os: setup.os || 'linux', arch: 'x86-64', nacl_arch: 'x86-64' }, cb); },
@@ -294,6 +309,7 @@
     c.browserAction = action;
     c.pageAction = Object.assign({}, action, { show: stub(ext), hide: stub(ext) });
     c.scripting = {
+      ExecutionWorld: { ISOLATED: 'ISOLATED', MAIN: 'MAIN' },
       executeScript: function (d, cb) {
         d = d || {};
         var t = d.target || {};
@@ -309,6 +325,20 @@
       removeCSS: stub(ext),
       registerContentScripts: stub(ext), unregisterContentScripts: stub(ext), updateContentScripts: stub(ext),
       getRegisteredContentScripts: function (f, cb) { if (typeof f === 'function') cb = f; return done(ext, [], cb); }
+    };
+    // chrome.privacy: every setting reads as off and this extension's to control. The ones a
+    // password manager turns off (the browser's own password saving and autofill) are off here
+    // already whenever an extension keeps passwords.
+    var setting = function () {
+      return {
+        get: function (d, cb) { return done(ext, { value: false, levelOfControl: 'controllable_by_this_extension' }, typeof d === 'function' ? d : cb); },
+        set: stub(ext), clear: stub(ext), onChange: event()
+      };
+    };
+    c.privacy = {
+      services: { passwordSavingEnabled: setting(), autofillEnabled: setting(), autofillAddressEnabled: setting(), autofillCreditCardEnabled: setting() },
+      network: { networkPredictionEnabled: setting(), webRTCIPHandlingPolicy: setting() },
+      websites: { thirdPartyCookiesAllowed: setting(), hyperlinkAuditingEnabled: setting() }
     };
     c.alarms = {
       create: function (name, info) {
@@ -538,6 +568,10 @@
   }
 
   // ---- in an extension's own page ----
+  // Chrome has these; older WebKit does not, and compiled `using` blocks throw without them.
+  ['dispose', 'asyncDispose'].forEach(function (k) {
+    if (!Symbol[k]) Object.defineProperty(Symbol, k, { value: Symbol('Symbol.' + k) });
+  });
   var api = apiFor(setup.id);
   var target = window.chrome || {};
   for (var k in api) target[k] = api[k];
@@ -550,6 +584,7 @@
         var req = new XMLHttpRequest();
         req.open('GET', new URL(u, location.href).href, false);
         req.send();
+        if (req.status && req.status !== 200 || !req.responseText) throw new DOMException('Failed to load ' + u, 'NetworkError');
         (0, eval)(req.responseText + '\n//# sourceURL=' + u);
       });
     };

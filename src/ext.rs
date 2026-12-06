@@ -22,6 +22,16 @@ use std::sync::{Arc, Mutex};
 pub const EXT_JS: &str = include_str!("../shared/ext.js");
 /// The Chrome the store is told it is talking to (Crx.chromeVersion).
 const CHROME: &str = "156.0.0.0";
+
+/// Chrome's user agent on this system, for extensions' own pages.
+pub fn chrome_user_agent() -> String {
+    let os = match std::env::consts::OS {
+        "macos" => "Macintosh; Intel Mac OS X 10_15_7",
+        "windows" => "Windows NT 10.0; Win64; x64",
+        _ => "X11; Linux x86_64",
+    };
+    format!("Mozilla/5.0 ({os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CHROME} Safari/537.36")
+}
 pub const SCHEME: &str = "search-ext";
 
 /// One installed extension, as extensions.json keeps it.
@@ -338,7 +348,7 @@ fn background_url(e: &Ext) -> Option<String> {
     if let Some(page) = bg["page"].as_str() {
         return Some(format!("{}{}", base(&e.info.id), page.trim_start_matches('/')));
     }
-    background_page(&e.manifest).map(|_| format!("{}_search/background.html", base(&e.info.id)))
+    background_page(&e.manifest).map(|_| format!("{}_search_background.html", base(&e.info.id)))
 }
 
 // ---- the scheme ----
@@ -377,7 +387,7 @@ fn answer(served: &Mutex<HashMap<String, Served>>, req: wry::http::Request<Vec<u
     if pages && !s.open.iter().any(|g| glob(g, &path)) {
         return refuse(403);
     }
-    let body = if path == "_search/background.html" {
+    let body = if path == "_search_background.html" {
         s.background.clone().map(|h| h.into_bytes())
     } else {
         inside(&s.dir, &path).and_then(|p| std::fs::read(p).ok())
@@ -528,8 +538,34 @@ fn setup_of(e: &Ext) -> Value {
 
 // ---- an extension's own pages ----
 
+/// The hosts an extension was granted (MV3 `host_permissions`, MV2 URL patterns among `permissions`),
+/// as WebKit's CORS allowlist patterns: Chrome lets an extension's own pages reach them without CORS.
+pub fn cors_allowlist(m: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for key in ["host_permissions", "permissions", "optional_host_permissions"] {
+        for p in m[key].as_array().into_iter().flatten().filter_map(|p| p.as_str()) {
+            let (scheme, rest) = match p {
+                "<all_urls>" => ("*", "*/*"),
+                _ => match p.split_once("://") {
+                    Some((s, r)) if ["*", "http", "https"].contains(&s) && r.contains('/') => (s, r),
+                    _ => continue,
+                },
+            };
+            let schemes: &[&str] = if scheme == "*" { &["http", "https"] } else { &[scheme] };
+            for s in schemes {
+                let pat = format!("{s}://{rest}");
+                if !out.contains(&pat) {
+                    out.push(pat);
+                }
+            }
+        }
+    }
+    out
+}
+
 fn ext_page(b: &mut Browser, id: &str, ctx: Ctx, url: &str, window: &mut Window, cx: &mut Context<Browser>) -> Option<Entity<WebView>> {
     let e = b.exts.get(id)?;
+    let e_manifest = e.manifest.clone();
     let kind = match ctx {
         Ctx::Bg(_) => "background",
         _ => "popup",
@@ -576,6 +612,7 @@ fn ext_page(b: &mut Browser, id: &str, ctx: Ctx, url: &str, window: &mut Window,
         Ok(wv) => {
             let _ = wv.set_theme(if b.dark() { wry::Theme::Dark } else { wry::Theme::Light });
             crate::native::console(wv.raw());
+            crate::native::ext_page(wv.raw(), &cors_allowlist(&e_manifest));
             Some(cx.new(|_| wv))
         }
         Err(err) => {
@@ -1370,6 +1407,23 @@ pub fn release(b: &mut Browser) {
     b.exts.popup = None;
     for e in b.exts.list.iter_mut() {
         e.background = None;
+    }
+}
+
+#[cfg(test)]
+mod cors_tests {
+    #[test]
+    fn granted_hosts_become_cors_patterns_and_nothing_else() {
+        let m = serde_json::json!({
+            "host_permissions": ["<all_urls>", "https://*.example.com/*"],
+            "permissions": ["storage", "tabs", "*://api.test/*", "file:///*"],
+        });
+        assert_eq!(
+            super::cors_allowlist(&m),
+            vec!["http://*/*", "https://*/*", "https://*.example.com/*", "http://api.test/*", "https://api.test/*"]
+        );
+        assert!(super::cors_allowlist(&serde_json::json!({"permissions": ["storage"]})).is_empty());
+        assert!(super::chrome_user_agent().contains(" Chrome/") && super::chrome_user_agent().contains(" Safari/"));
     }
 }
 

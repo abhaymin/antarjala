@@ -182,6 +182,17 @@ mod imp {
         }
     }
 
+    /// An extension's own page as Chrome's: Chrome's user agent (extensions choose their code by it,
+    /// and take WebKit's for Safari's), and no CORS for the hosts it was granted.
+    pub fn ext_page(wv: &wry::WebView, allow: &[String]) {
+        let p = wv.webview();
+        if let Some(s) = WebViewExt::settings(&p) {
+            s.set_user_agent(Some(&crate::ext::chrome_user_agent()));
+        }
+        let allow: Vec<&str> = allow.iter().map(String::as_str).collect();
+        p.set_cors_allowlist(&allow);
+    }
+
     /// SEARCH_CONSOLE: an extension page's console, written out, for whoever is working on Search.
     pub fn console(wv: &wry::WebView) {
         if let Some(s) = WebViewExt::settings(&wv.webview()) {
@@ -508,6 +519,7 @@ mod imp {
     pub const NATIVE_CONTENT_SCRIPTS: bool = false;
     pub const NATIVE_FORMS: bool = false;
     pub fn forms(_: &Browser, _: u64, _: &wry::WebView, _: &str) {}
+    pub fn ext_page(_: &wry::WebView, _: &[String]) {}
     pub fn run_in_forms(_: &Browser, _: u64, _: &str) {}
     pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
     pub fn run_in_world(_: &Browser, _: u64, _: &str) {}
@@ -581,6 +593,7 @@ mod imp {
     pub const NATIVE_CONTENT_SCRIPTS: bool = false;
     pub const NATIVE_FORMS: bool = false;
     pub fn forms(_: &Browser, _: u64, _: &wry::WebView, _: &str) {}
+    pub fn ext_page(_: &wry::WebView, _: &[String]) {}
     pub fn run_in_forms(_: &Browser, _: u64, _: &str) {}
     pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
     pub fn run_in_world(_: &Browser, _: u64, _: &str) {}
