@@ -295,6 +295,8 @@ pub struct Browser {
     pub find_open: bool,
     pub find_count: String,
     pub offer: Option<Offer>,
+    /// Who kept passwords when the offer was made; a switch drops it, so Save never goes to the old one.
+    pub offer_keeper: (String, String),
     pub stamp: u64,
 
     pub web: Web,
@@ -419,6 +421,7 @@ impl Browser {
             find_open: false,
             find_count: String::new(),
             offer: None,
+            offer_keeper: Default::default(),
             stamp: 0,
             web: Web::new(),
             exts: crate::ext::Exts::new(),
@@ -442,6 +445,7 @@ impl Browser {
             focus: cx.focus_handle(),
             _subs: subs,
         };
+        b.offer_keeper = (b.settings.passwords.clone(), b.settings.password_app.clone());
         b.restore();
         web::prepare(&mut b);
         // Tabs not looked at for a while give their page back.
@@ -1540,6 +1544,11 @@ impl Browser {
     }
 
     pub fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let keeper = (self.settings.passwords.clone(), self.settings.password_app.clone());
+        if keeper != self.offer_keeper {
+            self.offer = None;
+            self.offer_keeper = keeper;
+        }
         web::theme(self, cx);
         web::tune_all(self);
         web::dusk_all(self);

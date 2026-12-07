@@ -300,6 +300,7 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     let (i, j) = (at(x), at(y));
                     (matches!((i, j), (Some(i), Some(j)) if i < j), format!("{i:?} {j:?}"))
                 }
+                "nooffer" => (b.offer.is_none(), b.offer.as_ref().map(|o| o.text.clone()).unwrap_or_default()),
                 "offer" => {
                     let t = b.offer.as_ref().map(|o| o.text.clone()).unwrap_or_default();
                     (t.contains(want), t)
