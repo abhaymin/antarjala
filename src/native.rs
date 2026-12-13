@@ -477,7 +477,7 @@ mod imp {
     }
     /// Cuts the page's window to rounded corners (`radius` in logical pixels). GPUI sets this window's shape whenever it or what lies over it moves, as
     /// the frame ends, so the corners are taken off again after that.
-    pub fn round(h: &gpui_webview::WebViewHandle, window: &mut Window, size: Size<Pixels>, radius: f32) {
+    pub fn round(h: &gpui_webview::WebViewHandle, window: &mut Window, at: Bounds<Pixels>, radius: f32) {
         use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
         use x11rb::protocol::xproto::{ClipOrdering, ConnectionExt as _, Rectangle};
@@ -489,7 +489,7 @@ mod imp {
             /// A page's GTK window, and the child of ours that holds it.
             static HOLDS: RefCell<HashMap<u32, u32>> = Default::default();
         }
-        if radius == 0. {
+        if radius == 0. && crate::view::FLOATS.with(|f| f.borrow().is_empty()) {
             return;
         }
         let main = match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
@@ -500,19 +500,30 @@ mod imp {
         let Some(gdk) = h.raw().webview().toplevel().and_then(|t| t.window()) else { return };
         let page = unsafe { gdk_x11_window_get_xid(gdk.as_ptr()) } as u32;
         let s = window.scale_factor();
-        let (w, t) = ((f32::from(size.width) * s).round() as i16, (f32::from(size.height) * s).round() as i16);
-        let mut cut = vec![];
-        let r = radius * s;
-        for i in 0..4 {
-            for y in 0..r.ceil() as i16 {
-                let dy = r - y as f32 - 0.5;
-                let off = (r - (r * r - dy * dy).max(0.).sqrt()).round() as i16;
-                let (x, y) = (if i == 0 || i == 3 { 0 } else { w - off }, if i < 2 { y } else { t - 1 - y });
-                if off > 0 {
-                    cut.push(Rectangle { x, y, width: off as u16, height: 1 });
+        // The pixels outside a box's round corners, row by row, as seen from the page's corner.
+        let outside = |b: Bounds<Pixels>, radius: f32| {
+            let edge = |v: Pixels| (f32::from(v) * s).round() as i32;
+            let (left, top) = (edge(b.left()) - edge(at.left()), edge(b.top()) - edge(at.top()));
+            let (right, low) = (edge(b.right()) - edge(at.left()), edge(b.bottom()) - edge(at.top()));
+            let (w, t) = (edge(at.right()) - edge(at.left()), edge(at.bottom()) - edge(at.top()));
+            let mut rows = vec![];
+            let r = radius * s;
+            for i in 0..4 {
+                for y in 0..r.ceil() as i32 {
+                    let dy = r - y as f32 - 0.5;
+                    let off = (r - (r * r - dy * dy).max(0.).sqrt()).round() as i32;
+                    let (x, y) = (if i == 0 || i == 3 { left } else { right - off }, if i < 2 { top + y } else { low - 1 - y });
+                    // A card that hangs over the page's edge gives back only what is over the page.
+                    let (from, to) = (x.max(0), (x + off).min(w));
+                    if to > from && y >= 0 && y < t {
+                        rows.push(Rectangle { x: from as i16, y: y as i16, width: (to - from) as u16, height: 1 });
+                    }
                 }
             }
-        }
+            rows
+        };
+        let cut = outside(at, radius);
+        let back: Vec<_> = crate::view::FLOATS.with(|f| f.borrow().iter().flat_map(|(b, r)| outside(*b, *r)).collect());
         window.on_next_frame(move |_, _| {
             X.with(|x| {
                 let Some(x) = x else { return };
@@ -531,6 +542,9 @@ mod imp {
                     Some(at)
                 });
                 if let Some(hold) = hold {
+                    if !back.is_empty() {
+                        let _ = x.shape_rectangles(SO::UNION, SK::BOUNDING, ClipOrdering::UNSORTED, hold, 0, 0, &back);
+                    }
                     let _ = x.shape_rectangles(SO::SUBTRACT, SK::BOUNDING, ClipOrdering::UNSORTED, hold, 0, 0, &cut);
                     let _ = x11rb::connection::Connection::flush(x);
                 }
@@ -632,7 +646,7 @@ mod imp {
     /// The Mac blurs a see-through window itself (GPUI's Blurred background).
     pub fn blur(_: &Window, _: Option<[i64; 4]>) {}
     /// Cuts the page's view to rounded corners.
-    pub fn round(h: &gpui_webview::WebViewHandle, _: &mut Window, _: Size<Pixels>, radius: f32) {
+    pub fn round(h: &gpui_webview::WebViewHandle, _: &mut Window, _: Bounds<Pixels>, radius: f32) {
         use objc2::msg_send;
         use objc2::runtime::AnyObject;
         let view = h.raw().webview();
@@ -758,14 +772,14 @@ mod imp {
     /// Windows blurs a see-through window itself (GPUI's Blurred background).
     pub fn blur(_: &Window, _: Option<[i64; 4]>) {}
     /// Cuts the page's window to rounded corners (`radius` in logical pixels).
-    pub fn round(h: &gpui_webview::WebViewHandle, window: &mut Window, size: Size<Pixels>, radius: f32) {
+    pub fn round(h: &gpui_webview::WebViewHandle, window: &mut Window, at: Bounds<Pixels>, radius: f32) {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
         thread_local! {
             static DONE: RefCell<HashMap<isize, (i32, i32, i32)>> = Default::default();
         }
         let s = window.scale_factor();
-        let (w, t) = ((f32::from(size.width) * s).round() as i32, (f32::from(size.height) * s).round() as i32);
+        let (w, t) = ((f32::from(at.size.width) * s).round() as i32, (f32::from(at.size.height) * s).round() as i32);
         let r = (radius * s).round() as i32;
         let mut hwnd = HWND::default();
         if unsafe { h.raw().controller().ParentWindow(&mut hwnd) }.is_err() {

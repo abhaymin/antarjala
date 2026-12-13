@@ -27,6 +27,16 @@ fn probe(name: impl Into<String>) -> impl IntoElement {
     canvas(move |b, _, _| PROBES.with(|p| p.borrow_mut().push((name, b))), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
+thread_local! {
+    /// What floats over a page with round corners, and their radius: the page shows round them.
+    pub static FLOATS: std::cell::RefCell<Vec<(Bounds<Pixels>, f32)>> = Default::default();
+}
+
+/// Put in a floating card with a one-pixel border, whose corners are then the page's to fill.
+fn corners(radius: f32) -> impl IntoElement {
+    canvas(move |b, _, _| FLOATS.with(|f| f.borrow_mut().push((b.dilate(px(1.)), radius))), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+}
+
 #[derive(Clone, Copy)]
 pub struct Pal {
     pub ground: Hsla,
@@ -38,6 +48,8 @@ pub struct Pal {
     pub hairline: Hsla,
     pub wash: Hsla,
     pub hover: Hsla,
+    /// A box of settings on the page's ground.
+    pub card: Hsla,
     pub frame: Hsla,
     pub shadow: Hsla,
 }
@@ -55,8 +67,9 @@ pub fn pal(dark: bool) -> Pal {
         faint: pick(0.83, 0.32),
         off: pick(0.55, 0.46),
         hairline: pick(0.91, 0.20),
-        wash: pick(0.937, 0.175),
-        hover: pick(0.965, 0.15),
+        wash: pick(0.905, 0.175),
+        hover: pick(0.933, 0.15),
+        card: pick(0.965, 0.15),
         frame: pick(0.955, 0.075),
         shadow: hsla(0., 0., 0., if dark { 0.5 } else { 0.14 }),
     }
@@ -91,6 +104,7 @@ pub fn shortcut(mac: &'static str, other: &'static str) -> &'static str {
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         PROBES.with(|p| p.borrow_mut().clear());
+        FLOATS.with(|f| f.borrow_mut().clear());
         let p = pal(self.dark());
         let top = self.settings.layout == "top";
         let hides = self.settings.side_hides && !top && !self.full;
@@ -1125,7 +1139,7 @@ impl Browser {
                     .size_full()
                     .child(v)
                     .when_some(handle, |d, h| {
-                        d.child(canvas(|_, _, _| {}, move |b, _, w, _| crate::native::round(&h, w, b.size, r)).absolute().top_0().left_0().size_full())
+                        d.child(canvas(|_, _, _| {}, move |b, _, w, _| crate::native::round(&h, w, b, r)).absolute().top_0().left_0().size_full())
                     })
                     .into_any_element()
             }
@@ -1261,6 +1275,7 @@ impl Browser {
             .border_1()
             .border_color(p.hairline)
             .rounded(px(12.))
+            .child(corners(12.))
             .p(px(8.))
             .shadow(vec![BoxShadow {
                 color: p.shadow,
@@ -1348,7 +1363,7 @@ impl Browser {
             b.save_soon(cx);
         });
         div()
-            .px(px(10.))
+            .px(px(13.)) // under the first letter of the address
             .pb(px(6.))
             .flex()
             .flex_col()
@@ -1403,6 +1418,7 @@ impl Browser {
             .border_1()
             .border_color(p.hairline)
             .rounded(px(10.))
+            .child(corners(10.))
             .px(px(6.))
             .py(px(4.))
             .child(div().w(px(220.)).child(Input::new(&self.find).appearance(false)))
@@ -1424,6 +1440,7 @@ impl Browser {
                 .border_1()
                 .border_color(p.hairline)
                 .rounded(px(10.))
+                .child(corners(10.))
                 .px(px(12.))
                 .py(px(8.))
                 .child(offer.text.clone())
@@ -1991,7 +2008,7 @@ impl Browser {
                                     .rounded(px(12.))
                                     .border_1()
                                     .border_color(p.hairline)
-                                    .bg(p.hover)
+                                    .bg(p.card)
                                     .flex()
                                     .flex_col()
                                     .children(rows.into_iter().enumerate().map(move |(i, r)| {
@@ -2415,7 +2432,6 @@ fn switch_row(
         .id(id)
         .flex()
         .items_center()
-        .px(px(10.))
         .py(px(4.))
         .child(div().flex_1().child(tr(text).to_string()))
         .child(
