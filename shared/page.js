@@ -22,6 +22,7 @@
   }
   window.__searchDusk = function (on) {
     var s = document.getElementById('search-dusk');
+    if (window.__searchGround) window.__searchGround();
     if (!on) { if (s) s.remove(); return 'off'; }
     var body = document.body && luminance(getComputedStyle(document.body).backgroundColor);
     var root = luminance(getComputedStyle(document.documentElement).backgroundColor);

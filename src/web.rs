@@ -285,7 +285,16 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
         // Where the sign-in script has its own world, the page's bridge never speaks for it.
         "searchForms" if !native::NATIVE_FORMS => crate::vault::message(b, id, &m, cx),
         "searchExt" => crate::ext::message(b, crate::ext::Ctx::Tab(id), &m, w, cx),
-        "searchDown" => crate::ext::close_popup(b, cx),
+        "searchDown" => {
+            b.stop_editing(cx);
+            // A press in another page of the split puts the keyboard there.
+            if id != b.active() && b.shown().contains(&id) {
+                b.cur_mut().active = id;
+                b.save_soon(cx);
+                cx.notify();
+            }
+            crate::ext::close_popup(b, cx)
+        }
         "searchPeek" => {
             let Ok(p) = serde_json::from_str::<serde_json::Value>(&m) else { return };
             let url = p["url"].as_str().unwrap_or("");
@@ -305,6 +314,9 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
         "searchPage" => {
             let Ok(p) = serde_json::from_str::<serde_json::Value>(&m) else { return };
             if let Some(t) = b.tab_mut(id) {
+                if p["heard"] == true {
+                    t.used = store::now();
+                }
                 if let Some(r) = p["read"].as_f64() {
                     t.read = r as f32;
                 }
@@ -575,7 +587,8 @@ pub fn reload_origin(b: &Browser, id: u64) {
 
 pub fn inspect(b: &Browser, id: u64) {
     if let Some(h) = b.tab(id).and_then(|t| t.handle.as_ref()) {
-        h.raw().open_devtools();
+        let page = h.raw();
+        if page.is_devtools_open() { page.close_devtools() } else { page.open_devtools() }
     }
 }
 

@@ -94,7 +94,8 @@ pub struct Exts {
     pub token: String,
     pub popup: Option<Popup>,
     pub busy: Vec<String>,
-    context: wry::WebContext,
+    /// Made when an extension's first page is: on Linux it brings a WebKit network process with it.
+    context: Option<wry::WebContext>,
     served: Arc<Mutex<HashMap<String, Served>>>,
     /// WebKitGTK keeps one handler per scheme per context: registered once there.
     pages_have_scheme: bool,
@@ -118,7 +119,7 @@ impl Exts {
             token: token(),
             popup: None,
             busy: vec![],
-            context: wry::WebContext::new(Some(store::home().join("extension-data"))),
+            context: None,
             served,
             pages_have_scheme: false,
             ext_pages_have_scheme: false,
@@ -580,7 +581,8 @@ fn ext_page(b: &mut Browser, id: &str, ctx: Ctx, url: &str, window: &mut Window,
     let served = b.exts.served.clone();
     let register = !(cfg!(target_os = "linux") && b.exts.ext_pages_have_scheme);
     b.exts.ext_pages_have_scheme = true;
-    let mut builder = wry::WebViewBuilder::new_with_web_context(&mut b.exts.context)
+    let context = b.exts.context.get_or_insert_with(|| wry::WebContext::new(Some(store::home().join("extension-data"))));
+    let mut builder = wry::WebViewBuilder::new_with_web_context(context)
         .with_devtools(true)
         .with_initialization_script(script)
         .with_url(url)

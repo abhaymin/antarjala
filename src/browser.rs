@@ -91,25 +91,53 @@ pub struct Space {
     pub tabs: Vec<Tab>,
     pub groups: Vec<Group>,
     pub active: u64,
-    pub split: Option<(u64, u64)>,
-    pub right: bool,
-    pub ratio: f32,
+    /// Tabs shown together whenever one of them is in front.
+    pub splits: Vec<Split>,
+}
+
+/// Two to four tabs on screen at once, clockwise from the top left (two side by side; of three
+/// the first has the left to itself), and where the lines between them are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Split {
+    pub tabs: Vec<u64>,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Split {
+    /// Where page `i` is, as parts of the whole: left, top, width, height.
+    pub fn place(&self, i: usize) -> (f32, f32, f32, f32) {
+        let (x, y) = (self.x, self.y);
+        match (self.tabs.len(), i) {
+            (2 | 3, 0) => (0., 0., x, 1.),
+            (2, _) => (x, 0., 1. - x, 1.),
+            (_, 0) => (0., 0., x, y),
+            (_, 1) => (x, 0., 1. - x, y),
+            (_, 2) => (x, y, 1. - x, 1. - y),
+            _ => (0., y, x, 1. - y),
+        }
+    }
 }
 
 impl Space {
     pub fn new(name: &str, tabs: Vec<Tab>, active: u64) -> Space {
-        Space { name: name.into(), tabs, groups: vec![], active, split: None, right: false, ratio: 0.5 }
+        Space { name: name.into(), tabs, groups: vec![], active, splits: vec![] }
+    }
+
+    /// The split in front, if the tab in front is in one.
+    pub fn split(&self) -> Option<&Split> {
+        self.split_of(self.active)
+    }
+
+    pub fn split_of(&self, id: u64) -> Option<&Split> {
+        self.splits.iter().find(|s| s.tabs.contains(&id))
+    }
+
+    pub fn shown(&self) -> Vec<u64> {
+        self.split().map_or(vec![self.active], |s| s.tabs.clone())
     }
 
     /// The one order every step along the row uses: pins, then rows.
-    /// The half of Split View with the keyboard: the right one when `right`, else the left.
-    pub fn active_half(&self) -> u64 {
-        match self.split {
-            Some((l, r)) => if self.right { r } else { l },
-            None => self.active,
-        }
-    }
-
     pub fn order(&self) -> Vec<u64> {
         self.tabs.iter().filter(|t| t.pinned).chain(self.tabs.iter().filter(|t| !t.pinned)).map(|t| t.id).collect()
     }
@@ -141,6 +169,11 @@ impl Space {
         self.tabs = out;
         let tabs = &self.tabs;
         self.groups.retain(|g| tabs.iter().any(|t| t.group == g.id));
+        // A tab closed or pinned leaves its split; one page alone is no split.
+        for s in self.splits.iter_mut() {
+            s.tabs.retain(|id| tabs.iter().any(|t| t.id == *id && !t.pinned));
+        }
+        self.splits.retain(|s| s.tabs.len() > 1);
     }
 
     /// A tab let go somewhere: before `before` (or at the end), pinned or not, in `group` (0: none).
@@ -212,6 +245,8 @@ pub enum MenuFor {
 pub enum Drop {
     /// On a row or a chip: before it, in its group, pinned as it is.
     Before(u64),
+    /// On its far edge: after it, in its group.
+    After(u64),
     /// On a group's heading: at the group's end.
     Heading(u64),
     /// On the pins' area: pinned, at the end.
@@ -309,11 +344,16 @@ pub struct Browser {
     /// What a password manager's app listed for each tab's site, so a pick fills by its id.
     pub vault_items: std::collections::HashMap<u64, Vec<crate::vault::Item>>,
     pub dragging: Option<&'static str>,
+    /// Where the pages are, as last drawn: a split's lines are dragged against it.
+    pub stage_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     pub full: bool,
     pub menu: Option<(MenuFor, Point<Pixels>)>,
     /// The group whose name is being typed, in `rename`.
     pub renaming: Option<u64>,
     pub rename: Entity<InputState>,
+    /// The tab whose address is being edited in its own row, in `edit`.
+    pub editing: Option<u64>,
+    pub edit: Entity<InputState>,
     pub peek: Option<Peek>,
     /// The + tile's address, while it is being typed.
     pub tile: Entity<InputState>,
@@ -322,6 +362,8 @@ pub struct Browser {
     pub side_shown: bool,
     /// The region KWin was last told to blur, so it is set again only when the window changes.
     pub glass_box: Option<[i64; 4]>,
+    /// Glass is on, and something composites the window to show it.
+    pub glassy: bool,
     /// A card closed or the tab changed: the browser takes GPUI's focus back at the next frame.
     pub refocus: bool,
     pub focus: FocusHandle,
@@ -341,6 +383,7 @@ impl Browser {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find on page"));
         let rename = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
+        let edit = cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
         let tile = cx.new(|cx| InputState::new(window, cx).placeholder("Site address"));
         let settings_find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a setting"));
         let mut subs = vec![
@@ -363,6 +406,11 @@ impl Browser {
                 if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     b.finish_rename(cx);
                 }
+            }),
+            cx.subscribe_in(&edit, window, |b, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => b.go_edited(window, cx),
+                InputEvent::Blur => b.stop_editing(cx),
+                _ => {}
             }),
             cx.subscribe_in(&tile, window, |b, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::PressEnter { .. } => b.add_typed_tile(window, cx),
@@ -432,15 +480,19 @@ impl Browser {
             vault_pending: None,
             vault_items: Default::default(),
             dragging: None,
+            stage_at: Default::default(),
             full: false,
             menu: None,
             renaming: None,
             rename,
+            editing: None,
+            edit,
             peek: None,
             tile,
             adding_tile: false,
             side_shown: false,
             glass_box: None,
+            glassy: false,
             refocus: false,
             focus: cx.focus_handle(),
             _subs: subs,
@@ -489,6 +541,11 @@ impl Browser {
             let active = tabs.get(s.active.min(tabs.len().saturating_sub(1))).map_or(0, |t| t.id);
             let mut space = Space::new(&s.name, tabs, active);
             space.groups = groups;
+            space.splits = s
+                .splits
+                .iter()
+                .map(|at| Split { tabs: at.iter().take(4).filter_map(|i| space.tabs.get(*i)).map(|t| t.id).collect(), x: 0.5, y: 0.5 })
+                .collect();
             space.tidy();
             self.spaces.push(space);
         }
@@ -521,6 +578,12 @@ impl Browser {
                             .groups
                             .iter()
                             .map(|g| SavedGroup { id: g.id, name: g.name.clone(), collapsed: g.collapsed, colour: g.colour })
+                            .collect(),
+                        // ponytail: where the lines stood isn't kept; a split comes back in equal parts.
+                        splits: s
+                            .splits
+                            .iter()
+                            .map(|sp| sp.tabs.iter().filter_map(|id| kept.iter().position(|t| t.id == *id)).collect())
                             .collect(),
                         tabs: kept
                             .iter()
@@ -619,28 +682,14 @@ impl Browser {
         self.cur().order()
     }
 
-    /// The tab with the keyboard: in a split, the focused half.
+    /// The tab with the keyboard: in a split, the page in use.
     pub fn active(&self) -> u64 {
-        let s = self.cur();
-        match s.split {
-            Some((l, r)) => {
-                if s.right {
-                    r
-                } else {
-                    l
-                }
-            }
-            None => s.active,
-        }
+        self.cur().active
     }
 
     /// The tabs on screen now.
     pub fn shown(&self) -> Vec<u64> {
-        let s = self.cur();
-        match s.split {
-            Some((l, r)) => vec![l, r],
-            None => vec![s.active],
-        }
+        self.cur().shown()
     }
 
     /// A tab opened next to another joins its group, as a link opened from a grouped tab does.
@@ -661,7 +710,49 @@ impl Browser {
         id
     }
 
+    /// A click on a tab: brings it to the front. On the one already there, its title gives way
+    /// to its address, selected and ready to change.
+    pub fn tab_clicked(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.tab(id).map(|t| t.url.clone()).unwrap_or_default();
+        if id != self.active() || url.is_empty() || url == SETTINGS_URL {
+            return self.select(id, window, cx);
+        }
+        if self.editing == Some(id) {
+            return;
+        }
+        self.close_field(cx);
+        self.editing = Some(id);
+        self.refocus = false;
+        self.edit.update(cx, |s, cx| {
+            s.set_value(address::editable(&url), window, cx);
+            s.select_all(window, cx);
+            s.focus(window, cx);
+        });
+        self.overlay();
+        cx.notify();
+    }
+
+    /// The title again, the address as it was.
+    pub fn stop_editing(&mut self, cx: &mut Context<Self>) {
+        if self.editing.take().is_some() {
+            self.refocus = true;
+            self.overlay();
+            cx.notify();
+        }
+    }
+
+    fn go_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.editing else { return };
+        let text = self.edit.read(cx).value().to_string();
+        self.stop_editing(cx);
+        self.focus_page(cx);
+        if let Some(u) = address::destination(&text, &self.template(), &self.settings.keywords) {
+            self.load(id, &u, window, cx);
+        }
+    }
+
     pub fn select(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_editing(cx);
         let Some(space) = self.spaces.iter().position(|s| s.tabs.iter().any(|t| t.id == id)) else { return };
         if self.peek.as_ref().map_or(false, |p| p.from != id) {
             self.close_peek(cx);
@@ -671,13 +762,7 @@ impl Browser {
         }
         self.space = space;
         let s = self.cur_mut();
-        match s.split {
-            Some((l, r)) if id == l || id == r => s.right = id == r,
-            _ => {
-                s.active = id;
-                s.split = None;
-            }
-        }
+        s.active = id;
         if let Some(t) = self.tab_mut(id) {
             t.used = store::now();
         }
@@ -685,8 +770,7 @@ impl Browser {
             self.ensure_settings_inputs(window, cx);
         }
         for shown in self.shown() {
-            let has_url = self.tab(shown).map_or(false, |t| !t.url.is_empty());
-            if has_url || self.cur().split.is_some() {
+            if self.tab(shown).map_or(false, |t| !t.url.is_empty()) {
                 self.ensure_view(shown, window, cx);
             }
         }
@@ -787,17 +871,13 @@ impl Browser {
         let order = self.spaces[si].order();
         let at = order.iter().position(|x| *x == id).unwrap_or(0);
         let s = &mut self.spaces[si];
-        if let Some((l, r)) = s.split {
-            if l == id || r == id {
-                s.split = None;
-                s.active = if l == id { r } else { l };
-            }
-        }
+        // Closing one page of a split leaves the others in front.
+        let beside = s.split_of(id).and_then(|sp| sp.tabs.iter().rev().find(|t| **t != id)).copied();
         let i = s.tabs.iter().position(|t| t.id == id).unwrap();
         let tab = s.tabs.remove(i);
         s.tidy();
         let next = if s.active == id {
-            order.get(at + 1).or(at.checked_sub(1).and_then(|p| order.get(p))).copied()
+            beside.or_else(|| order.get(at + 1).or(at.checked_sub(1).and_then(|p| order.get(p))).copied())
         } else {
             Some(s.active)
         };
@@ -971,7 +1051,7 @@ impl Browser {
 
     /// The tab in front has no page yet (not Settings, which is a page of its own).
     pub fn blank_in_front(&self) -> bool {
-        self.cur().split.is_none() && self.tab(self.active()).map_or(false, |t| t.url.is_empty())
+        self.cur().split().is_none() && self.tab(self.active()).map_or(false, |t| t.url.is_empty())
     }
 
     /// Whether something of the browser's is open over the page, so Esc in the page is the browser's.
@@ -981,6 +1061,7 @@ impl Browser {
             || self.find_open
             || self.peek.is_some()
             || self.renaming.is_some()
+            || self.editing.is_some()
             || self.exts.popup.is_some();
         self.web.overlay.set(open);
     }
@@ -1277,6 +1358,11 @@ impl Browser {
                 let Some((pinned, group)) = target(x) else { return };
                 s.place(id, Some(x), pinned, group);
             }
+            Drop::After(x) => {
+                let Some((pinned, group)) = target(x) else { return };
+                let next = s.tabs.iter().position(|t| t.id == x).and_then(|i| s.tabs[i + 1..].iter().find(|t| t.id != id)).map(|t| t.id);
+                s.place(id, next, pinned, group);
+            }
             Drop::Heading(g) => {
                 let before = s.after_group(g);
                 s.place(id, before, false, g);
@@ -1561,37 +1647,81 @@ impl Browser {
 
     // ---- split view ----
 
+    /// The shortcut: this page beside the next tab (a new one when there is none), or a split taken apart.
     pub fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.settings.split_view {
-            self.note("Turn on Split View in Settings › Tabs", cx);
+        if self.cur().split().is_some() {
+            return self.separate(cx);
+        }
+        let cur = self.active();
+        let rest: Vec<u64> = self.cur().tabs.iter().filter(|t| !t.pinned).map(|t| t.id).collect();
+        let next = rest.iter().position(|x| *x == cur).and_then(|i| rest.get(i + 1)).copied();
+        let free = next.filter(|n| self.cur().split_of(*n).is_none() && self.tab(*n).map_or(false, |t| t.url != SETTINGS_URL));
+        let other = free.unwrap_or_else(|| self.new_tab("", false, Some(cur)));
+        self.merge(other, cur, window, cx);
+    }
+
+    /// Puts `id` on screen beside `with`, joining the split `with` is in: up to four pages.
+    pub fn merge(&mut self, id: u64, with: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(si) = self.space_of(with).filter(|s| self.space_of(id) == Some(*s)) else { return };
+        if [id, with].iter().any(|t| self.tab(*t).map_or(true, |t| t.url == SETTINGS_URL)) {
+            return self.note("Settings can't be split", cx);
+        }
+        let s = &mut self.spaces[si];
+        if id == with || s.split_of(with).map_or(false, |sp| sp.tabs.contains(&id)) {
             return;
         }
-        if let Some((l, _)) = self.cur().split {
-            // Tabs › Separate Split Tabs: both stay open, apart.
-            self.cur_mut().split = None;
-            self.select(l, window, cx);
-            return;
+        if s.split_of(with).map_or(false, |sp| sp.tabs.len() >= 4) {
+            return self.note("A split holds up to four pages", cx);
         }
-        let cur = self.cur().active;
-        let order: Vec<u64> = self.cur().tabs.iter().filter(|t| !t.pinned).map(|t| t.id).collect();
-        let other = order.iter().position(|x| *x == cur).and_then(|i| order.get(i + 1)).copied();
-        let other = other.unwrap_or_else(|| self.new_tab("", false, Some(cur)));
-        let s = self.cur_mut();
-        s.split = Some((cur, other));
-        s.right = true;
-        s.ratio = 0.5;
-        self.select(other, window, cx);
-        if self.tab(other).map_or(true, |t| t.url.is_empty()) {
+        for sp in s.splits.iter_mut() {
+            sp.tabs.retain(|t| *t != id);
+        }
+        match s.splits.iter_mut().find(|sp| sp.tabs.contains(&with)) {
+            Some(sp) => sp.tabs.push(id),
+            None => s.splits.push(Split { tabs: vec![with, id], x: 0.5, y: 0.5 }),
+        }
+        // In the column it stands right after the tab it joined.
+        let group = s.tabs.iter().find(|t| t.id == with).map_or(0, |t| t.group);
+        if let Some(t) = s.tabs.iter_mut().find(|t| t.id == with) {
+            t.pinned = false;
+        }
+        let after = s.tabs.iter().position(|t| t.id == with).and_then(|i| s.tabs[i + 1..].iter().find(|t| t.id != id)).map(|t| t.id);
+        s.place(id, after, false, group);
+        self.select(id, window, cx);
+        if self.tab(id).map_or(true, |t| t.url.is_empty()) {
             self.open_field(Mode::Address, window, cx);
         }
     }
 
-    pub fn split_focus(&mut self, right: bool, cx: &mut Context<Self>) {
-        if self.cur().split.is_some() {
-            self.cur_mut().right = right;
-            self.focus_page(cx);
+    /// One page out of its split; its tab stays open.
+    pub fn take_out(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(si) = self.space_of(id) {
+            for sp in self.spaces[si].splits.iter_mut() {
+                sp.tabs.retain(|t| *t != id);
+            }
+            self.spaces[si].tidy();
+            self.sync_views(cx);
+            self.save_soon(cx);
             cx.notify();
         }
+    }
+
+    /// The split in front taken apart: its tabs stay open.
+    pub fn separate(&mut self, cx: &mut Context<Self>) {
+        let s = self.cur_mut();
+        let front = s.active;
+        s.splits.retain(|sp| !sp.tabs.contains(&front));
+        self.sync_views(cx);
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    /// The next page of the split, or the one before.
+    pub fn split_focus(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sp) = self.cur().split() else { return };
+        let (n, at) = (sp.tabs.len(), sp.tabs.iter().position(|t| *t == self.active()).unwrap_or(0));
+        let id = sp.tabs[(at + if right { 1 } else { n - 1 }) % n];
+        self.select(id, window, cx);
     }
 
     // ---- sleep ----
@@ -1607,8 +1737,7 @@ impl Browser {
         let live: Vec<u64> = self
             .spaces
             .iter()
-            .flat_map(|s| [Some(s.active), s.split.map(|p| p.0), s.split.map(|p| p.1)])
-            .flatten()
+            .flat_map(|s| s.shown())
             .collect();
         let floating = self.floating.as_ref().map(|f| f.0);
         let keep = self.settings.keep_awake;
@@ -1646,6 +1775,9 @@ impl Browser {
                     self.close_panel(cx)
                 } else if self.find_open {
                     self.close_find(cx)
+                } else if self.editing.is_some() {
+                    self.stop_editing(cx);
+                    self.focus_page(cx)
                 } else if self.renaming.is_some() {
                     self.finish_rename(cx)
                 } else if self.exts.popup.is_some() {
@@ -1706,8 +1838,8 @@ impl Browser {
             ZoomOut => web::zoom(self, -0.1, cx),
             ZoomReset => web::zoom(self, 0.0, cx),
             Split => self.split(window, cx),
-            SplitLeft => self.split_focus(false, cx),
-            SplitRight => self.split_focus(true, cx),
+            SplitLeft => self.split_focus(false, window, cx),
+            SplitRight => self.split_focus(true, window, cx),
             DuskHere => web::dusk_here(self, cx),
             DuskPause => {
                 self.dusk_paused = !self.dusk_paused;

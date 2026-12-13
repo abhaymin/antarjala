@@ -3,7 +3,7 @@
 // greys are Design.swift's light/dark pairs.
 
 use crate::address::{self, Kind};
-use crate::browser::{Browser, Dragged, Drop, Group, MenuFor, Mode, Tab, GROUP_COLOURS};
+use crate::browser::{Browser, Split, Dragged, Drop, Group, MenuFor, Mode, Tab, GROUP_COLOURS};
 use std::rc::Rc;
 use crate::keys;
 use crate::store;
@@ -32,6 +32,8 @@ pub struct Pal {
     pub ink: Hsla,
     pub muted: Hsla,
     pub faint: Hsla,
+    /// A switch that is off: told from the card it sits on at 3 to 1.
+    pub off: Hsla,
     pub hairline: Hsla,
     pub wash: Hsla,
     pub hover: Hsla,
@@ -50,6 +52,7 @@ pub fn pal(dark: bool) -> Pal {
         ink: pick(0.09, 0.93),
         muted: pick(0.43, 0.58),
         faint: pick(0.83, 0.32),
+        off: pick(0.55, 0.46),
         hairline: pick(0.91, 0.20),
         wash: pick(0.937, 0.175),
         hover: pick(0.965, 0.15),
@@ -101,7 +104,8 @@ impl Render for Browser {
             self.refocus = false;
             window.focus(&self.focus, cx);
         }
-        if self.settings.glass {
+        self.glassy = self.settings.glass && crate::see_through(window);
+        if self.glassy {
             let region = crate::glass_region(window);
             if self.glass_box != Some(region) {
                 crate::native::blur(window, Some(region));
@@ -129,10 +133,17 @@ impl Render for Browser {
             .font_family(FONT)
             .text_size(px(13.))
             .text_color(p.ink)
-            .when(!self.settings.glass, |d| d.bg(if carded && !behind { p.frame } else { p.ground }))
+            .when(!self.glassy, |d| d.bg(if carded && !behind { p.frame } else { p.ground }))
             .capture_key_down(cx.listener(Self::key))
-            .on_mouse_move(cx.listener(Self::drag_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(|b, _, _, cx| b.drag_end(cx)))
+            // An edge being dragged follows the pointer over pages too, which keep their moves
+            // from the elements under them: so these are heard from the window itself.
+            .when(self.dragging.is_some(), |d| {
+                let (moved, done) = (cx.listener(Self::drag_move), cx.listener(|b, _: &MouseUpEvent, _, cx| b.drag_end(cx)));
+                d.child(canvas(|_, _, _| {}, move |_, _, window, _| {
+                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, w, cx| if phase == DispatchPhase::Capture { moved(ev, w, cx) });
+                    window.on_mouse_event(move |ev: &MouseUpEvent, phase, w, cx| if phase == DispatchPhase::Capture { done(ev, w, cx) });
+                }))
+            })
             .when(behind, |d| d.child(div().absolute().top_0().left_0().size_full().child(self.wall(&p))))
             .child(
                 div()
@@ -289,16 +300,17 @@ impl Browser {
     }
 }
 
-/// What a dragged tab looks like under the pointer.
-struct DragChip(SharedString, Pal);
+/// What a dragged tab looks like: below the pointer and to its right (`2`: where in the row it
+/// was taken hold of), so the row it would join shows.
+struct DragChip(SharedString, Pal, Point<Pixels>);
 
 impl Render for DragChip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = self.1;
-        div()
+        div().pl(self.2.x + px(14.)).pt(self.2.y + px(14.)).child(div()
             .px(px(10.))
             .py(px(5.))
-            .max_w(px(220.))
+            .max_w(px(160.))
             .truncate()
             .rounded(px(9.))
             .bg(p.ground)
@@ -307,8 +319,8 @@ impl Render for DragChip {
             .font_family(FONT)
             .border_1()
             .border_color(p.hairline)
-            .shadow(vec![BoxShadow { color: p.shadow, offset: point(px(0.), px(6.)), blur_radius: px(18.), spread_radius: px(0.), inset: false }])
-            .child(self.0.clone())
+            .shadow(vec![BoxShadow { color: p.shadow, offset: point(px(0.), px(2.)), blur_radius: px(8.), spread_radius: px(0.), inset: false }])
+            .child(self.0.clone()))
     }
 }
 
@@ -357,12 +369,15 @@ impl Browser {
                 self.settings.side_width = (x as i32).clamp(176, 440);
                 cx.notify();
             }
-            Some("split") => {
-                let in_flow = self.settings.layout != "top" && !self.settings.folded && !self.settings.side_hides;
-                let side = if in_flow { self.settings.side_width as f32 } else { 0. };
-                let left = if self.settings.side_position == "right" { 0. } else { side };
-                let width = f32::from(window.viewport_size().width) - side;
-                self.cur_mut().ratio = ((f32::from(ev.position.x) - left) / width).clamp(0.15, 0.85);
+            Some(line @ ("split-x" | "split-y")) => {
+                let at = self.stage_at.get();
+                let x = f32::from(ev.position.x - at.left()) / f32::from(at.size.width).max(1.);
+                let y = f32::from(ev.position.y - at.top()) / f32::from(at.size.height).max(1.);
+                let s = self.cur_mut();
+                let front = s.active;
+                if let Some(sp) = s.splits.iter_mut().find(|sp| sp.tabs.contains(&front)) {
+                    if line == "split-x" { sp.x = x.clamp(0.15, 0.85) } else { sp.y = y.clamp(0.15, 0.85) }
+                }
                 cx.notify();
             }
             _ => {}
@@ -383,7 +398,7 @@ impl Browser {
         s.wall_behind
             && !s.glass
             && s.wall != "none"
-            && self.cur().split.is_none()
+            && self.cur().split().is_none()
             && self.tab(self.cur().active).map_or(true, |t| t.url.is_empty())
     }
 
@@ -399,7 +414,7 @@ impl Browser {
     fn chrome_ground(&self, p: &Pal, over: bool) -> (Hsla, Option<Hsla>) {
         if over {
             (p.ground, None)
-        } else if self.settings.glass {
+        } else if self.glassy {
             let (frost, tint) = glass_ground(p, self.dark(), self.settings.glass_clear);
             (frost, Some(tint))
         } else if self.wall_behind() {
@@ -418,7 +433,7 @@ impl Browser {
         let pins: Vec<&Tab> = s.tabs.iter().filter(|t| t.pinned).collect();
         let (ground, tint) = self.chrome_ground(p, over);
         let right = self.settings.side_position == "right";
-        let p = &if self.settings.glass && !over { on_glass(*p, self.dark()) } else { *p };
+        let p = &if self.glassy && !over { on_glass(*p, self.dark()) } else { *p };
         let dragging = cx.has_active_drag();
         let pal = *p;
         let mut rows: Vec<AnyElement> = vec![];
@@ -451,6 +466,33 @@ impl Browser {
             .when(over, |d| d.shadow(vec![BoxShadow { color: p.shadow, offset: point(px(0.), px(0.)), blur_radius: px(32.), spread_radius: px(0.), inset: false }]))
             .when_some(tint, |d, tint| d.child(div().absolute().top_0().left_0().size_full().bg(tint)))
             .child(self.lights(px(52.), Some(p), cx))
+            // With no pins yet, the place to make one takes the buttons' room while a tab is
+            // carried: the rows stay where they are under the pointer.
+            .when(pins.is_empty() && dragging, |d| {
+                d.child(
+                    div()
+                        .id("pin-here")
+                        .absolute()
+                        .top(px(8.))
+                        .left(px(10.))
+                        .right(px(10.))
+                        .h(px(36.))
+                        .rounded(px(9.))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(p.muted)
+                        .bg(pal.ground)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child(probe("pin-here"))
+                        .drag_over::<Dragged>(move |st, _, _, _| st.border_color(pal.ink).text_color(pal.ink))
+                        .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Pins, cx)))
+                        .child("Drop here to pin"),
+                )
+            })
             .child(
                 div()
                     .id("pins")
@@ -458,27 +500,8 @@ impl Browser {
                     .flex_wrap()
                     .gap(px(4.))
                     .px(px(10.))
-                    .when(!pins.is_empty() || dragging, |d| d.pb(px(10.)))
+                    .when(!pins.is_empty(), |d| d.pb(px(10.)))
                     .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Pins, cx)))
-                    .when(pins.is_empty() && dragging, |d| {
-                        d.child(
-                            div()
-                                .id("pin-here")
-                                .w_full()
-                                .h(px(34.))
-                                .rounded(px(9.))
-                                .border_1()
-                                .border_dashed()
-                                .border_color(p.faint)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(12.))
-                                .text_color(p.muted)
-                                .drag_over::<Dragged>(move |st, _, _, _| st.bg(pal.wash))
-                                .child("Drop here to pin"),
-                        )
-                    })
                     .children(pins.iter().map(|t| {
                         let (id, live) = (t.id, shown.contains(&t.id));
                         let name: SharedString = t.name().into();
@@ -498,7 +521,7 @@ impl Browser {
                             .font_weight(FontWeight::MEDIUM)
                             .hover(|st| st.bg(p.wash))
                             .child(mark(t.icon.clone(), &address::letter(&t.title, &t.url), 18., p, false))
-                            .on_drag(Dragged(id), move |_, _, _, cx| cx.new(|_| DragChip(name.clone(), pal)))
+                            .on_drag(Dragged(id), move |_, at, _, cx| cx.new(|_| DragChip(name.clone(), pal, at)))
                             .drag_over::<Dragged>(move |st, _, _, _| st.border_2().border_color(pal.muted))
                             .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Before(id), cx)))
                             .on_click(cx.listener(move |b, _, w, cx| b.select(id, w, cx)))
@@ -532,11 +555,12 @@ impl Browser {
                                 .flex()
                                 .flex_none()
                                 .items_center()
-                                .gap(px(10.))
-                                .text_color(p.faint)
-                                .hover(|st| st.bg(p.hover).text_color(p.muted))
+                                // The plus in a mark's room, so the words line up with the titles.
+                                .gap(px(8.))
+                                .text_color(p.muted)
+                                .hover(|st| st.bg(p.hover).text_color(p.ink))
                                 .drag_over::<Dragged>(move |st, _, _, _| st.bg(pal.wash))
-                                .child(icon("plus", 12.))
+                                .child(div().size(px(16.)).flex().flex_none().items_center().justify_center().child(icon("plus", 12.)))
                                 .child("New tab")
                                 .on_click(cx.listener(|b, _, w, cx| b.new_tab_and_field(false, w, cx))),
                         )
@@ -619,9 +643,26 @@ impl Browser {
                         .when(right, |d| d.left(px(-3.)))
                         .w(px(6.))
                         .cursor_col_resize()
-                        .on_mouse_down(MouseButton::Left, cx.listener(|b, _, _, _| b.dragging = Some("side"))),
+                        .on_mouse_down(MouseButton::Left, cx.listener(|b, _, _, cx| { b.dragging = Some("side"); cx.notify() })),
                 )
             })
+    }
+
+    /// The address of the tab in front, typed over in the tab itself.
+    fn address_editor(&self, p: &Pal) -> AnyElement {
+        div()
+            .flex_1()
+            .min_w_0()
+            .relative()
+            .child(probe("tab-address"))
+            // A box under the text says it can be typed in; the text stays where the title was.
+            .ml(px(-5.))
+            .px(px(5.))
+            .rounded(px(5.))
+            .bg(p.ground)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(Input::new(&self.edit).appearance(false).small().px_0().text_size(px(13.)))
+            .into_any_element()
     }
 
     /// One tab's row: its mark, its title, and × on hover; dragged to move it.
@@ -645,7 +686,8 @@ impl Browser {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .when(live, |d| d.bg(p.wash).overflow_hidden())
+            // Of a split's tabs, all on screen, the one in use is the darker.
+            .when(live, |d| d.bg(if id == self.active() { p.wash } else { p.hover }).overflow_hidden())
             .when(!live, |d| d.hover(|st| st.bg(p.hover)))
             // How far down its page you are: a faint fill of ink from the left, under the row's text.
             .when(live && self.settings.shows_reading && t.read > 0., |d| {
@@ -657,7 +699,12 @@ impl Browser {
             } else {
                 mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live)
             })
-            .child(div().flex_1().min_w_0().truncate().when(t.private, |d| d.italic()).child(t.name()))
+            .child(if self.editing == Some(id) {
+                self.address_editor(p)
+            } else {
+                div().flex_1().min_w_0().truncate().when(t.private, |d| d.italic()).child(t.name()).into_any_element()
+            })
+            .when(self.cur().split_of(id).is_some(), |d| d.child(div().flex_none().text_color(p.muted).child(icon("split", 12.))))
             .child(
                 div()
                     .id(("x", id))
@@ -675,10 +722,9 @@ impl Browser {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |b, _, w, cx| b.close(id, w, cx))),
             )
-            .on_drag(Dragged(id), move |_, _, _, cx| cx.new(|_| DragChip(name.clone(), pal)))
-            .drag_over::<Dragged>(move |st, _, _, _| st.border_t_2().border_color(pal.muted))
-            .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Before(id), cx)))
-            .on_click(cx.listener(move |b, _, w, cx| b.select(id, w, cx)))
+            .on_drag(Dragged(id), move |_, at, _, cx| cx.new(|_| DragChip(name.clone(), pal, at)))
+            .when(cx.has_active_drag(), |d| d.children(self.drop_zones(id, false, p, cx)))
+            .on_click(cx.listener(move |b, _, w, cx| b.tab_clicked(id, w, cx)))
             .on_mouse_down(MouseButton::Middle, cx.listener(move |b, _, w, cx| b.close(id, w, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
                 b.menu = Some((MenuFor::Tab(id), ev.position));
@@ -797,7 +843,7 @@ impl Browser {
 
     fn strip(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown();
-        let glass = self.settings.glass;
+        let glass = self.glassy;
         let (ground, tint) = self.chrome_ground(p, false);
         let ground = if glass || self.wall_behind() { ground } else { p.frame };
         let p = &if glass { on_glass(*p, self.dark()) } else { *p };
@@ -819,7 +865,7 @@ impl Browser {
             .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::End, cx)))
             .child(self.lights(px(40.), None, cx))
             .children(tabs.iter().map(|t| {
-                let (id, live) = (t.id, shown.contains(&t.id));
+                let (id, live, pinned) = (t.id, shown.contains(&t.id), t.pinned);
                 let name: SharedString = t.name().into();
                 let bar = self.cur().group(t.group).filter(|g| g.colour != 0).map(|g| rgb(GROUP_COLOURS[g.colour].0));
                 div()
@@ -827,9 +873,13 @@ impl Browser {
                     .h(px(28.))
                     .when(!t.pinned, |d| d.w(px(186.)))
                     .when_some(bar, |d, c| d.border_b_2().border_color(c))
-                    .on_drag(Dragged(id), move |_, _, _, cx| cx.new(|_| DragChip(name.clone(), pal)))
-                    .drag_over::<Dragged>(move |st, _, _, _| st.border_l_2().border_color(pal.muted))
-                    .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Before(id), cx)))
+                    .on_drag(Dragged(id), move |_, at, _, cx| cx.new(|_| DragChip(name.clone(), pal, at)))
+                    .relative()
+                    .when(pinned, |d| {
+                        d.drag_over::<Dragged>(move |st, _, _, _| st.border_l_2().border_color(pal.muted))
+                            .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Before(id), cx)))
+                    })
+                    .when(!pinned && cx.has_active_drag(), |d| d.children(self.drop_zones(id, true, p, cx)))
                     .px(px(10.))
                     .rounded(px(9.))
                     .flex()
@@ -841,8 +891,8 @@ impl Browser {
                         d.child(div().absolute().top_0().bottom_0().left_0().w(relative(t.read.min(1.))).bg(Hsla { a: 0.055, ..p.ink }))
                     })
                     .child(mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live))
-                    .when(!t.pinned, |d| d.child(div().flex_1().min_w_0().truncate().child(t.name())))
-                    .on_click(cx.listener(move |b, _, w, cx| b.select(id, w, cx)))
+                    .when(!t.pinned, |d| d.child(if self.editing == Some(id) { self.address_editor(p) } else { div().flex_1().min_w_0().truncate().child(t.name()).into_any_element() }))
+                    .on_click(cx.listener(move |b, _, w, cx| if pinned { b.select(id, w, cx) } else { b.tab_clicked(id, w, cx) }))
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |b, _, w, cx| b.close(id, w, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
                         b.menu = Some((MenuFor::Tab(id), ev.position));
@@ -877,28 +927,14 @@ impl Browser {
 
     fn stage(&self, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = self.cur();
-        let page: AnyElement = match s.split {
-            Some((l, r)) => div()
-                .size_full()
-                .flex()
-                .flex_row()
-                .child(div().h_full().w(relative(s.ratio)).child(self.half(l, p, cx)))
-                .child(
-                    div()
-                        .id("split-divider")
-                        .h_full()
-                        .w(px(5.))
-                        .flex_none()
-                        .flex()
-                        .justify_center()
-                        .cursor_col_resize()
-                        .child(div().w(px(1.)).h_full().bg(p.hairline))
-                        .on_mouse_down(MouseButton::Left, cx.listener(|b, _, _, _| b.dragging = Some("split"))),
-                )
-                .child(div().h_full().flex_1().child(self.half(r, p, cx)))
-                .into_any_element(),
-            None => self.half(s.active, p, cx),
-        };
+        let split = s.split();
+        let gap = if split.is_none() { 0. } else if self.carded() { 8. } else { 5. };
+        let panes: Vec<AnyElement> = self.shown().into_iter().enumerate().map(|(i, id)| self.pane(id, i, split, gap, p, cx)).collect();
+        let lines: Vec<AnyElement> = split.map_or(vec![], |sp| self.split_lines(sp, gap, p, cx));
+        // What floats over a page stands over the one in use.
+        let here = split.map_or((0., 0., 1., 1.), |sp| sp.place(sp.tabs.iter().position(|t| *t == s.active).unwrap_or(0)));
+        let over = |at: (f32, f32, f32, f32)| div().absolute().left(relative(at.0)).top(relative(at.1)).w(relative(at.2)).h(relative(at.3));
+        let stage_at = self.stage_at.clone();
         let peek = self.peek.as_ref().and_then(|pk| pk.tab.view.clone());
         div()
             .id("stage")
@@ -906,25 +942,9 @@ impl Browser {
             .min_h_0()
             .w_full()
             .relative()
-            .when(!self.wall_behind(), |d| {
-                // Behind a page, its own ground, so the card's corners match it.
-                let own = s.split.is_none().then(|| self.tab(s.active).filter(|t| t.view.is_some()).and_then(|t| t.bg)).flatten();
-                d.bg(own.map_or(p.ground, Hsla::from))
-            })
-            .when(self.carded(), |d| {
-                let edge = if self.dark() { hsla(0., 0., 1., 0.08) } else { hsla(0., 0., 0., 0.08) };
-                d.rounded(px(10.)).border_1().border_color(edge).shadow(vec![BoxShadow {
-                    color: hsla(0., 0., 0., if self.dark() { 0.35 } else { 0.07 }),
-                    offset: point(px(0.), px(1.)),
-                    blur_radius: px(6.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-            })
-            .child(page)
-            // A web page can't be clipped to the card's corners, so four small pieces of
-            // the frame are laid over them. Not on glass, where the frame isn't one colour.
-            .when(self.carded() && !self.settings.glass && !self.wall_behind(), |d| d.children(corners(p.frame)))
+            .child(canvas(move |b, _, _| stage_at.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+            .children(panes)
+            .children(lines)
             // The peek's page lies over this one's (a native page over a native page);
             // its bar is an overlay, drawn above both.
             .when_some(peek, |d, v| {
@@ -956,11 +976,130 @@ impl Browser {
                     .child(v);
                 d.child(frame)
             })
-            .when(self.field_open, |d| d.child(deferred(self.field_card(p, cx)).with_priority(1)))
+            .when(self.field_open, |d| d.child(deferred(over(here).child(self.field_card(p, cx))).with_priority(1)))
             .when(self.panel.is_some(), |d| d.child(deferred(self.panel_card(p, window, cx)).with_priority(1)))
-            .when(self.find_open, |d| d.child(deferred(self.find_bar(p, cx)).with_priority(1)))
+            .when(self.find_open, |d| d.child(deferred(over(here).child(self.find_bar(p, cx))).with_priority(1)))
             .when(self.offer.is_some(), |d| d.child(deferred(self.offer_bar(p, cx)).with_priority(2)))
             .when(self.menu.is_some(), |d| d.child(deferred(self.menu_card(p, cx)).with_priority(3)))
+    }
+
+    /// One page of the stage, a card of its own when pages are cards: its edge and its shadow.
+    /// In a split the one in use has a lagoon edge.
+    fn pane(&self, id: u64, i: usize, split: Option<&Split>, gap: f32, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let (x, y, w, h) = split.map_or((0., 0., 1., 1.), |s| s.place(i));
+        let (carded, dark) = (self.carded(), self.dark());
+        let ink = |a| if dark { hsla(0., 0., 1., a) } else { hsla(0., 0., 0., a) };
+        // Lagoon for the one in use: grey would be lost on a light page in dark mode.
+        let edge = if split.is_some() && id == self.active() { rgb(LAGOON).into() } else { ink(0.14) };
+        // Behind a page, its own ground, so nothing else flashes before it draws.
+        let own = self.tab(id).filter(|t| t.view.is_some()).and_then(|t| t.bg).map_or(p.ground, Hsla::from);
+        let half = px(gap / 2.);
+        div()
+            .absolute()
+            .left(relative(x))
+            .top(relative(y))
+            .w(relative(w))
+            .h(relative(h))
+            .when(x > 0., |d| d.pl(half))
+            .when(x + w < 0.999, |d| d.pr(half))
+            .when(y > 0., |d| d.pt(half))
+            .when(y + h < 0.999, |d| d.pb(half))
+            .child(
+                div()
+                    .id(("pane", id))
+                    .relative()
+                    .child(probe(format!("pane {}", i + 1)))
+                    .size_full()
+                    .when(!self.wall_behind(), |d| d.bg(own))
+                    .when(carded || split.is_some(), |d| d.border_1().border_color(edge))
+                    .when(carded, |d| {
+                        d.rounded(px(10.)).shadow(vec![BoxShadow {
+                            color: hsla(0., 0., 0., if dark { 0.35 } else { 0.07 }),
+                            offset: point(px(0.), px(1.)),
+                            blur_radius: px(6.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }])
+                    })
+                    .when(split.is_some(), |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |b, _, w, cx| if b.active() != id { b.select(id, w, cx) })))
+                    .child(self.half(id, p, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// Between the pages of a split: room to take hold of, with a grip, to share the space out anew.
+    fn split_lines(&self, s: &Split, gap: f32, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // The grip is in the middle of the line, or of its first part when the other line crosses it.
+        let four = s.tabs.len() == 4;
+        let line = |name: &'static str, across: bool| {
+            let grip = div().rounded_full().bg(p.faint).group_hover(name, |st| st.bg(p.muted));
+            div()
+                .id(name)
+                .group(name)
+                .absolute()
+                .child(probe(name))
+                .map(|d| if across { d.h(px(gap)).cursor_row_resize() } else { d.w(px(gap)).cursor_col_resize() })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .map(|d| if across { d.h_full().w(relative(if four { s.x } else { 1. })) } else { d.w_full().h(relative(if four { s.y } else { 1. })) })
+                        .child(if across { grip.w(px(28.)).h(px(3.)) } else { grip.w(px(3.)).h(px(28.)) }),
+                )
+        };
+        let half = px(-gap / 2.);
+        let mut out = vec![line("split-x", false)
+            .left(relative(s.x))
+            .ml(half)
+            .top_0()
+            .h_full()
+            .on_mouse_down(MouseButton::Left, cx.listener(|b, _, _, cx| { b.dragging = Some("split-x"); cx.notify() }))
+            .into_any_element()];
+        if s.tabs.len() > 2 {
+            let from = if s.tabs.len() == 3 { s.x } else { 0. };
+            out.push(
+                line("split-y", true)
+                    .top(relative(s.y))
+                    .mt(half)
+                    .left(relative(from))
+                    .w(relative(1. - from))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|b, _, _, cx| { b.dragging = Some("split-y"); cx.notify() }))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    /// While a tab is carried, where it can be let go on another: near an edge it moves there,
+    /// on the middle the two are shown together.
+    fn drop_zones(&self, id: u64, across: bool, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let pal = *p;
+        let name = SharedString::from(format!("merge{id}"));
+        let (edge, out) = if across { (px(44.), px(-44.)) } else { (px(8.), px(-8.)) };
+        let side = |far: bool| {
+            let d = div().id((if far { "after" } else { "before" }, id)).absolute();
+            let d = if across { d.top_0().bottom_0().w(edge) } else { d.left_0().right_0().h(edge) };
+            match (across, far) {
+                (true, false) => d.left_0().drag_over::<Dragged>(move |st, _, _, _| st.border_l_2().border_color(pal.muted)),
+                (true, true) => d.right_0().drag_over::<Dragged>(move |st, _, _, _| st.border_r_2().border_color(pal.muted)),
+                (false, false) => d.top_0().drag_over::<Dragged>(move |st, _, _, _| st.border_t_2().border_color(pal.muted)),
+                (false, true) => d.bottom_0().drag_over::<Dragged>(move |st, _, _, _| st.border_b_2().border_color(pal.muted)),
+            }
+        };
+        let middle = div().id(("merge", id)).group(name.clone()).absolute();
+        let middle = if across { middle.top_0().bottom_0().left(edge).right(edge) } else { middle.left_0().right_0().top(edge).bottom(edge) };
+        // `group`: GPUI styles a drag over an element only if it has a hitbox, and a group gives it one.
+        let mark = div().absolute().rounded(px(9.)).group("mark");
+        let mark = if across { mark.top_0().bottom_0().left(out).right(out) } else { mark.left_0().right_0().top(out).bottom(out) };
+        vec![
+            middle
+                .child(mark.group_drag_over::<Dragged>(name, move |st| st.bg(pal.wash).border_2().border_color(pal.muted)))
+                .on_drop(cx.listener(move |b, d: &Dragged, w, cx| b.merge(d.0, id, w, cx)))
+                .into_any_element(),
+            side(false).on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Before(id), cx))).into_any_element(),
+            side(true).on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::After(id), cx))).into_any_element(),
+        ]
     }
 
     /// One tab's half of the stage: its page, or the background (and the Home tiles) when it has none.
@@ -970,7 +1109,20 @@ impl Browser {
         }
         let floating = self.floating.as_ref().map(|f| f.0) == Some(id);
         match self.view(id) {
-            Some(v) if !floating => v.into_any_element(),
+            Some(v) if !floating => {
+                // The page's own window is cut to the card's inside corners, so the card's edge
+                // and what is behind it show round them, on glass too.
+                let r = if self.carded() { 9. } else { 0. };
+                let handle = self.tab(id).and_then(|t| t.handle.clone());
+                div()
+                    .relative()
+                    .size_full()
+                    .child(v)
+                    .when_some(handle, |d, h| {
+                        d.child(canvas(|_, _, _| {}, move |b, _, w, _| crate::native::round(&h, w, b.size, r)).absolute().top_0().left_0().size_full())
+                    })
+                    .into_any_element()
+            }
             _ => {
                 let blank = self.tab(id).map_or(true, |t| t.url.is_empty());
                 let ground = if self.wall_behind() { div().size_full() } else { self.wall(p) };
@@ -1041,7 +1193,7 @@ impl Browser {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |b, _, _, cx| b.remove_tile(&gone, cx))),
                     )
-                    .on_drag(DraggedTile(url.clone()), move |_, _, _, cx| cx.new(|_| DragChip(label.clone(), pal)))
+                    .on_drag(DraggedTile(url.clone()), move |_, at, _, cx| cx.new(|_| DragChip(label.clone(), pal, at)))
                     .drag_over::<DraggedTile>(move |st, _, _, _| st.border_color(pal.muted))
                     .on_drop(cx.listener(move |b, d: &DraggedTile, _, cx| b.move_tile(&d.0, &here, cx)))
                     .on_click(cx.listener(move |b, _, w, cx| {
@@ -1105,8 +1257,8 @@ impl Browser {
             .p(px(8.))
             .shadow(vec![BoxShadow {
                 color: p.shadow,
-                offset: point(px(0.), px(16.)),
-                blur_radius: px(48.),
+                offset: point(px(0.), px(6.)),
+                blur_radius: px(20.),
                 spread_radius: px(0.),
                 inset: false,
             }])
@@ -1117,20 +1269,14 @@ impl Browser {
         let on_page = self.mode == Mode::Address && !url.is_empty() && self.typed == address::editable(&url);
         let engine = address::engine_name(&self.settings.engine, &self.settings.custom_engine);
         let words = self.typed.trim().to_string();
-        // In Split View the field sits over the half it types into, not across both.
-        let s = self.cur();
-        let half = s.split.map(|(l, _)| (s.active_half() == l, s.ratio));
         div()
             .absolute()
             .top(px(96.))
             .flex()
             .justify_center()
             .px(px(16.))
-            .map(|d| match half {
-                Some((true, r)) => d.left_0().w(relative(r)),
-                Some((false, r)) => d.right_0().w(relative(1. - r)),
-                None => d.left_0().right_0(),
-            })
+            .left_0()
+            .right_0()
             .child(
             self.card(p)
                 .id("field")
@@ -1301,6 +1447,7 @@ impl Browser {
                 let translated = t.original.is_some();
                 let url = t.url.clone();
                 let title = t.title.clone();
+                let settings = url == crate::browser::SETTINGS_URL;
                 items.push((if pinned { "Unpin" } else { "Pin" }.into(), act(Rc::new(move |b, _, cx| b.toggle_pin(id, cx)))));
                 if grouped {
                     items.push(("Remove from Group".into(), act(Rc::new(move |b, _, cx| b.remove_from_group(id, cx)))));
@@ -1315,9 +1462,19 @@ impl Browser {
                 if web && !private && !self.tiles().iter().any(|b| b.url == url) {
                     items.push(("Add to Home Tiles".into(), act(Rc::new(move |b, _, cx| b.add_tile(&url, &title, cx)))));
                 }
+                // The mouse isn't the only way into a split and out of it.
+                let front = self.active();
+                if self.cur().split_of(id).is_some() {
+                    items.push(("Take Out of Split".into(), act(Rc::new(move |b, _, cx| b.take_out(id, cx)))));
+                } else if id != front && !pinned && !settings {
+                    items.push(("Show Beside This Page".into(), act(Rc::new(move |b, w, cx| b.merge(id, front, w, cx)))));
+                }
                 items.push(("Duplicate".into(), act(Rc::new(move |b, w, cx| b.duplicate(id, w, cx)))));
                 items.push(("Copy Address".into(), act(Rc::new(move |b, _, cx| b.copy_address(id, cx)))));
                 items.push(("Bookmark".into(), act(Rc::new(move |b, _, cx| b.toggle_bookmark(id, cx)))));
+                if web {
+                    items.push(("Inspect Page".into(), act(Rc::new(move |b, _, _| crate::web::inspect(b, id)))));
+                }
                 items.push(("Close Other Tabs".into(), act(Rc::new(move |b, w, cx| b.close_others(id, w, cx)))));
                 items.push(("Close".into(), act(Rc::new(move |b, w, cx| b.close(id, w, cx)))));
             }
@@ -1668,7 +1825,7 @@ impl Browser {
                         crate::ext::message(b, crate::ext::Ctx::Popup(id4.clone()), &packet, w, cx);
                     }).into_any_element());
                 }
-                buttons.push(button(("ext-remove", i), "Remove", p, cx, move |b, _, cx| crate::ext::remove(b, &id5, true, cx)).into_any_element());
+                buttons.push(button(("ext-remove", i), "Remove", p, cx, move |b, _, cx| ask_remove(b, &id5, cx)).into_any_element());
                 let title = format!("{}  {}", e.info.name, e.info.version);
                 let sub = format!("From {from}{}", if on { "" } else { " · off" });
                 div()
@@ -1741,6 +1898,7 @@ impl Browser {
             .flex_none()
             .h_full()
             .bg(p.frame)
+            .when(self.carded(), |d| d.rounded_l(px(9.)))
             .border_r_1()
             .border_color(p.hairline)
             .px(px(10.))
@@ -1768,8 +1926,7 @@ impl Browser {
             )
             .children(SECTIONS.iter().map(|&(id, name, glyph, gap)| {
                 let on = find.is_empty() && id == section;
-                div()
-                    .id(SharedString::from(format!("section-{id}")))
+                keyed(div().id(SharedString::from(format!("section-{id}"))), p)
                     .relative()
                     .child(probe(format!("section {id}")))
                     .when(gap, |d| d.mt(px(8.)))
@@ -1922,7 +2079,6 @@ impl Browser {
         add("tabs", "Tabs", "Hide the New tab row", "Open a new tab with the keyboard or the plus instead", false, toggle("set-newtab", s.hide_new_tab_row, p, cx, |b, _, _| b.settings.hide_new_tab_row = !b.settings.hide_new_tab_row));
         add("tabs", "Tabs", "Site tiles on a new tab", "The sites in the Home folder of your bookmarks", false, toggle("set-tiles", s.tiles, p, cx, |b, _, _| b.settings.tiles = !b.settings.tiles));
         add("tabs", "Tabs", "Show how far you've read", "The tab in front fills as you scroll down its page", false, toggle("set-reading", s.shows_reading, p, cx, |b, _, _| b.settings.shows_reading = !b.settings.shows_reading));
-        add("tabs", "Tabs", "Split View", &format!("Two pages side by side ({})", shortcut("⌥⌘N", "Ctrl+Alt+N")), false, toggle("set-split", s.split_view, p, cx, |b, _, _| b.settings.split_view = !b.settings.split_view));
 
         // Browsing
         let sleeps = [("15", "15 min"), ("30", "30 min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), b.to_string()));
@@ -2012,15 +2168,14 @@ impl Browser {
                 }).into_any_element());
             }
             controls.push(button(("ext-pin", i), if e.info.pinned { "Unpin" } else { "Pin" }, p, cx, move |b, _, cx| crate::ext::set_pinned(b, &id2, cx)).into_any_element());
-            controls.push(button(("ext-remove", i), "Remove", p, cx, move |b, _, cx| crate::ext::remove(b, &id5, true, cx)).into_any_element());
-            let sw = div()
-                .id(("ext-on", i))
+            controls.push(button(("ext-remove", i), "Remove", p, cx, move |b, _, cx| ask_remove(b, &id5, cx)).into_any_element());
+            let sw = keyed(div().id(("ext-on", i)), p)
                 .w(px(34.))
                 .h(px(20.))
                 .p(px(2.))
                 .rounded_full()
                 .cursor_pointer()
-                .bg(if on { p.ink } else { p.faint })
+                .bg(if on { p.ink } else { p.off })
                 .hover(|st| st.opacity(0.85))
                 .flex()
                 .when(on, |d| d.justify_end())
@@ -2064,8 +2219,8 @@ impl Browser {
 // ---- small pieces ----
 
 /// A tab's mark: its icon, or its letter in a small square.
-fn mark(icon: Option<std::sync::Arc<Image>>, letter: &str, size: f32, p: &Pal, live: bool) -> AnyElement {
-    match icon {
+fn mark(picture: Option<std::sync::Arc<Image>>, letter: &str, size: f32, p: &Pal, live: bool) -> AnyElement {
+    match picture {
         Some(i) => img(i).size(px(size)).flex_none().into_any_element(),
         None if size > 16. => div().child(letter.to_string()).into_any_element(),
         None => div()
@@ -2079,7 +2234,8 @@ fn mark(icon: Option<std::sync::Arc<Image>>, letter: &str, size: f32, p: &Pal, l
             .flex()
             .items_center()
             .justify_center()
-            .child(letter.to_string())
+            // A blank tab has no site to stand for.
+            .child(if letter.is_empty() { icon("search", 11.).into_any_element() } else { letter.to_string().into_any_element() })
             .into_any_element(),
     }
 }
@@ -2130,6 +2286,20 @@ fn list_row(
         .into_any_element()
 }
 
+/// Reached with Tab, worked with Enter or Space, and ringed only while the keyboard is in use.
+fn keyed(d: Stateful<Div>, p: &Pal) -> Stateful<Div> {
+    let (ink, gap) = (p.ink, p.ground);
+    let ring = |color, spread| BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(spread), inset: false };
+    d.tab_index(0).focus_visible(move |st| st.shadow(vec![ring(ink, 4.), ring(gap, 2.)]))
+}
+
+/// Removing an extension takes what it stored with it, so it is asked first.
+fn ask_remove(b: &mut Browser, id: &str, cx: &mut Context<Browser>) {
+    let Some(name) = b.exts.get(id).map(|e| e.info.name.clone()) else { return };
+    let id = id.to_string();
+    b.offer(&format!("Remove {name} and everything it has stored?"), Some(("Remove", Rc::new(move |b, _, cx| crate::ext::remove(b, &id, true, cx)))), cx);
+}
+
 fn button(
     id: impl Into<ElementId>,
     label: &str,
@@ -2137,8 +2307,7 @@ fn button(
     cx: &mut Context<Browser>,
     act: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
+    keyed(div().id(id), p)
         .flex_none()
         .px(px(10.))
         .py(px(3.))
@@ -2147,6 +2316,8 @@ fn button(
         .bg(p.wash)
         .text_size(px(12.))
         .hover(|st| st.bg(p.faint))
+        .relative()
+        .child(probe(format!("button {label}")))
         .child(label.to_string())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |b, _, w, cx| {
@@ -2178,11 +2349,15 @@ fn glyph(
 
 /// The drawn icon set: a 16 px grid, 1.5 px strokes, round caps and joins. Each takes the
 /// colour of the text around it. One mark per door, row and sign, in place of text glyphs.
+/// The palette's one accent: what is selected, and the page in use in a split.
+pub const LAGOON: u32 = 0x7799a5;
+
 pub fn icon(name: &str, size: f32) -> Icon {
     let body = match name {
         "back" => r#"<path d="M10 3.5 5.5 8l4.5 4.5"/>"#,
         "forward" => r#"<path d="M6 3.5 10.5 8 6 12.5"/>"#,
         "reload" => r#"<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5V5h-2.5"/>"#,
+        "split" => r#"<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M8 3v10"/>"#,
         "plus" => r#"<path d="M8 3v10M3 8h10"/>"#,
         "close" => r#"<path d="M4 4l8 8M12 4l-8 8"/>"#,
         "home" => r#"<path d="M2.5 7.5 8 3l5.5 4.5V13h-3.6V9.6H6.1V13H2.5z"/>"#,
@@ -2230,7 +2405,7 @@ fn switch_row(
                 .h(px(18.))
                 .p(px(2.))
                 .rounded_full()
-                .bg(if on { p.ink } else { p.faint })
+                .bg(if on { p.ink } else { p.off })
                 .flex()
                 .when(on, |d| d.justify_end())
                 .child(div().size(px(14.)).rounded_full().bg(p.ground)),
@@ -2249,8 +2424,7 @@ fn toggle(
     cx: &mut Context<Browser>,
     act: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
 ) -> AnyElement {
-    div()
-        .id(id)
+    keyed(div().id(id), p)
         .relative()
         .child(probe(format!("switch {id}")))
         .w(px(34.))
@@ -2258,7 +2432,7 @@ fn toggle(
         .p(px(2.))
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { p.ink } else { p.faint })
+        .bg(if on { p.ink } else { p.off })
         .hover(|st| st.opacity(0.85))
         .flex()
         .when(on, |d| d.justify_end())
@@ -2279,8 +2453,7 @@ fn choices(id: &'static str, options: &[(String, String)], now: &str, p: &Pal, c
         .children(options.iter().enumerate().map(|(i, (value, label))| {
             let on = value == now;
             let value = value.clone();
-            div()
-                .id((id, i))
+            keyed(div().id((id, i)), p)
                 .relative()
                 .child(probe(format!("choice {id} {label}")))
                 .px(px(10.))
@@ -2384,39 +2557,6 @@ fn swatch_row(id: &'static str, items: Vec<(String, &'static str, Hsla, Option<H
                 }))
         }))
         .into_any_element()
-}
-
-/// The card's four corners: each a 9 px piece of the frame's colour with a quarter circle
-/// taken out of it, painted over the page.
-fn corners(frame: Hsla) -> Vec<AnyElement> {
-    let r = px(9.);
-    (0..4)
-        .map(|i| {
-            let (top, left) = (i < 2, i % 2 == 0);
-            let piece = canvas(
-                |_, _, _| {},
-                move |b: Bounds<Pixels>, _, window: &mut Window, _| {
-                    // From the outer corner along one edge, round the quarter circle, and back.
-                    let (cx, sx) = if left { (b.left(), 1.) } else { (b.right(), -1.) };
-                    let (cy, sy) = if top { (b.top(), 1.) } else { (b.bottom(), -1.) };
-                    let (w, k) = (b.size.width, 1. - 0.5523);
-                    let mut path = PathBuilder::fill();
-                    path.move_to(point(cx, cy));
-                    path.line_to(point(cx + w * sx, cy));
-                    path.cubic_bezier_to(point(cx, cy + w * sy), point(cx + w * (sx * k), cy), point(cx, cy + w * (sy * k)));
-                    path.close();
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, frame);
-                    }
-                },
-            )
-            .absolute()
-            .size(r);
-            let piece = if top { piece.top_0() } else { piece.bottom_0() };
-            let piece = if left { piece.left_0() } else { piece.right_0() };
-            deferred(piece).into_any_element()
-        })
-        .collect()
 }
 
 /// The window's edges, for resizing a window that draws its own frame.

@@ -1,0 +1,72 @@
+# Tabs let go on one another are shown together, up to four; every step is a click, a drag or a key.
+type example.com
+press enter
+click newtab
+type example.org
+press enter
+click newtab
+type iana.org
+press enter
+click newtab
+type wikipedia.org
+press enter
+click newtab
+type info.cern.ch
+press enter
+wait 3000
+expect tabs 5
+
+merge row example.org -> row example.com
+expect split 2
+expect url example.org
+wait 1500
+mark two
+merge row iana.org -> row example.com
+expect split 3
+wait 1500
+mark three
+merge row wikipedia.org -> row example.org
+expect split 4
+wait 3000
+mark four
+
+# Four at most.
+merge row info.cern.ch -> row example.com
+expect split 4
+
+# The field sits over the page in use.
+click row example.org
+press mod-l
+expect field open
+expect split 4
+mark field
+press escape
+
+# The lines follow the pointer over the pages.
+drag split-x -> pane 1
+expect lines 0.25 0.5
+drag split-y -> pane 1
+expect lines 0.25 0.15
+mark moved
+
+# Another tab hides the split; a tab of it brings all of it back.
+click row info.cern.ch
+expect split 0
+mark hidden
+click row iana.org
+expect split 4
+
+# Dark.
+set theme "dark"
+wait 1500
+mark dark
+set theme "light"
+
+# Closing one leaves three; the shortcut takes the rest apart, their tabs still open.
+click close iana.org
+expect tabs 4
+expect split 3
+key Split
+expect split 0
+expect tabs 4
+quit

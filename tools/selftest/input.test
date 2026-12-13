@@ -47,6 +47,32 @@ expect tabs 2
 press mod-w
 expect tabs 1
 
+# A page being listened to counts as used, so its tab is never put to sleep.
+# (A js step is judged 8 s after it runs.)
+wait 4000
+js (function(){ var a = document.createElement('audio'); Object.defineProperty(a, 'paused', { value: false }); document.body.appendChild(a); a.dispatchEvent(new Event('timeupdate')); return 'sounding' })() => sounding
+expect used 9
+
+# A click on the tab in front shows its address, selected: typing replaces it, Return goes there.
+click row example.com
+expect part tab-address
+mark tab-address
+type example.org
+press enter
+expect url example.org
+expect nopart tab-address
+# Esc leaves the address as it was, and the title comes back.
+click row example.org
+expect part tab-address
+type nowhere.example
+press escape
+expect nopart tab-address
+expect url example.org
+click row example.org
+type example.com
+press enter
+expect url example.com
+
 # The gear opens Settings as a tab; sections, switches and pictures answer clicks.
 click door
 expect active settings
@@ -67,13 +93,21 @@ mark dark
 click choice theme Light
 expect setting theme "light"
 
+# Tab goes on to the next control and Space works it: from Light to Dark.
+press tab
+mark keyboard
+press space
+expect setting theme "dark"
+click choice theme Light
+expect setting theme "light"
+
 # Finding a setting by typing, then switching it.
 click find-setting
-type split
-expect part switch set-split
+type how far
+expect part switch set-reading
 mark find-setting
-click switch set-split
-expect setting split_view true
+click switch set-reading
+expect setting shows_reading false
 
 # Right-clicking a row opens its menu.
 rclick row settings

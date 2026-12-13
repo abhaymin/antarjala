@@ -31,12 +31,27 @@ use gpui_kit::*;
 /// its own under the browser: the column's glass and the page's ground are Search's.
 pub fn component_theme(dark: bool, cx: &mut App) {
     use gpui_kit::component::{Theme, ThemeMode};
+    // As GTK has it: the caret stops blinking ten seconds after the last key. Each blink draws the
+    // whole window again, which without a GPU is work for the processor on a tab nobody is using.
+    let blink = gpui_kit::component::input::CursorBlink::blinking(std::time::Duration::from_millis(500));
+    Theme::global_mut(cx).cursor_blink = blink.with_idle_timeout(std::time::Duration::from_secs(10));
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
-    Theme::global_mut(cx).tokens.background = transparent_black().into();
+    let theme = Theme::global_mut(cx);
+    theme.tokens.background = transparent_black().into();
+    // Selected text in a box: lagoon, from the palette, as in Jñānadvāra.
+    theme.selection = Hsla { a: if dark { 0.55 } else { 0.4 }, ..rgb(0x7799a5).into() };
+    theme.tokens.selection = theme.selection.into();
+}
+
+/// Whether what is behind the window can show through it. GPUI gives an X11 window the system's
+/// frame, not the one asked for, when nothing composites; there, clear pixels come out black.
+pub fn see_through(window: &Window) -> bool {
+    !cfg!(target_os = "linux") || !matches!(window.window_decorations(), Decorations::Server)
 }
 
 /// Glass on or off: a see-through window (blurred by the OS) under the column.
 pub fn glass(window: &mut Window, on: bool) {
+    let on = on && see_through(window);
     let look = if !on {
         WindowBackgroundAppearance::Opaque
     } else if cfg!(target_os = "linux") {

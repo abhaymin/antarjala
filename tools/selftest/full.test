@@ -67,8 +67,7 @@ wait 4000
 js Promise.race([fetch('https://securepubads.g.doubleclick.net/tag/js/gpt.js', {mode: 'no-cors'}).then(function(){ return 'loaded' }, function(){ return 'blocked' }), new Promise(function(r){ setTimeout(function(){ r('still waiting after 6 s') }, 6000) })]) => blocked
 js fetch('https://en.wikipedia.org/static/favicon/wikipedia.ico', {mode: 'no-cors'}).then(function(){ return 'loaded' }, function(){ return 'blocked' }) => loaded
 
-# Split View (a switch in Settings, off at first): this page beside the other tab.
-set split_view true
+# Split View: this page beside the next tab, or a new one; the shortcut again takes it apart.
 key Split
 wait 2500
 expect split on

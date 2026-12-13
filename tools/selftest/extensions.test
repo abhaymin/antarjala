@@ -16,4 +16,14 @@ mark darkreader
 settings
 section extensions
 mark settings-extensions
+
+# Removing takes the extension's data too, so it asks; Not now keeps it.
+click button remove
+expect offer Remove Dark Reader
+mark ask-remove
+click button not now
+expect ext eimadpbcbfnmbkopoojfekhnkhdbieeh
+click button remove
+accept
+expect noext eimadpbcbfnmbkopoojfekhnkhdbieeh
 quit

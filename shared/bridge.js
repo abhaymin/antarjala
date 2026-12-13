@@ -98,10 +98,29 @@
       return m && m.length >= 3 && (m.length < 4 || +m[3] > 0.5) ? c : null;
     };
     var c = seen(document.body) || seen(document.documentElement);
+    // Darkened by the browser (page.js): what shows is the inverse of what the page says.
+    if (c && document.getElementById('search-dusk'))
+      c = 'rgb(' + c.match(/[\d.]+/g).slice(0, 3).map(function (v) { return 255 - v; }).join(', ') + ')';
     if (c) window.__searchPost('searchPage', { bg: c });
   }
   window.addEventListener('DOMContentLoaded', ground);
   window.addEventListener('load', function () { setTimeout(ground, 300); });
+  // A page repainted later (the desktop turning dark, a dark-mode extension) says so again.
+  if (top) {
+    window.__searchGround = function () { setTimeout(ground, 100); };
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', window.__searchGround);
+    window.addEventListener('load', function () { setTimeout(ground, 2000); });
+  }
+
+  // A page being listened to counts as in use, so its tab never sleeps. Only WebKitGTK says so
+  // itself. ponytail: media in the page only; sound from an element never added to it isn't seen.
+  var heard = 0;
+  document.addEventListener('timeupdate', function (e) {
+    var m = e.target, now = Date.now();
+    if (!m || m.paused || m.muted || !m.volume || now - heard < 20000) return;
+    heard = now;
+    window.__searchPost('searchPage', { heard: true });
+  }, true);
 
   // A press on the page puts away what floats over it (an extension's popup), as in Chrome.
   if (top) document.addEventListener('pointerdown', function () { window.__searchPost('searchDown', {}); }, true);

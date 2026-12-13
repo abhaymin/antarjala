@@ -23,6 +23,8 @@ mod imp {
     use glib::translate::ToGlibPtr;
     use gpui_kit::*;
     use gtk::{gdk, gio, glib, prelude::*};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
     use std::sync::Arc;
     use webkit2gtk::{
         ffi, FaviconDatabaseExt, FindControllerExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
@@ -228,6 +230,23 @@ mod imp {
             s.set_enable_developer_extras(true);
             s.set_enable_smooth_scrolling(true);
             s.set_javascript_can_open_windows_automatically(false);
+        }
+        // The inspector docks inside the page's own widget. GTK runs no layout pass for a window
+        // wry made around a foreign one, so while it is docked the layout is run here (GTK returns
+        // at once when nothing asked for one), and once more when it has gone.
+        if let Some(i) = p.inspector() {
+            use webkit2gtk::WebInspectorExt;
+            let page = p.downgrade();
+            i.connect_attach(move |i| {
+                let (i, page) = (i.clone(), page.clone());
+                gtk::glib::timeout_add_local(std::time::Duration::from_millis(33), move || {
+                    let Some(top) = page.upgrade().and_then(|p| p.toplevel()) else { return gtk::glib::ControlFlow::Break };
+                    let docked = i.is_attached();
+                    top.size_allocate(&top.allocation());
+                    if docked { gtk::glib::ControlFlow::Continue } else { gtk::glib::ControlFlow::Break }
+                });
+                false
+            });
         }
         if let Some(ucm) = p.user_content_manager() {
             sheets(b, &ucm);
@@ -456,6 +475,68 @@ mod imp {
             x11::xlib::XCloseDisplay(d);
         }
     }
+    /// Cuts the page's window to rounded corners (`radius` in logical pixels). GPUI sets this window's shape whenever it or what lies over it moves, as
+    /// the frame ends, so the corners are taken off again after that.
+    pub fn round(h: &gpui_webview::WebViewHandle, window: &mut Window, size: Size<Pixels>, radius: f32) {
+        use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+        use x11rb::protocol::xproto::{ClipOrdering, ConnectionExt as _, Rectangle};
+        extern "C" {
+            fn gdk_x11_window_get_xid(w: *mut gtk::gdk::ffi::GdkWindow) -> std::os::raw::c_ulong;
+        }
+        thread_local! {
+            static X: Option<x11rb::rust_connection::RustConnection> = x11rb::connect(None).ok().map(|c| c.0);
+            /// A page's GTK window, and the child of ours that holds it.
+            static HOLDS: RefCell<HashMap<u32, u32>> = Default::default();
+        }
+        if radius == 0. {
+            return;
+        }
+        let main = match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Xcb(h)) => h.window.get(),
+            Ok(RawWindowHandle::Xlib(h)) => h.window as u32,
+            _ => return,
+        };
+        let Some(gdk) = h.raw().webview().toplevel().and_then(|t| t.window()) else { return };
+        let page = unsafe { gdk_x11_window_get_xid(gdk.as_ptr()) } as u32;
+        let s = window.scale_factor();
+        let (w, t) = ((f32::from(size.width) * s).round() as i16, (f32::from(size.height) * s).round() as i16);
+        let mut cut = vec![];
+        let r = radius * s;
+        for i in 0..4 {
+            for y in 0..r.ceil() as i16 {
+                let dy = r - y as f32 - 0.5;
+                let off = (r - (r * r - dy * dy).max(0.).sqrt()).round() as i16;
+                let (x, y) = (if i == 0 || i == 3 { 0 } else { w - off }, if i < 2 { y } else { t - 1 - y });
+                if off > 0 {
+                    cut.push(Rectangle { x, y, width: off as u16, height: 1 });
+                }
+            }
+        }
+        window.on_next_frame(move |_, _| {
+            X.with(|x| {
+                let Some(x) = x else { return };
+                let known = HOLDS.with(|m| m.borrow().get(&page).copied());
+                let hold = known.or_else(|| {
+                    let mut at = page;
+                    loop {
+                        let up = x.query_tree(at).ok()?.reply().ok()?.parent;
+                        match up {
+                            0 => return None,
+                            up if up == main => break,
+                            up => at = up,
+                        }
+                    }
+                    HOLDS.with(|m| m.borrow_mut().insert(page, at));
+                    Some(at)
+                });
+                if let Some(hold) = hold {
+                    let _ = x.shape_rectangles(SO::SUBTRACT, SK::BOUNDING, ClipOrdering::UNSORTED, hold, 0, 0, &cut);
+                    let _ = x11rb::connection::Connection::flush(x);
+                }
+            });
+        });
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -550,6 +631,21 @@ mod imp {
     }
     /// The Mac blurs a see-through window itself (GPUI's Blurred background).
     pub fn blur(_: &Window, _: Option<[i64; 4]>) {}
+    /// Cuts the page's view to rounded corners.
+    pub fn round(h: &gpui_webview::WebViewHandle, _: &mut Window, _: Size<Pixels>, radius: f32) {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+        let view = h.raw().webview();
+        let r = radius as f64;
+        unsafe {
+            let _: () = msg_send![&*view, setWantsLayer: true];
+            let layer: *mut AnyObject = msg_send![&*view, layer];
+            if !layer.is_null() {
+                let _: () = msg_send![layer, setCornerRadius: r];
+                let _: () = msg_send![layer, setMasksToBounds: r > 0.];
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -661,4 +757,33 @@ mod imp {
     }
     /// Windows blurs a see-through window itself (GPUI's Blurred background).
     pub fn blur(_: &Window, _: Option<[i64; 4]>) {}
+    /// Cuts the page's window to rounded corners (`radius` in logical pixels).
+    pub fn round(h: &gpui_webview::WebViewHandle, window: &mut Window, size: Size<Pixels>, radius: f32) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+        thread_local! {
+            static DONE: RefCell<HashMap<isize, (i32, i32, i32)>> = Default::default();
+        }
+        let s = window.scale_factor();
+        let (w, t) = ((f32::from(size.width) * s).round() as i32, (f32::from(size.height) * s).round() as i32);
+        let r = (radius * s).round() as i32;
+        let mut hwnd = HWND::default();
+        if unsafe { h.raw().controller().ParentWindow(&mut hwnd) }.is_err() {
+            return;
+        }
+        let want = (w, t, r);
+        if DONE.with(|d| d.borrow_mut().insert(hwnd.0 as isize, want)) == Some(want) {
+            return;
+        }
+        unsafe {
+            if r == 0 {
+                SetWindowRgn(hwnd, None, true);
+                return;
+            }
+            // The region's right and bottom edges are left out of it, hence the 1.
+            let shape = CreateRoundRectRgn(0, 0, w + 1, t + 1, 2 * r, 2 * r);
+            // Windows owns the region from here.
+            SetWindowRgn(hwnd, Some(shape), true);
+        }
+    }
 }

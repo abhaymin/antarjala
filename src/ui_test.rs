@@ -47,11 +47,13 @@ fn tabs_are_dragged_onto_rows_pins_and_group_headings(cx: &mut TestAppContext) {
     // The column: lights 52 tall, one row of 33 px pins with 10 below, then 28 px rows 2 apart.
     let (x, pin, first_row) = (px(120.), point(px(26.), px(68.)), 95.);
     let at = |i: f32| point(x, px(first_row + i * 30. + 14.));
+    // A row's near edge, where a tab is let go to move there; on the middle the two are shown together.
+    let edge = |i: f32| point(x, px(first_row + i * 30. + 4.));
     cx.update_window(window, |_, w, cx| w.render_frame(cx)).unwrap();
     assert_eq!(column(&b, cx), vec![row("P", true, false), row("A", false, false), row("B", false, false), row("C", false, false), row("", false, false)]);
 
     // C let go on A: before it.
-    cx.update_window(window, |_, w, cx| w.drag(at(2.), at(0.), cx)).unwrap();
+    cx.update_window(window, |_, w, cx| w.drag(at(2.), edge(0.), cx)).unwrap();
     assert_eq!(column(&b, cx), vec![row("P", true, false), row("C", false, false), row("A", false, false), row("B", false, false), row("", false, false)]);
 
     // B let go on the pin: pinned, before it.
@@ -75,7 +77,7 @@ fn tabs_are_dragged_onto_rows_pins_and_group_headings(cx: &mut TestAppContext) {
 
     // The group's tab back out onto the blank tab's row: before it, in no group.
     let c_row = point(x, px(first_row + 28. + 2. + 30. + 14.));
-    let blank_row = point(x, px(first_row + 28. + 2. + 30. * 2. + 14.));
+    let blank_row = point(x, px(first_row + 28. + 2. + 30. * 2. + 4.));
     cx.update_window(window, |_, w, cx| w.drag(c_row, blank_row, cx)).unwrap();
     assert_eq!(column(&b, cx), vec![row("B", true, false), row("P", true, false), row("A", false, true), row("C", false, false), row("", false, false)]);
 
@@ -148,4 +150,38 @@ fn tabs_are_dragged_onto_rows_pins_and_group_headings(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.update(|cx| b.update(cx, |b, _| b.release_pages()));
+
+    // C let go on the middle of A's row: A and C share the page, C in front and in A's group.
+    cx.update_window(window, |_, w, cx| w.drag(c_row, point(x, px(first_row + 28. + 14.)), cx)).unwrap();
+    assert_eq!(column(&b, cx)[..4], vec![row("B", true, false), row("P", true, false), row("A", false, true), row("C", false, true)][..]);
+    let shown = |b: &Entity<Browser>, cx: &mut TestAppContext| b.read_with(cx, |b, _| b.shown().iter().map(|id| b.tab(*id).unwrap().title.clone()).collect::<Vec<_>>());
+    assert_eq!(shown(&b, cx), ["A", "C"]);
+
+    // Four at most; a pinned tab joining is a pin no longer; what is saved names the tabs by place.
+    cx.update_window(window, |_, w, cx| {
+        b.update(cx, |b, cx| {
+            let id = |b: &Browser, t: &str| b.cur().tabs.iter().find(|x| x.title == t).unwrap().id;
+            let (a, p, pb, blank) = (id(b, "A"), id(b, "P"), id(b, "B"), id(b, ""));
+            b.merge(p, a, w, cx);
+            b.merge(pb, a, w, cx);
+            b.merge(blank, a, w, cx);
+            assert_eq!(b.shown().len(), 4);
+            assert!(!b.tab(p).unwrap().pinned);
+            let s = b.session();
+            let kept: Vec<_> = s.spaces[0].splits[0].iter().map(|i| s.spaces[0].tabs[*i].title.clone()).collect();
+            assert_eq!(kept, ["A", "C", "P", "B"]);
+            // Another tab in front hides the split; back on one of its tabs, all four are there.
+            b.select(blank, w, cx);
+            assert_eq!(b.shown(), [blank]);
+            b.select(a, w, cx);
+            assert_eq!(b.shown().len(), 4);
+            // Closing leaves the rest together; the last one alone is no split.
+            b.close(p, w, cx);
+            b.take_out(pb, cx);
+            assert_eq!(b.shown().len(), 2);
+            b.separate(cx);
+            assert_eq!(b.shown(), [a]);
+        });
+    })
+    .unwrap();
 }

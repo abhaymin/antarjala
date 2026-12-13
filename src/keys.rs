@@ -74,6 +74,7 @@ pub fn command(mac: bool, m: Mods, key: &str) -> Option<Cmd> {
         "escape" if !p && !m.alt => Escape,
         "f5" => Reload,
         "f11" => Fullscreen,
+        "f12" => Inspect,
         "left" if p && beside => SplitLeft,
         "right" if p && beside => SplitRight,
         "left" if (mac && p) || (!mac && m.alt && !p) => Back,
@@ -149,6 +150,7 @@ pub fn gtk_key(name: &str, unicode: Option<char>) -> String {
         "Page_Down" => "pagedown".into(),
         "F5" => "f5".into(),
         "F11" => "f11".into(),
+        "F12" => "f12".into(),
         _ => unicode.filter(|c| !c.is_control()).map(|c| c.to_lowercase().to_string()).unwrap_or_default(),
     }
 }
@@ -166,7 +168,7 @@ pub fn from_combo(mac: bool, combo: &str) -> Option<Cmd> {
 /// Every combo the browser takes from a page, for the page script to hold back.
 pub fn page_combos(mac: bool) -> Vec<String> {
     let keys = "abcdefghijklmnopqrstuvwxyz0123456789[],=-+".chars().map(|c| c.to_string()).chain(
-        ["tab", "left", "right", "pageup", "pagedown", "f5", "f11"].map(String::from),
+        ["tab", "left", "right", "pageup", "pagedown", "f5", "f11", "f12"].map(String::from),
     );
     let mut out = vec![];
     for k in keys {
@@ -230,6 +232,7 @@ mod tests {
             ((false, false, true, "left"), Some(Back)),
             ((false, false, false, "escape"), Some(Escape)),
             ((false, false, false, "f5"), Some(Reload)),
+            ((false, false, false, "f12"), Some(Inspect)),
             ((true, false, false, ","), Some(Settings)),
             ((true, false, false, "a"), None),
             ((true, false, false, "c"), None),

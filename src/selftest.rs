@@ -103,6 +103,7 @@ fn cmd(name: &str) -> Option<Cmd> {
         "NextTab" => NextTab,
         "Bookmark" => Bookmark,
         "Read" => Read,
+        "Inspect" => Inspect,
         "Find" => Find,
         "Duplicate" => Duplicate,
         "History" => History,
@@ -211,7 +212,8 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             }
             None => judge(b, &line, false, format!("nothing drawn as {rest:?}; drawn: {}", crate::view::PROBES.with(|p| p.borrow().iter().map(|x| x.0.clone()).collect::<Vec<_>>().join(" | ")))),
         },
-        "drag" => {
+        // A drag lets go at the target's near edge, which moves a tab there; merge on its middle.
+        "drag" | "merge" => {
             let (from, to) = rest.split_once("->").map_or((rest.clone(), String::new()), |(a, z)| (a.trim().to_string(), z.trim().to_string()));
             match (part(&from), part(&to)) {
                 (Some(a), Some(_)) => {
@@ -224,9 +226,11 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     }
                     send(b, evs);
                     let line2 = line.clone();
+                    let middle = verb == "merge";
                     b.link.later(Duration::from_millis(500), move |b, _, _| {
                         let Some(z) = part(&to) else { return judge(b, &line2, false, format!("{to:?} went away during the drag")) };
-                        let (s0, z) = (point(a.x, a.y - px(12.)), z.center());
+                        let z = if middle { z.center() } else { point(z.center().x, z.top() + px(4.)) };
+                        let s0 = point(a.x, a.y - px(12.));
                         let mut evs: Vec<_> = (1..=8).map(|i| {
                             let f = i as f32 / 8.;
                             mv(point(s0.x + (z.x - s0.x) * f, s0.y + (z.y - s0.y) * f), Some(MouseButton::Left))
@@ -254,7 +258,9 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                 // Each key in its own turn, so the field can update between them.
                 for (i, k) in strokes.into_iter().enumerate() {
                     b.link.later(Duration::from_millis(30 * i as u64), move |_, w, cx| w.defer(cx, move |w, cx| {
-                        w.dispatch_keystroke(k, cx);
+                        w.dispatch_keystroke(k.clone(), cx);
+                        // A button is worked as Enter or Space is let go.
+                        w.dispatch_event(PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke: k }), cx);
                     }));
                 }
                 pause = 400 + 30 * keys.len() as u64;
@@ -274,10 +280,29 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                 }
                 "field" => (b.field_open == (want == "open"), if b.field_open { "open" } else { "closed" }.into()),
                 "active" => tab.map_or((false, String::new()), |t| (t.url == SETTINGS_URL, t.url.clone())),
-                "split" => (b.cur().split.is_some() == (want == "on"), if b.cur().split.is_some() { "on" } else { "off" }.into()),
+                "split" => {
+                    let n = b.cur().split().map_or(0, |s| s.tabs.len());
+                    (if want == "on" { n > 1 } else { n == want.parse().unwrap_or(0) }, n.to_string())
+                }
+                "inspector" => {
+                    let on = tab.and_then(|t| t.handle.as_ref()).map_or(false, |h| h.raw().is_devtools_open());
+                    (on == (want == "open"), if on { "open" } else { "closed" }.into())
+                }
+                // Where a split's lines are, as parts of the whole.
+                "lines" => {
+                    let got = b.cur().split().map_or((0., 0.), |s| (s.x, s.y));
+                    let (x, y) = want.split_once(' ').map_or((0., 0.), |(x, y)| (x.parse().unwrap_or(0.), y.parse().unwrap_or(0.)));
+                    ((got.0 - x as f32).abs() < 0.02 && (got.1 - y as f32).abs() < 0.02, format!("{:.2} {:.2}", got.0, got.1))
+                }
                 "ext" => {
                     let on = b.exts.list.iter().any(|e| e.info.id == want && e.info.enabled);
                     (on, b.exts.list.iter().map(|e| e.info.name.clone()).collect::<Vec<_>>().join(", "))
+                }
+                "noext" => (b.exts.get(want).is_none(), want.into()),
+                // Seconds since the tab was last used: a page being listened to keeps it near nought.
+                "used" => {
+                    let ago = tab.map_or(u64::MAX, |t| crate::store::now().saturating_sub(t.used));
+                    (ago <= want.parse().unwrap_or(0), ago.to_string())
                 }
                 "read" => {
                     let r = tab.map_or(0., |t| t.read);
@@ -289,6 +314,7 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     (shows == (want == "on"), if shows { "on" } else { "off" }.into())
                 }
                 "part" => (part(want).is_some(), String::new()),
+                "nopart" => (part(want).is_none(), String::new()),
                 "setting" => {
                     let (key, value) = want.split_once(' ').unwrap_or((want, "null"));
                     let now = serde_json::to_value(&b.settings).unwrap_or_default().get(key).cloned().unwrap_or_default();

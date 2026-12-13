@@ -72,6 +72,10 @@ GTK widget tree and CSS names (jnanadvara; antarjala draws the same in GPUI):
             box.find                     Ctrl+F
             box.offer                    "Save password?" and other one-line offers
 
+## A tab's own address
+
+A tab shows its page's title. A click brings a tab to the front; a click on the one already in front puts its address where the title was, all of it selected. Return opens what was typed (an address, a search or a site keyword, as in the field); Esc, or a click anywhere else, brings the title back and changes nothing. Pins, Settings and blank tabs don't do this.
+
 ## Typing (address.*)
 
 `destination(typed)`: an absolute or `~/` path to a regular file → `file://`; else Search's

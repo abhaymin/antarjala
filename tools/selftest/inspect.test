@@ -1,0 +1,18 @@
+# Developer tools: docked in the page's card, in the app's light or dark, closed by the same key.
+type example.com
+press enter
+press f12
+wait 4000
+expect inspector open
+# Docked means it took room from the page: open but unseen, the page would keep its full height.
+js innerHeight < 620 => true
+mark docked
+set theme "dark"
+wait 2000
+mark dark
+press f12
+wait 1500
+expect inspector closed
+js innerHeight > 700 => true
+mark closed
+quit

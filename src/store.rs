@@ -73,7 +73,6 @@ pub struct Settings {
     pub side_width: i32,
     pub shield: bool,
     pub shield_paused: Vec<String>,
-    pub split_view: bool,
     pub keep_awake: bool,
     pub awake_sites: Vec<String>,
     pub dusk: bool,
@@ -123,7 +122,6 @@ impl Default for Settings {
             side_width: 232,
             shield: true,
             shield_paused: vec![],
-            split_view: false,
             keep_awake: false,
             awake_sites: vec![],
             dusk: false,
@@ -175,12 +173,14 @@ pub struct SavedSpace {
     pub name: String,
     pub active: usize,
     pub groups: Vec<SavedGroup>,
+    /// Tabs shown together, by their places in `tabs`.
+    pub splits: Vec<Vec<usize>>,
     pub tabs: Vec<SavedTab>,
 }
 
 impl Default for SavedSpace {
     fn default() -> Self {
-        SavedSpace { name: "Home".into(), active: 0, groups: vec![], tabs: vec![] }
+        SavedSpace { name: "Home".into(), active: 0, groups: vec![], splits: vec![], tabs: vec![] }
     }
 }
 
