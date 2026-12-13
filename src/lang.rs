@@ -1,0 +1,155 @@
+//! The words on screen, in the reader's language. The English text is the key, so a word with no
+//! translation is shown in English. `shared/lang/en.json` lists every key with a note for
+//! translators; both browsers carry the same files.
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+macro_rules! langs {
+    ($(($code:literal, $name:literal)),* $(,)?) => {
+        /// Code, name in its own script, words.
+        pub const LANGS: &[(&str, &str, &str)] = &[$(($code, $name, include_str!(concat!("../shared/lang/", $code, ".json")))),*];
+    };
+}
+langs![
+    ("hi", "हिन्दी"),
+    ("bn", "বাংলা"),
+    ("mr", "मराठी"),
+    ("te", "తెలుగు"),
+    ("ta", "தமிழ்"),
+    ("gu", "ગુજરાતી"),
+    ("kn", "ಕನ್ನಡ"),
+    ("ml", "മലയാളം"),
+    ("pa", "ਪੰਜਾਬੀ"),
+    ("or", "ଓଡ଼ିଆ"),
+    ("as", "অসমীয়া"),
+    ("ur", "اردو"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("it", "Italiano"),
+    ("pt", "Português"),
+    ("ru", "Русский"),
+    ("tr", "Türkçe"),
+    ("ar", "العربية"),
+    ("id", "Bahasa Indonesia"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("zh-CN", "简体中文"),
+];
+
+type Words = HashMap<String, String>;
+static NOW: RwLock<Option<(&str, &Words)>> = RwLock::new(None);
+
+/// The desktop's language, as "hi" or "zh-CN".
+pub fn system() -> String {
+    let l = sys_locale::get_locale().unwrap_or_default().replace('_', "-");
+    match l.split(['.', '@']).next().unwrap_or("") {
+        "" | "C" | "POSIX" => "en".into(),
+        l if l.starts_with("zh") => l.into(),
+        l => l.split('-').next().unwrap_or("en").into(),
+    }
+}
+
+/// The catalogue for a code: its own, or its language's when only the region differs.
+fn find(code: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    let base = |c: &str| c.split('-').next().unwrap_or("").to_lowercase();
+    LANGS.iter().find(|l| l.0 == code).or_else(|| LANGS.iter().find(|l| base(l.0) == base(code)))
+}
+
+/// A language's own name for itself.
+pub fn name(code: &str) -> &'static str {
+    find(code).map_or("English", |l| l.1)
+}
+
+/// Speaks `setting`, or the desktop's language when it is empty. Whether that is a change.
+pub fn speak(setting: &str) -> bool {
+    let code = if setting.is_empty() { system() } else { setting.to_string() };
+    let found = find(&code);
+    if NOW.read().unwrap().map(|n| n.0) == found.map(|l| l.0) {
+        return false;
+    }
+    // Leaked so that a word can be handed out as a plain &str: one small table per change of language.
+    *NOW.write().unwrap() = found.map(|l| (l.0, &*Box::leak(Box::new(serde_json::from_str(l.2).unwrap_or_default()))));
+    true
+}
+
+/// A label in the language in use.
+pub fn tr(en: &str) -> &str {
+    NOW.read().unwrap().and_then(|n| n.1.get(en)).map_or(en, |s| s.as_str())
+}
+
+/// A sentence with {names} in it. `{app}` is always the browser. One pass: a value is never itself filled.
+pub fn fill(en: &str, with: &[(&str, &str)]) -> String {
+    let (mut out, mut rest) = (String::new(), tr(en));
+    while let Some(i) = rest.find('{') {
+        out += &rest[..i];
+        let tail = &rest[i + 1..];
+        let value = |k: &str| if k == "app" { Some("Antarjāla") } else { with.iter().find(|w| w.0 == k).map(|w| w.1) };
+        match tail.find('}').and_then(|e| value(&tail[..e]).map(|v| (e, v))) {
+            Some((e, v)) => {
+                out += v;
+                rest = &tail[e + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = tail;
+            }
+        }
+    }
+    out + rest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slots(s: &str) -> Vec<String> {
+        let mut v: Vec<String> = s.split('{').skip(1).filter_map(|p| p.split_once('}').map(|x| x.0.into())).collect();
+        v.extend(s.matches("%s").map(String::from));
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn every_language_has_every_word() {
+        let en: Words = serde_json::from_str(include_str!("../shared/lang/en.json")).unwrap();
+        let mut bad = vec![];
+        for (code, _, text) in LANGS {
+            let words: Words = serde_json::from_str(text).unwrap_or_else(|e| panic!("{code}: {e}"));
+            bad.extend(en.keys().filter(|k| words.get(*k).map_or(true, |w| w.trim().is_empty())).map(|k| format!("{code} lacks {k}")));
+            bad.extend(words.keys().filter(|k| !en.contains_key(*k)).map(|k| format!("{code} has a key of its own: {k}")));
+            bad.extend(words.iter().filter(|(k, w)| slots(k) != slots(w)).map(|(k, w)| format!("{code}: {k} / {w}")));
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// Every word the source asks for by name is in the list translators work from.
+    #[test]
+    fn every_word_asked_for_is_listed() {
+        let en: Words = serde_json::from_str(include_str!("../shared/lang/en.json")).unwrap();
+        let mut bad = vec![];
+        for text in [include_str!("view.rs"), include_str!("browser.rs"), include_str!("web.rs"), include_str!("ext.rs"), include_str!("vault.rs"), include_str!("native.rs"), include_str!("address.rs")] {
+            for ask in ["tr(\"", "fill(\"", ".note(\"", "Err(\"", "ok_or(\"", "placeholder(\""] {
+                for part in text.split(ask).skip(1) {
+                    let Some(word) = part.split('"').next() else { continue };
+                    if !en.contains_key(word) && word.starts_with(|c: char| c.is_uppercase() || c == '{') && !CHROME.iter().any(|c| word.contains(c)) {
+                        bad.push(word.to_string());
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "not in en.json:\n{}", bad.join("\n"));
+    }
+
+    /// Said to extensions, which may compare them with Chrome's own words.
+    const CHROME: [&str; 3] = ["native messaging", "storage area", "No tab"];
+
+    #[test]
+    fn sentences_fill_in_one_pass_and_regions_find_their_language() {
+        assert_eq!(fill("Added {name} to {app}", &[("name", "{app}")]), "Added {app} to Antarjāla");
+        assert_eq!(find("pt-BR").unwrap().0, "pt");
+        assert_eq!(find("zh-TW").unwrap().0, "zh-CN");
+        assert!(find("en").is_none() && find("xx").is_none());
+    }
+}

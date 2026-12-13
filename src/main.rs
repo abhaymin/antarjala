@@ -15,6 +15,7 @@ mod browser;
 mod ext;
 mod selftest;
 mod keys;
+mod lang;
 mod native;
 #[cfg(any(windows, test))]
 mod rules;

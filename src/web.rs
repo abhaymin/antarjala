@@ -3,6 +3,7 @@
 // the browser through `Link`, as GPUI work queued after the web view's own
 // event is done. What only one OS's engine can do lives in `native`.
 
+use crate::lang::{fill, tr};
 use crate::address;
 use crate::browser::{Act, Browser};
 use crate::keys;
@@ -162,7 +163,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
                     t.title = title.clone();
                 }
                 if b.active() == id {
-                    w.set_window_title(&format!("{} — Antarjāla", if title.is_empty() { "New tab" } else { &title }));
+                    w.set_window_title(&format!("{} — Antarjāla", if title.is_empty() { tr("New tab") } else { &title }));
                 }
                 b.save_soon(cx);
                 cx.notify();
@@ -193,7 +194,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
             l6.send(move |b, _, cx| {
                 let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 b.downloads.push(store::Download { url, path: path.clone(), done: ok });
-                b.pill = Some(if ok { format!("✓ {name}") } else { format!("Stopped: {name}") });
+                b.pill = Some(if ok { format!("✓ {name}") } else { fill("Stopped: {name}", &[("name", &name)]) });
                 b.save_soon(cx);
                 b.link.later(Duration::from_secs(4), |b, _, cx| {
                     b.pill = None;
@@ -205,7 +206,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
     let wv = match WebView::build(builder, window, cx) {
         Ok(wv) => wv,
         Err(e) => {
-            b.note(&format!("The page couldn't open: {e}"), cx);
+            b.note(&fill("The page couldn't open: {why}", &[("why", &e.to_string())]), cx);
             return None;
         }
     };
@@ -466,7 +467,7 @@ pub fn pick(b: &mut Browser, cx: &mut Context<Browser>) {
 fn veiled(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) {
     let Ok(m) = serde_json::from_str::<serde_json::Value>(text) else { return };
     if let Some(t) = m.get("trouble").and_then(|t| t.as_str()) {
-        b.note(&format!("Couldn't hide that: {t}"), cx);
+        b.note(&fill("Couldn't hide that: {why}", &[("why", &t)]), cx);
         return;
     }
     if m.get("off").is_some() {
@@ -486,7 +487,7 @@ fn veiled(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) {
     list.push(Hidden { selector: sel.into(), label: label.into(), date: store::now() });
     sheets_all(b);
     b.save_soon(cx);
-    b.note(&format!("Hidden “{label}”. {} shows what is hidden here.", if keys::MAC { "⇧⌘U" } else { "Ctrl+Shift+U" }), cx);
+    b.note(&fill("Hidden “{what}”. {keys} shows what is hidden here.", &[("what", &label), ("keys", if keys::MAC { "⇧⌘U" } else { "Ctrl+Shift+U" })]), cx);
 }
 
 pub fn show_hidden(b: &mut Browser, host: &str, selector: Option<&str>, cx: &mut Context<Browser>) {

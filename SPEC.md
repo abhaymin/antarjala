@@ -72,6 +72,18 @@ GTK widget tree and CSS names (jnanadvara; antarjala draws the same in GPUI):
             box.find                     Ctrl+F
             box.offer                    "Save password?" and other one-line offers
 
+## Splits
+
+A split shows two, three or four pages of one space at once; a tab is in one split at most. Drop a tab on the middle of another tab's row to merge them (the row is outlined); a drop on a row's edge only moves it. A tab's menu has Show Beside This Page and Take Out of Split, and the shortcut pairs the page with the next tab, or with a new blank one ready to type in. Two pages stand side by side; a third goes under the second, a fourth under the first. The lines between them drag, and the page in use has the lagoon edge. Choosing any tab of a split shows the whole split. Settings can't be in one. `session.json` keeps each space's `splits` as lists of tab positions; where the lines were isn't kept.
+
+## Developer tools
+
+F12, Ctrl+Shift+I or a tab's Inspect Page opens the engine's own inspector, and the key closes it again. On Linux it docks at the foot of the page's card, in the app's light or dark; in a page too narrow for it, it gets a window of its own.
+
+## Languages
+
+Every label, button and message comes from `shared/lang/<code>.json`, whose keys are the English text (`en.json` lists them with notes for translators). A word with no translation shows in English. `language` in `settings.json` is a code, `"en"`, or empty for the desktop's. Sentences with a name or a number in them are whole, with `{slots}`, since word order differs. Not translated: what is said to extensions, which may compare it with Chrome's own words; names of products; names people gave. `tools/check-lang.py` checks the files.
+
 ## A tab's own address
 
 A tab shows its page's title. A click brings a tab to the front; a click on the one already in front puts its address where the title was, all of it selected. Return opens what was typed (an address, a search or a site keyword, as in the field); Esc, or a click anywhere else, brings the title back and changes nothing. Pins, Settings and blank tabs don't do this.
@@ -94,7 +106,7 @@ it with the rest selected.
 Same JSON in both, so a file from one opens in the other.
 
 - `settings.json` — `{"engine":"google","custom_engine":"","theme":"system","layout":"side",
-  "folded":false,"side_width":232,"shield":true,"shield_paused":[],"split_view":false,
+  "folded":false,"side_width":232,"shield":true,"shield_paused":[],"language":"",
   "keep_awake":false,"awake_sites":[],"dusk":false,"dusk_off":[],"wall":"none",
   "wall_value":"","sleep_minutes":30,"glass":true,"glass_clear":0.5,
   "keywords":[{"keyword":"yt","template":"https://www.youtube.com/results?search_query=%s"}],
@@ -142,7 +154,8 @@ Same JSON in both, so a file from one opens in the other.
 | Ctrl+Y / Ctrl+Shift+J / Ctrl+, / Ctrl+Alt+L | history / downloads / settings / passwords |
 | Ctrl+R, F5 / Ctrl+Alt+R | reload / reload from origin |
 | Ctrl+= Ctrl+- Ctrl+0 | zoom in, out, actual size |
-| Ctrl+Alt+N / Ctrl+Alt+← → | split the current page / move between its two pages |
+| Ctrl+Alt+N / Ctrl+Alt+← → | split the current page / move between its pages |
+| F12, Ctrl+Shift+I | developer tools, open or closed |
 | Ctrl+Shift+D / Ctrl+Alt+Shift+D | darken this site / pause darkening everywhere |
 | Alt+1–9 | spaces |
 | Esc | puts away whatever is open |
@@ -461,7 +474,7 @@ page's host (the same host, or one under the other), and checks again before fil
 - [x] Cards: history, bookmarks (+ bring in from Chrome, Chromium, Brave, Edge, Vivaldi, Arc), downloads (+ pill), passwords, what's hidden here, settings
 - [x] Ad blocker (shared/shield.json; WebKit rule lists on Linux/macOS, `rules.rs` on Windows), paused per site
 - [x] Hide elements (picker, per-site sheet), reading mode (shared/reader.js), find
-- [x] Private tabs, split view (resizable), spaces
+- [x] Private tabs, splits of up to four pages (resizable), spaces
 - [x] Passwords: offered for saving once a sign-in moves on, saved accounts listed under the field
 - [x] Darken light pages (inversion), float video (Linux: own window; macOS/Windows: the OS's picture in picture), wall behind the blank tab
 - [x] Tab groups; dragging tabs to reorder, pin, unpin and group them

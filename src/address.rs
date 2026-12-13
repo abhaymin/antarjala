@@ -102,7 +102,7 @@ pub fn keyword_problem(word: &str, template: &str, keywords: &[Keyword]) -> Opti
         return Some("One word, with no spaces in it".into());
     }
     if let Some(taken) = keywords.iter().find(|k| k.keyword.trim().eq_ignore_ascii_case(word)) {
-        return Some(format!("{} already goes to {}", taken.keyword, keyword_name(&taken.template)));
+        return Some(crate::lang::fill("{word} already goes to {site}", &[("word", &taken.keyword), ("site", &keyword_name(&taken.template))]));
     }
     if !keyword_accepts(&keyword_address(template)) {
         return Some("An http or https address with %s once, where the words go".into());

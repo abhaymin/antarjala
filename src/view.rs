@@ -2,13 +2,14 @@
 // the door), tabs across the top, the page, and the cards over it. The
 // greys are Design.swift's light/dark pairs.
 
+use crate::lang::{self, fill, tr};
 use crate::address::{self, Kind};
 use crate::browser::{Browser, Split, Dragged, Drop, Group, MenuFor, Mode, Tab, GROUP_COLOURS};
 use std::rc::Rc;
 use crate::keys;
 use crate::store;
 use crate::web;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::{input::Input, tooltip::Tooltip};
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -205,10 +206,10 @@ impl Browser {
         let installed = self.exts.list.iter().find(|e| e.info.id == id).map(|e| e.info.enabled);
         let busy = self.exts.busy.contains(&id);
         let (line, sub) = match installed {
-            Some(true) => (if named { format!("{name} is in Antarjāla") } else { "This extension is in Antarjāla".into() }, "Find it under Extensions in Settings, or pinned beside the tabs".to_string()),
-            Some(false) => (if named { format!("{name} is in Antarjāla, turned off") } else { "This extension is in Antarjāla, turned off".into() }, "Turn it on in Settings › Extensions".to_string()),
-            None if busy => (if named { format!("Adding {name}…") } else { "Adding this extension…".into() }, "Downloading from the Chrome Web Store and checking its signature".to_string()),
-            None => (if named { format!("Add {name} to Antarjāla?") } else { "Add this extension to Antarjāla?".into() }, "It can read and change the sites it asks for. Check its permissions on this page first".to_string()),
+            Some(true) => (if named { fill("{name} is in {app}", &[("name", &name)]) } else { fill("This extension is in {app}", &[]) }, "Find it under Extensions in Settings, or pinned beside the tabs"),
+            Some(false) => (if named { fill("{name} is in {app}, turned off", &[("name", &name)]) } else { fill("This extension is in {app}, turned off", &[]) }, "Turn it on in Settings › Extensions"),
+            None if busy => (if named { fill("Adding {name}…", &[("name", &name)]) } else { tr("Adding this extension…").into() }, "Downloading from the Chrome Web Store and checking its signature"),
+            None => (if named { fill("Add {name} to {app}?", &[("name", &name)]) } else { fill("Add this extension to {app}?", &[]) }, "It can read and change the sites it asks for. Check its permissions on this page first"),
         };
         let action: AnyElement = match installed {
             None if !busy => {
@@ -229,7 +230,7 @@ impl Browser {
                     .flex()
                     .items_center()
                     .hover(|st| st.opacity(0.9))
-                    .child("Add to Antarjāla")
+                    .child(fill("Add to {app}", &[]))
                     .on_click(cx.listener(move |b, _, _, cx| crate::ext::add_from_store(b, &id2, cx)))
                     .into_any_element()
             }
@@ -267,7 +268,7 @@ impl Browser {
                         .flex()
                         .flex_col()
                         .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).truncate().child(line))
-                        .child(div().text_size(px(12.)).text_color(p.muted).truncate().child(sub)),
+                        .child(div().text_size(px(12.)).text_color(p.muted).truncate().child(tr(sub))),
                 )
                 .child(action)
                 .into_any_element(),
@@ -490,7 +491,7 @@ impl Browser {
                         .child(probe("pin-here"))
                         .drag_over::<Dragged>(move |st, _, _, _| st.border_color(pal.ink).text_color(pal.ink))
                         .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Pins, cx)))
-                        .child("Drop here to pin"),
+                        .child(tr("Drop here to pin")),
                 )
             })
             .child(
@@ -561,7 +562,7 @@ impl Browser {
                                 .hover(|st| st.bg(p.hover).text_color(p.ink))
                                 .drag_over::<Dragged>(move |st, _, _, _| st.bg(pal.wash))
                                 .child(div().size(px(16.)).flex().flex_none().items_center().justify_center().child(icon("plus", 12.)))
-                                .child("New tab")
+                                .child(tr("New tab"))
                                 .on_click(cx.listener(|b, _, w, cx| b.new_tab_and_field(false, w, cx))),
                         )
                     })
@@ -609,6 +610,7 @@ impl Browser {
                             .text_color(p.muted)
                             .hover(|st| st.bg(p.hover))
                             .child(icon("settings", 15.))
+                            .tooltip(named("Settings"))
                             .on_click(cx.listener(|b, _, w, cx| b.open_panel("settings", w, cx))),
                     )
                     .when(self.spaces.len() > 1, |d| {
@@ -629,6 +631,7 @@ impl Browser {
                             .text_color(p.muted)
                             .hover(|st| st.bg(p.hover))
                             .child(icon("puzzle", 15.))
+                            .tooltip(named("Extensions"))
                             .on_click(cx.listener(|b, _, w, cx| b.open_panel("extensions", w, cx))),
                     ),
             )
@@ -774,9 +777,9 @@ impl Browser {
 
     /// Back, forward and reload: three doors beside the lights (Search's helm).
     fn helm(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        [("back", keys::Cmd::Back), ("forward", keys::Cmd::Forward), ("reload", keys::Cmd::Reload)]
+        [("back", "Back", keys::Cmd::Back), ("forward", "Forward", keys::Cmd::Forward), ("reload", "Reload", keys::Cmd::Reload)]
             .into_iter()
-            .map(|(name, cmd)| {
+            .map(|(name, says, cmd)| {
                 div()
                     .id(name)
                     .size(px(26.))
@@ -788,6 +791,7 @@ impl Browser {
                     .text_color(p.muted)
                     .hover(|st| st.bg(p.hover).text_color(p.ink))
                     .child(icon(name, 16.))
+                    .tooltip(named(says))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |b, _, w, cx| {
                         b.run(cmd, w, cx);
@@ -824,6 +828,7 @@ impl Browser {
                     .rounded_full()
                     .bg(rgb(*colour))
                     .hover(|st| st.opacity(0.8))
+                    .tooltip(named(match what { "close" => "Close", "min" => "Minimize", _ => "Zoom" }))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |b, _, window, cx| {
                         cx.stop_propagation();
                         match what {
@@ -911,6 +916,7 @@ impl Browser {
                     .text_color(p.muted)
                     .hover(|st| st.bg(p.hover))
                     .child(icon("plus", 13.))
+                    .tooltip(named("New tab"))
                     .on_click(cx.listener(|b, _, w, cx| b.new_tab_and_field(false, w, cx))),
             )
             .child(div().id("strip-rest").flex_1().h_full().on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
@@ -1210,6 +1216,7 @@ impl Browser {
             chip("tile-plus".into())
                 .hover(|st| st.text_color(pal.ink))
                 .child(icon("plus", 11.))
+                .tooltip(named("Add a site"))
                 .on_click(cx.listener(|b, _, w, cx| {
                     b.close_field(cx);
                     b.adding_tile = true;
@@ -1292,8 +1299,8 @@ impl Browser {
                 .when(on_page, |d| d.child(self.site(p, &url, cx)))
                 .children(self.hits.iter().enumerate().map(|(i, h)| {
                     let sub = match h.kind {
-                        Kind::Tab(_) => format!("Open tab · {}", address::bare(&h.url)),
-                        Kind::Bookmark => format!("Bookmark · {}", address::bare(&h.url)),
+                        Kind::Tab(_) => fill("Open tab · {site}", &[("site", &address::bare(&h.url))]),
+                        Kind::Bookmark => fill("Bookmark · {site}", &[("site", &address::bare(&h.url))]),
                         Kind::History => address::bare(&h.url),
                     };
                     let title = if h.title.is_empty() { sub.clone() } else { h.title.clone() };
@@ -1302,8 +1309,8 @@ impl Browser {
                 .when(self.mode == Mode::Address && !words.is_empty() && !on_page, |d| {
                     let i = self.hits.len();
                     let row = match address::keyword(&self.typed, &self.settings.keywords) {
-                        Some((k, _)) => format!("Search {} for “{}”", address::keyword_name(&k.template), self.typed.split_once(' ').map_or("", |x| x.1).trim()),
-                        None => format!("Search {engine} for “{words}”"),
+                        Some((k, _)) => fill("Search {site} for “{words}”", &[("site", &address::keyword_name(&k.template)), ("words", self.typed.split_once(' ').map_or("", |x| x.1).trim())]),
+                        None => fill("Search {site} for “{words}”", &[("site", &engine), ("words", &words)]),
                     };
                     d.child(hit_row(i, &row, "", self.hit == Some(i), p, cx))
                 }),
@@ -1350,7 +1357,7 @@ impl Browser {
                 div()
                     .text_size(px(12.))
                     .text_color(p.muted)
-                    .child(format!("{}{}", host.trim_start_matches("www."), if private { " · private tab" } else { "" })),
+                    .child(format!("{}{}", host.trim_start_matches("www."), if private { format!(" · {}", tr("private tab")) } else { String::new() })),
             )
             .child(shield)
             .when(s.dusk, |d| d.child(dusk))
@@ -1369,7 +1376,7 @@ impl Browser {
                     }))
                     .child(button(
                         "hide",
-                        &if hidden > 0 { format!("Hidden here: {hidden}") } else { "Hide something".into() },
+                        &if hidden > 0 { fill("Hidden here: {n}", &[("n", &hidden.to_string())]) } else { "Hide something".into() },
                         p,
                         cx,
                         move |b, w, cx| {
@@ -1524,7 +1531,7 @@ impl Browser {
                             .py(px(5.))
                             .rounded(px(7.))
                             .hover(|st| st.bg(p.wash))
-                            .child(label)
+                            .child(tr(&label).to_string())
                             .on_click(cx.listener(move |b, _, w, cx| {
                                 b.menu = None;
                                 act(b, w, cx);
@@ -1546,7 +1553,7 @@ impl Browser {
             "bookmarks" => "Bookmarks".into(),
             "downloads" => "Downloads".into(),
             "passwords" => "Passwords".into(),
-            "hidden" => format!("Hidden on {}", host.trim_start_matches("www.")),
+            "hidden" => fill("Hidden on {site}", &[("site", host.trim_start_matches("www."))]),
             "extensions" => "Extensions".into(),
             _ => "Settings".into(),
         };
@@ -1574,7 +1581,7 @@ impl Browser {
                         .items_center()
                         .px(px(10.))
                         .py(px(4.))
-                        .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(tr(&title).to_string()))
                         .child(glyph("panel-x", "close", p, cx, |b, _, cx| b.close_panel(cx))),
                 )
                 .when(searchable, |d| {
@@ -1605,7 +1612,7 @@ impl Browser {
                     .gap(px(6.))
                     .p(px(6.))
                     .children(store::chrome_bookmarks().into_iter().filter(|(_, m)| !m.is_empty()).map(|(name, marks)| {
-                        let label = format!("Bring in from {name} ({})", marks.len());
+                        let label = fill("Bring in from {name} ({n})", &[("name", &name), ("n", &marks.len().to_string())]);
                         let id = SharedString::from(format!("import-{name}"));
                         div()
                             .id(id)
@@ -1627,7 +1634,7 @@ impl Browser {
                                 }
                                 b.save_soon(cx);
                                 b.close_panel(cx);
-                                b.note(&format!("Brought in {added} bookmarks from {name}"), cx);
+                                b.note(&fill("Brought in {n} bookmarks from {name}", &[("n", &added.to_string()), ("name", &name)]), cx);
                             }))
                     }))
                     .into_any_element(),
@@ -1685,7 +1692,7 @@ impl Browser {
                     .p(px(6.))
                     .text_size(px(12.))
                     .text_color(p.muted)
-                    .child("Kept in your desktop keyring. Search offers to save a sign-in once the page moves on.")
+                    .child(fill("Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on.", &[]))
                     .into_any_element(),
             ),
             _ => None,
@@ -1733,7 +1740,7 @@ impl Browser {
                 let name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let (file, dir) = (d.path.clone(), std::path::Path::new(&d.path).parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default());
                 let show = button(("show-d", i), "Show in Folder", p, cx, move |_, _, cx| cx.open_url(&format!("file://{dir}")));
-                list_row(("d", i), &name, &format!("{} · {}", if d.done { "Done" } else { "Stopped" }, address::host(&d.url)), vec![show.into_any_element()], p, cx, move |_, _, cx| cx.open_url(&format!("file://{file}")))
+                list_row(("d", i), &name, &format!("{} · {}", tr(if d.done { "Done" } else { "Stopped" }), address::host(&d.url)), vec![show.into_any_element()], p, cx, move |_, _, cx| cx.open_url(&format!("file://{file}")))
             })
             .collect()
     }
@@ -1807,7 +1814,7 @@ impl Browser {
                 let (id1, id2, id3, id4, id5) = (e.info.id.clone(), e.info.id.clone(), e.info.id.clone(), e.info.id.clone(), e.info.id.clone());
                 let on = e.info.enabled;
                 let options = e.manifest["options_ui"]["page"].is_string() || e.manifest["options_page"].is_string();
-                let from = if e.info.from_store { "Chrome Web Store" } else { "a folder" };
+                let from = tr(if e.info.from_store { "the Chrome Web Store" } else { "a folder" });
                 let mut buttons = vec![
                     button(("ext-on", i), if on { "Turn Off" } else { "Turn On" }, p, cx, move |b, w, cx| crate::ext::set_enabled(b, &id1, !on, w, cx)).into_any_element(),
                     button(("ext-pin", i), if e.info.pinned { "Unpin" } else { "Pin" }, p, cx, move |b, _, cx| crate::ext::set_pinned(b, &id2, cx)).into_any_element(),
@@ -1827,7 +1834,7 @@ impl Browser {
                 }
                 buttons.push(button(("ext-remove", i), "Remove", p, cx, move |b, _, cx| ask_remove(b, &id5, cx)).into_any_element());
                 let title = format!("{}  {}", e.info.name, e.info.version);
-                let sub = format!("From {from}{}", if on { "" } else { " · off" });
+                let sub = fill(if on { "From {place}" } else { "From {place} · off" }, &[("place", from)]);
                 div()
                     .flex()
                     .items_center()
@@ -1839,7 +1846,7 @@ impl Browser {
             })
             .collect();
         if rows.is_empty() {
-            rows.push(div().px(px(10.)).py(px(8.)).text_color(p.muted).child("No extensions yet. Paste a Chrome Web Store link below, or load an unpacked extension's folder.").into_any_element());
+            rows.push(div().px(px(10.)).py(px(8.)).text_color(p.muted).child(tr("No extensions yet. Paste a Chrome Web Store link below, or load an unpacked extension's folder.")).into_any_element());
         }
         rows.push(
             div()
@@ -1847,7 +1854,7 @@ impl Browser {
                 .pt(px(10.))
                 .text_size(px(12.))
                 .text_color(p.muted)
-                .child("Search runs Chrome extensions' content scripts, popups, background pages and their storage, messages and tabs. Some of Chrome's APIs aren't carried (see SPEC.md); an extension that needs them may not work.")
+                .child(fill("{app} runs Chrome extensions' content scripts, popups, background pages and their storage, messages and tabs. Some of Chrome's APIs aren't carried (see SPEC.md); an extension that needs them may not work.", &[]))
                 .into_any_element(),
         );
         rows
@@ -1877,11 +1884,11 @@ impl Browser {
         let section = self.settings_section.clone();
         let (title, shown): (String, Vec<SettingEntry>) = if find.is_empty() {
             let name = SECTIONS.iter().find(|s| s.0 == section).map_or("General", |s| s.1);
-            (name.to_string(), entries.into_iter().filter(|e| e.section == section).collect())
+            (tr(name).to_string(), entries.into_iter().filter(|e| e.section == section).collect())
         } else {
             let hits: Vec<SettingEntry> =
-                entries.into_iter().filter(|e| e.title.to_lowercase().contains(&find) || e.words.to_lowercase().contains(&find)).collect();
-            (if hits.is_empty() { format!("Nothing matches “{find}”") } else { format!("Settings matching “{find}”") }, hits)
+                entries.into_iter().filter(|e| e.title.to_lowercase().contains(&find) || e.desc.to_lowercase().contains(&find) || e.words.to_lowercase().contains(&find)).collect();
+            (if hits.is_empty() { fill("Nothing matches “{words}”", &[("words", &find)]) } else { fill("Settings matching “{words}”", &[("words", &find)]) }, hits)
         };
         let empty = shown.is_empty();
         // Consecutive entries of one group share a box; a search shows the section as the group.
@@ -1906,7 +1913,7 @@ impl Browser {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(div().px(px(8.)).pb(px(10.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Settings"))
+            .child(div().px(px(8.)).pb(px(10.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr("Settings")))
             .child(
                 div()
                     .h(px(30.))
@@ -1940,9 +1947,10 @@ impl Browser {
                     .text_color(if on { p.ink } else { p.muted })
                     .cursor_pointer()
                     .when(on, |d| d.bg(p.hairline).font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.hover(|st| st.bg(p.wash).text_color(p.ink)))
+                    // On both: an item with no hover style never learns that the pointer left it.
+                    .hover(|st| st.bg(if on { p.hairline } else { p.wash }).text_color(p.ink))
                     .child(icon(glyph, 15.))
-                    .child(name)
+                    .child(tr(name))
                     .on_click(cx.listener(move |b, _, w, cx| {
                         b.settings_section = id.to_string();
                         b.settings_find.update(cx, |s, cx| s.set_value("", w, cx));
@@ -1968,7 +1976,7 @@ impl Browser {
                     .flex_col()
                     .gap(px(22.))
                     .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .when(empty, |d| d.child(div().text_size(px(13.)).text_color(p.muted).child("Try another word, like “glass”, “keywords” or “sleep”.")))
+                    .when(empty, |d| d.child(div().text_size(px(13.)).text_color(p.muted).child(tr("Try another word, like “glass”, “keywords” or “sleep”."))))
                     .children(boxes.into_iter().map(|(group, rows)| {
                         let n = rows.len();
                         div()
@@ -1976,7 +1984,7 @@ impl Browser {
                             .flex_col()
                             .gap(px(6.))
                             .when(!group.is_empty(), |d| {
-                                d.child(div().px(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(group))
+                                d.child(div().px(px(2.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(tr(&group).to_string()))
                             })
                             .child(
                                 div()
@@ -2002,7 +2010,7 @@ impl Browser {
         let box_row = |i: Entity<gpui_kit::component::input::InputState>| div().mt(px(8.)).h(px(32.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i).appearance(false).small()).into_any_element();
         let mut out: Vec<SettingEntry> = vec![];
         let mut add = |section, group, title: &str, desc: &str, below: bool, control: AnyElement| {
-            out.push(SettingEntry { section, group, title: title.into(), desc: desc.into(), words: desc.into(), below, control: Some(control), lead: None });
+            out.push(SettingEntry { section, group, title: tr(title).into(), desc: fill(desc, &[]), words: format!("{title} {desc}"), below, control: Some(control), lead: None });
         };
 
         // General
@@ -2013,10 +2021,6 @@ impl Browser {
             engine.extend(input("custom_engine").map(box_row));
         }
         add("general", "Search", "Search engine", "Where words typed in the field are searched", true, div().children(engine).into_any_element());
-        let mine = crate::browser::language("");
-        let mut langs: Vec<(String, String)> = vec![("".into(), format!("This desktop's ({mine})"))];
-        langs.extend([("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("hi", "Hindi"), ("ja", "Japanese"), ("zh-CN", "Chinese")].map(|(a, b)| (a.to_string(), b.to_string())));
-        add("general", "Search", "Translate pages to", "Translate Page sends the page's address to Google", true, choices("translate", &langs, &s.translate_to, p, cx, |b, v| b.settings.translate_to = v));
         let mut kws: Vec<AnyElement> = vec![];
         for (i, k) in s.keywords.iter().enumerate() {
             let word = k.keyword.clone();
@@ -2031,6 +2035,11 @@ impl Browser {
             kws.push(div().mt(px(6.)).flex().items_center().gap(px(6.)).child(field(w).w(px(80.))).child(field(t).flex_1()).child(button("add-kw", "Add", p, cx, |b, w, cx| b.add_keyword(w, cx))).into_any_element());
         }
         add("general", "Search", "Site keywords", "Type a keyword and words, like “yt cats”, to search that site directly", true, div().flex().flex_col().children(kws).into_any_element());
+        let mine = fill("This desktop's ({name})", &[("name", lang::name(&lang::system()))]);
+        let mut langs: Vec<(String, String)> = vec![("".into(), mine), ("en".into(), "English".into())];
+        langs.extend(lang::LANGS.iter().map(|l| (l.0.to_string(), l.1.to_string())));
+        add("general", "Language", "Language", "The language of menus, buttons and messages", true, choices("language", &langs, &s.language, p, cx, |b, v| b.settings.language = v));
+        add("general", "Language", "Translate pages to", "Translate Page sends the page's address to Google", true, choices("translate", &langs, &s.translate_to, p, cx, |b, v| b.settings.translate_to = v));
         add("general", "Links", "Peek at links", "Shift-click a link to see it in a card over the page", false, toggle("set-peek", s.peek, p, cx, |b, _, _| b.settings.peek = !b.settings.peek));
 
         // Appearance
@@ -2081,18 +2090,18 @@ impl Browser {
         add("tabs", "Tabs", "Show how far you've read", "The tab in front fills as you scroll down its page", false, toggle("set-reading", s.shows_reading, p, cx, |b, _, _| b.settings.shows_reading = !b.settings.shows_reading));
 
         // Browsing
-        let sleeps = [("15", "15 min"), ("30", "30 min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), b.to_string()));
+        let sleeps = [("15", "{n} min"), ("30", "{n} min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), fill(b, &[("n", a)])));
         add("browsing", "Memory", "Put tabs to sleep after", "A sleeping tab frees its memory and wakes when you open it", false, choices("sleep", &sleeps, &s.sleep_minutes.to_string(), p, cx, |b, v| b.settings.sleep_minutes = v.parse().unwrap_or(30)));
         add("browsing", "Memory", "Keep selected sites awake", "Sites you mark under their address never sleep", false, toggle("set-awake", s.keep_awake, p, cx, |b, _, _| b.settings.keep_awake = !b.settings.keep_awake));
         if let Some(i) = input("space") {
             let names = self.spaces.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", ");
-            add("browsing", "Spaces", "This space's name", &format!("Spaces: {names}. Switch with {}", shortcut("⌃1–9", "Alt+1–9")), true, box_row(i));
+            add("browsing", "Spaces", "This space's name", &fill("Spaces: {names}. Switch with {keys}", &[("names", &names), ("keys", shortcut("⌃1–9", "Alt+1–9"))]), true, box_row(i));
         }
 
         // Privacy
-        let paused = if s.shield_paused.is_empty() { "none".into() } else { s.shield_paused.join(", ") };
-        add("privacy", "Blocking", "Block ads and trackers", &format!("Paused on: {paused}. Pause it for a site under its address ({})", shortcut("⌘L", "Ctrl+L")), false, toggle("set-shield", s.shield, p, cx, |b, _, _| b.settings.shield = !b.settings.shield));
-        add("privacy", "Data", "Cookies and site data", "Clearing signs you out of sites", false, button("clear-data", "Clear", p, cx, |b, _, cx| {
+        let paused = if s.shield_paused.is_empty() { tr("none").into() } else { s.shield_paused.join(", ") };
+        add("privacy", "Blocking", "Block ads and trackers", &fill("Paused on: {sites}. Pause it for a site under its address ({keys})", &[("sites", &paused), ("keys", shortcut("⌘L", "Ctrl+L"))]), false, toggle("set-shield", s.shield, p, cx, |b, _, _| b.settings.shield = !b.settings.shield));
+        add("privacy", "Data", "Cookies and site data", "Clearing signs you out of sites", false, button("clear-data", "Clear data", p, cx, |b, _, cx| {
             if let Some(v) = b.spaces.iter().flat_map(|s| s.tabs.iter()).find_map(|t| t.view.clone()) {
                 let _ = v.read(cx).raw().clear_all_browsing_data();
             }
@@ -2104,7 +2113,7 @@ impl Browser {
         add("passwords", "Passwords", "Who keeps your passwords", "Choose a password manager to have it save and fill sign-ins instead", true, choices("keeper", &keepers, &s.passwords, p, cx, |b, v| b.settings.passwords = v));
         match crate::vault::keeper(&s) {
             crate::vault::Keeper::Browser => add("passwords", "Passwords", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element()),
-            crate::vault::Keeper::Extension => add("passwords", "Passwords", "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. Antarjāla won't offer to save or fill on its own. Pages already open pick this up when reloaded", false, button("pw-store", "Open the store", p, cx, |b, w, cx| {
+            crate::vault::Keeper::Extension => add("passwords", "Passwords", "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", false, button("pw-store", "Open the store", p, cx, |b, w, cx| {
                 let t = b.new_tab("https://chromewebstore.google.com/search/password%20manager", false, Some(b.active()));
                 b.select(t, w, cx);
             }).into_any_element()),
@@ -2135,7 +2144,7 @@ impl Browser {
                 add("passwords", "Passwords", "Check the connection", "Asks the app whether it is set up and unlocked", false, button("pw-check", "Check", p, cx, |b, _, cx| crate::vault::check(b, cx)).into_any_element());
             }
         }
-        add("extensions", "Get extensions", "Chrome Web Store", "Choose an extension there, then Add to Antarjāla at the top of its page", false, button("open-store", "Open the store", p, cx, |b, w, cx| {
+        add("extensions", "Get extensions", "Chrome Web Store", "Choose an extension there, then Add to {app} at the top of its page", false, button("open-store", "Open the store", p, cx, |b, w, cx| {
             let t = b.new_tab("https://chromewebstore.google.com/", false, Some(b.active()));
             b.select(t, w, cx);
         }).into_any_element());
@@ -2182,8 +2191,13 @@ impl Browser {
                 .child(div().size(px(16.)).rounded_full().bg(p.ground))
                 .on_click(cx.listener(move |b, _, w, cx| crate::ext::set_enabled(b, &id1, !on, w, cx)));
             controls.push(sw.into_any_element());
-            let from = if e.info.from_store { "from the Chrome Web Store" } else { "loaded from a folder" };
-            let desc = format!("Version {}, {from}{}", e.info.version, if on { "" } else { ". Turned off" });
+            let what = match (e.info.from_store, on) {
+                (true, true) => "Version {v}, from the Chrome Web Store",
+                (true, false) => "Version {v}, from the Chrome Web Store. Turned off",
+                (false, true) => "Version {v}, loaded from a folder",
+                (false, false) => "Version {v}, loaded from a folder. Turned off",
+            };
+            let desc = fill(what, &[("v", &e.info.version)]);
             inst.push(SettingEntry {
                 section: "extensions",
                 group: "Installed",
@@ -2196,18 +2210,18 @@ impl Browser {
             });
         }
         if self.exts.list.is_empty() {
-            inst.push(SettingEntry { section: "extensions", group: "Installed", title: "No extensions yet".into(), desc: "Open the store, choose one, then Add to Antarjāla at the top of its page".into(), words: String::new(), below: false, control: None, lead: None });
+            inst.push(SettingEntry { section: "extensions", group: "Installed", title: tr("No extensions yet").into(), desc: fill("Open the store, choose one, then Add to {app} at the top of its page", &[]), words: String::new(), below: false, control: None, lead: None });
         }
         add("extensions", "Good to know", "What runs", "Content scripts, popups, background pages, storage, messages and tabs. A few of Chrome's APIs aren't here yet, so an extension that needs them may not work", false, div().into_any_element());
 
         // About
         for (t, d) in [
-            ("Antarjāla", "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.".to_string()),
-            ("The idea", "Antarjāla began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.".to_string()),
+            ("Antarjāla", tr("“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.").to_string()),
+            ("The idea", fill("{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.", &[])),
             ("Your files", store::home().display().to_string()),
-            ("Credits", "Reader script and ad-block rules come from Search by Office Commun, MIT licence.".to_string()),
+            ("Credits", tr("Reader script and ad-block rules come from Search by Office Commun, MIT licence.").to_string()),
         ] {
-            out.push(SettingEntry { section: "about", group: "", title: t.into(), desc: d.clone(), words: d, below: false, control: None, lead: None });
+            out.push(SettingEntry { section: "about", group: "", title: tr(t).into(), desc: d, words: t.into(), below: false, control: None, lead: None });
         }
         // Installed extensions after the ways to get them, before the note (sections keep their own order).
         let note = out.iter().position(|e| e.section == "extensions" && e.group == "Good to know").unwrap_or(out.len());
@@ -2286,6 +2300,11 @@ fn list_row(
         .into_any_element()
 }
 
+/// What a button with only a picture does, said when the pointer rests on it.
+fn named(name: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |w, cx| Tooltip::new(tr(name).to_string()).text_size(px(12.)).build(w, cx)
+}
+
 /// Reached with Tab, worked with Enter or Space, and ringed only while the keyboard is in use.
 fn keyed(d: Stateful<Div>, p: &Pal) -> Stateful<Div> {
     let (ink, gap) = (p.ink, p.ground);
@@ -2297,7 +2316,7 @@ fn keyed(d: Stateful<Div>, p: &Pal) -> Stateful<Div> {
 fn ask_remove(b: &mut Browser, id: &str, cx: &mut Context<Browser>) {
     let Some(name) = b.exts.get(id).map(|e| e.info.name.clone()) else { return };
     let id = id.to_string();
-    b.offer(&format!("Remove {name} and everything it has stored?"), Some(("Remove", Rc::new(move |b, _, cx| crate::ext::remove(b, &id, true, cx)))), cx);
+    b.offer(&fill("Remove {name} and everything it has stored?", &[("name", &name)]), Some(("Remove", Rc::new(move |b, _, cx| crate::ext::remove(b, &id, true, cx)))), cx);
 }
 
 fn button(
@@ -2318,7 +2337,7 @@ fn button(
         .hover(|st| st.bg(p.faint))
         .relative()
         .child(probe(format!("button {label}")))
-        .child(label.to_string())
+        .child(tr(label).to_string())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |b, _, w, cx| {
             act(b, w, cx);
@@ -2398,7 +2417,7 @@ fn switch_row(
         .items_center()
         .px(px(10.))
         .py(px(4.))
-        .child(div().flex_1().child(text.to_string()))
+        .child(div().flex_1().child(tr(text).to_string()))
         .child(
             div()
                 .w(px(30.))
@@ -2464,7 +2483,7 @@ fn choices(id: &'static str, options: &[(String, String)], now: &str, p: &Pal, c
                 .bg(if on { p.ink } else { p.wash })
                 .text_color(if on { p.ground } else { p.ink })
                 .when(!on, |d| d.hover(|st| st.bg(p.hairline)))
-                .child(label.clone())
+                .child(tr(label).to_string())
                 .on_click(cx.listener(move |b, _, w, cx| {
                     set(b, value.clone());
                     b.settings_changed(w, cx);
@@ -2510,7 +2529,7 @@ fn pictures(id: &'static str, options: &[(&'static str, &'static str)], now: &st
                         .when(!on, |d| d.hover(|st| st.border_color(p.muted)))
                         .child(inner),
                 )
-                .child(div().text_size(px(12.)).text_color(if on { p.ink } else { p.muted }).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).child(label))
+                .child(div().text_size(px(12.)).text_color(if on { p.ink } else { p.muted }).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).child(tr(label)))
                 .on_click(cx.listener(move |b, _, w, cx| {
                     set(b, value.to_string());
                     b.settings_changed(w, cx);
@@ -2549,7 +2568,7 @@ fn swatch_row(id: &'static str, items: Vec<(String, &'static str, Hsla, Option<H
                         .border_color(if on { p.ink } else { p.hairline })
                         .child(fill),
                 )
-                .child(div().text_size(px(11.)).text_color(if on { p.ink } else { p.muted }).child(name))
+                .child(div().text_size(px(11.)).text_color(if on { p.ink } else { p.muted }).child(tr(name)))
                 .on_click(cx.listener(move |b, _, w, cx| {
                     b.settings.wall_value = value.clone();
                     b.sync_input("wall_value", &value, w, cx);
@@ -2611,10 +2630,10 @@ fn go_to(b: &mut Browser, url: &str, w: &mut Window, cx: &mut Context<Browser>) 
 fn ago(at: u64) -> String {
     let s = store::now().saturating_sub(at);
     match s {
-        0..=59 => "just now".into(),
-        60..=3599 => format!("{} min ago", s / 60),
-        3600..=86399 => format!("{} h ago", s / 3600),
-        _ => format!("{} days ago", s / 86400),
+        0..=59 => tr("just now").into(),
+        60..=3599 => fill("{n} min ago", &[("n", &(s / 60).to_string())]),
+        3600..=86399 => fill("{n} h ago", &[("n", &(s / 3600).to_string())]),
+        _ => fill("{n} days ago", &[("n", &(s / 86400).to_string())]),
     }
 }
 

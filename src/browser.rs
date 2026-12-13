@@ -1,6 +1,7 @@
 // The browser: Search's Browser/Tab, as one GPUI entity. Tabs are records;
 // a tab's page (a WebKit view) is made only when it is first shown.
 
+use crate::lang::{fill, tr};
 use crate::address::{self, Hit, Kind, Known};
 use crate::keys::Cmd;
 use crate::store::{self, Bookmark, Download, HiddenBySite, SavedGroup, SavedSpace, SavedTab, Session, Settings, Visit};
@@ -58,12 +59,14 @@ impl Tab {
     }
 
     pub fn name(&self) -> String {
-        if !self.title.is_empty() {
+        if self.url == SETTINGS_URL {
+            tr("Settings").into()
+        } else if !self.title.is_empty() {
             self.title.clone()
         } else if !self.url.is_empty() {
             address::bare(&self.url)
         } else {
-            "New tab".into()
+            tr("New tab").into()
         }
     }
 }
@@ -210,7 +213,7 @@ impl Space {
             return None;
         }
         t.group = gid;
-        let name = format!("Group {}", self.groups.len() + 1);
+        let name = fill("Group {n}", &[("n", &(self.groups.len() + 1).to_string())]);
         self.groups.push(Group { id: gid, name, collapsed: false, colour: 0 });
         self.tidy();
         Some(gid)
@@ -277,15 +280,7 @@ fn is_tile(b: &Bookmark) -> bool {
 
 /// The language pages are translated into: the setting, else the desktop's (`$LANG`), else English.
 pub fn language(setting: &str) -> String {
-    if !setting.trim().is_empty() {
-        return setting.trim().to_string();
-    }
-    let lang = std::env::var("LANG").unwrap_or_default();
-    match lang.split(['.', '@']).next().unwrap_or("") {
-        "" | "C" | "POSIX" => "en".into(),
-        l if l.starts_with("zh") => l.replace('_', "-"),
-        l => l.split('_').next().unwrap_or("en").to_string(),
-    }
+    if setting.trim().is_empty() { crate::lang::system() } else { setting.trim().to_string() }
 }
 
 /// Google's website translator, for one address.
@@ -379,13 +374,14 @@ impl Browser {
             gtk::gdk::set_allowed_backends("x11");
             gtk::init().expect("GTK could not start");
         }
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find on page"));
-        let rename = cx.new(|cx| InputState::new(window, cx).placeholder("Group name"));
-        let edit = cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
-        let tile = cx.new(|cx| InputState::new(window, cx).placeholder("Site address"));
-        let settings_find = cx.new(|cx| InputState::new(window, cx).placeholder("Find a setting"));
+        crate::lang::speak(&store::load::<Settings>("settings.json").language);
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search or enter address")));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find on page")));
+        let rename = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Group name")));
+        let edit = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search or enter address")));
+        let tile = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Site address")));
+        let settings_find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find a setting")));
         let mut subs = vec![
             cx.subscribe_in(&settings_find, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -550,7 +546,7 @@ impl Browser {
             self.spaces.push(space);
         }
         if self.spaces.is_empty() {
-            self.spaces.push(Space::new("Home", vec![], 0));
+            self.spaces.push(Space::new(tr("Home"), vec![], 0));
         }
         for s in self.spaces.iter_mut() {
             if s.tabs.is_empty() {
@@ -957,7 +953,7 @@ impl Browser {
             }
             let id = self.next;
             self.next += 1;
-            self.spaces.push(Space::new(&format!("Space {}", n + 1), vec![Tab::new(id, "", "", false, false)], id));
+            self.spaces.push(Space::new(&fill("Space {n}", &[("n", &(n + 1).to_string())]), vec![Tab::new(id, "", "", false, false)], id));
         }
         let target = self.spaces[n].active;
         self.space = n;
@@ -1004,7 +1000,7 @@ impl Browser {
         self.stamp += 1;
         let stamp = self.stamp;
         let lasting = yes.is_some();
-        self.offer = Some(Offer { text: text.into(), yes: yes.map(|(l, a)| (l.to_string(), a)), stamp });
+        self.offer = Some(Offer { text: tr(text).into(), yes: yes.map(|(l, a)| (l.to_string(), a)), stamp });
         if !lasting {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(2200)).await;
@@ -1036,7 +1032,7 @@ impl Browser {
         self.quiet = true;
         let place = if mode == Mode::Tabs { "Switch to tab" } else { "Search or enter address" };
         self.field.update(cx, |s, cx| {
-            s.set_placeholder(place, window, cx);
+            s.set_placeholder(tr(place), window, cx);
             s.set_value(text, window, cx);
             s.select_all(window, cx);
             s.focus(window, cx);
@@ -1219,7 +1215,7 @@ impl Browser {
         });
         if which == "extensions" {
             for (key, hint) in [("ext_store", "A Chrome Web Store link, or an extension's id"), ("ext_folder", "An unpacked extension's folder, e.g. ~/my-extension")] {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(hint)));
                 self.inputs.push((key.to_string(), input));
             }
         }
@@ -1248,8 +1244,9 @@ impl Browser {
             return;
         }
         {
+            let engine_hint = fill("Custom engine: {example}", &[("example", "kagi.com/search?q=%s")]);
             let fields = [
-                ("custom_engine", self.settings.custom_engine.clone(), "Custom engine: kagi.com/search?q=%s"),
+                ("custom_engine", self.settings.custom_engine.clone(), engine_hint.as_str()),
                 ("wall_value", self.settings.wall_value.clone(), "#hex, or a picture's path"),
                 ("space", self.cur().name.clone(), "This space's name"),
                 ("kw_word", String::new(), "yt"),
@@ -1259,7 +1256,7 @@ impl Browser {
                 ("password_app_path", if crate::vault::APPS.iter().any(|a| a.0 == self.settings.password_app) { String::new() } else { self.settings.password_app.clone() }, "/full/path/to/your-adapter"),
             ];
             for (key, value, hint) in fields {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(hint).to_string()).default_value(value));
                 let k = key.to_string();
                 let sub = cx.subscribe_in(&input, window, move |b, s, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
@@ -1569,7 +1566,7 @@ impl Browser {
             return;
         }
         if self.tiles().len() >= 12 {
-            self.note("There's room for 12 tiles.", cx);
+            self.note(&fill("There's room for {n} tiles.", &[("n", "12")]), cx);
             return;
         }
         self.bookmarks.push(Bookmark { url: url.into(), title: title.into(), folder: "Home".into() });
@@ -1634,6 +1631,21 @@ impl Browser {
         if keeper != self.offer_keeper {
             self.offer = None;
             self.offer_keeper = keeper;
+        }
+        if crate::lang::speak(&self.settings.language) {
+            for (input, hint) in [
+                (&self.query, "Search"),
+                (&self.find, "Find on page"),
+                (&self.rename, "Group name"),
+                (&self.edit, "Search or enter address"),
+                (&self.tile, "Site address"),
+                (&self.settings_find, "Find a setting"),
+            ] {
+                input.update(cx, |s, cx| s.set_placeholder(tr(hint), window, cx));
+            }
+            // Made again in the new language the next time Settings draws them.
+            self.settings_inputs.clear();
+            self.ensure_settings_inputs(window, cx);
         }
         web::theme(self, cx);
         web::tune_all(self);

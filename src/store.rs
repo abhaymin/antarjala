@@ -85,6 +85,8 @@ pub struct Settings {
     pub keywords: Vec<Keyword>,
     pub peek: bool,
     pub translate_to: String,
+    /// The browser's own words: a code from lang::LANGS, "en", or empty for the desktop's.
+    pub language: String,
     pub side_position: String,
     pub side_hides: bool,
     pub hide_new_tab_row: bool,
@@ -134,6 +136,7 @@ impl Default for Settings {
             keywords: vec![],
             peek: true,
             translate_to: String::new(),
+            language: String::new(),
             side_position: "left".into(),
             side_hides: false,
             hide_new_tab_row: false,

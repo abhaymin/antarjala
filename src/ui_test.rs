@@ -9,7 +9,7 @@ fn seeded_home() {
     let home = std::env::temp_dir().join(format!("search-ui-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("settings.json"), r#"{"glass":false,"shield":false}"#).unwrap();
+    std::fs::write(home.join("settings.json"), r#"{"glass":false,"shield":false,"language":"en"}"#).unwrap();
     std::fs::write(
         home.join("session.json"),
         r#"{"space":0,"spaces":[{"name":"Home","active":4,"tabs":[

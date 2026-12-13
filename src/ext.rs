@@ -6,6 +6,7 @@
 // storage, and the routes messages, ports and events take between pages, the
 // background page and the popup.
 
+use crate::lang::fill;
 use crate::address;
 use crate::browser::Browser;
 use crate::store;
@@ -621,7 +622,7 @@ fn ext_page(b: &mut Browser, id: &str, ctx: Ctx, url: &str, window: &mut Window,
             Some(cx.new(|_| wv))
         }
         Err(err) => {
-            b.note(&format!("The extension's page couldn't open: {err}"), cx);
+            b.note(&fill("The extension's page couldn't open: {why}", &[("why", &err.to_string())]), cx);
             None
         }
     }
@@ -1153,12 +1154,12 @@ pub fn fetch(id: &str) -> Result<Vec<u8>, String> {
     let out = std::process::Command::new("curl")
         .args(["-fsSL", "--max-time", "120", &url])
         .output()
-        .map_err(|e| format!("Couldn't reach the Chrome Web Store: {e}"))?;
+        .map_err(|e| fill("Couldn't reach the Chrome Web Store: {why}", &[("why", &e.to_string())]))?;
     if !out.status.success() {
-        return Err(format!("The Chrome Web Store answered: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(fill("The Chrome Web Store answered: {why}", &[("why", String::from_utf8_lossy(&out.stderr).trim())]));
     }
     if out.stdout.is_empty() {
-        return Err("The Chrome Web Store has nothing for that id — it may have been taken down".into());
+        return Err("The Chrome Web Store has nothing for that id. It may have been taken down".into());
     }
     Ok(out.stdout)
 }
@@ -1301,7 +1302,7 @@ fn check(folder: &Path) -> Result<Value, String> {
         .and_then(|b| serde_json::from_slice(strip_bom(&b)).ok())
         .ok_or("There's no manifest.json in it")?;
     if manifest["theme"].is_object() {
-        return Err("Chrome themes aren't supported in Search: choose a background in Settings › Appearance".into());
+        return Err("Chrome themes aren't supported: choose a background in Settings › Appearance".into());
     }
     if !matches!(manifest["manifest_version"].as_u64(), Some(2) | Some(3)) {
         return Err("Its manifest isn't one Chrome reads (manifest_version 2 or 3)".into());
@@ -1538,7 +1539,7 @@ fn installed(b: &mut Browser, info: Installed, window: &mut Window, cx: &mut Con
     b.exts.list.push(e);
     b.exts.save();
     run_background(b, &id, window, cx);
-    b.note(&format!("Added {name}. Pages opened from now on have it; reload one to use it there."), cx);
+    b.note(&fill("Added {name}. Pages opened from now on have it; reload one to use it there.", &[("name", &name)]), cx);
     cx.notify();
 }
 

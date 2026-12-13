@@ -76,7 +76,7 @@ mod imp {
         glib::gobject_ffi::g_object_unref(source);
         link.send(move |b, _, cx| {
             if filter == 0 {
-                b.note(&format!("The ad blocker couldn't start: {why}"), cx);
+                b.note(&crate::lang::fill("The ad blocker couldn't start: {why}", &[("why", &why.to_string())]), cx);
             }
             b.web.shield.filter = filter;
             web::settle(b);

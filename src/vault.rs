@@ -3,6 +3,7 @@
 // keychain. Only `passwords.json` (site and account name, never the
 // password) is ours, so the lists can be drawn without unlocking anything.
 
+use crate::lang::{fill, tr};
 use crate::address;
 use crate::browser::{Act, Browser};
 use crate::store;
@@ -216,7 +217,7 @@ fn app_do(b: &mut Browser, args: Vec<String>, input: Option<String>, wait: u64, 
 pub fn check(b: &mut Browser, cx: &mut Context<Browser>) {
     let name = app_name(&b.settings);
     app_do(b, vec!["list".into(), "https://example.com/".into()], None, 20, cx, move |b, r, cx| match r {
-        Ok(_) => b.note(&format!("{name} is connected and unlocked"), cx),
+        Ok(_) => b.note(&fill("{name} is connected and unlocked", &[("name", &name)]), cx),
         Err(Fail::Locked) => {
             let unlock: Act = Rc::new(|b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
                 app_do(b, vec!["unlock".into()], None, 300, cx, |b, r, cx| match r {
@@ -224,7 +225,7 @@ pub fn check(b: &mut Browser, cx: &mut Context<Browser>) {
                     Err(f) => say_fail(b, f, cx),
                 })
             });
-            b.offer(&format!("{name} is connected but locked"), Some(("Unlock", unlock)), cx);
+            b.offer(&fill("{name} is connected but locked", &[("name", &name)]), Some(("Unlock", unlock)), cx);
         }
         Err(f) => say_fail(b, f, cx),
     });
@@ -233,8 +234,8 @@ pub fn check(b: &mut Browser, cx: &mut Context<Browser>) {
 fn say_fail(b: &mut Browser, f: Fail, cx: &mut Context<Browser>) {
     let name = app_name(&b.settings);
     match f {
-        Fail::Locked => b.note(&format!("{name} is locked"), cx),
-        Fail::Missing => b.note(&format!("{name} isn't set up on this computer (Settings › Passwords)"), cx),
+        Fail::Locked => b.note(&fill("{name} is locked", &[("name", &name)]), cx),
+        Fail::Missing => b.note(&fill("{name} isn't set up on this computer (Settings › Passwords)", &[("name", &name)]), cx),
         Fail::Broken(why) => b.note(&format!("{name}: {why}"), cx),
     }
 }
@@ -258,7 +259,7 @@ fn forms_js(b: &Browser, id: u64, js: &str) {
     }
 }
 
-fn fill(b: &Browser, id: u64, user: &str, pass: &str) {
+fn type_in(b: &Browser, id: u64, user: &str, pass: &str) {
     let js = format!("window.__searchFill && window.__searchFill({}, {})", serde_json::to_string(user).unwrap(), serde_json::to_string(pass).unwrap());
     forms_js(b, id, &js);
 }
@@ -282,7 +283,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         ("fill", Keeper::Browser) => {
             let user = get("user");
             if let Some(pass) = lookup(&host, &user) {
-                fill(b, id, &user, &pass);
+                type_in(b, id, &user, &pass);
             }
         }
         ("focus", Keeper::App) => app_list(b, &url, cx, move |b, r, cx| match r {
@@ -308,7 +309,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 Ok(pass) => {
                     let now = b.tab(id).map(|t| address::host(&t.url)).unwrap_or_default();
                     if now == host {
-                        fill(b, id, &user, pass.trim_end_matches(['\n', '\r']));
+                        type_in(b, id, &user, pass.trim_end_matches(['\n', '\r']));
                     }
                 }
                 Err(f) => say_fail(b, f, cx),
@@ -330,7 +331,7 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
         return;
     }
     b.vault_pending = None;
-    let who = if user.is_empty() { "this sign-in".to_string() } else { user.clone() };
+    let who = if user.is_empty() { tr("this sign-in").to_string() } else { user.clone() };
     let site = host.trim_start_matches("www.").to_string();
     match keeper(&b.settings) {
         Keeper::Extension => {}
@@ -342,7 +343,7 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
                 let ok = keep(&host, &user, &pass);
                 b.note(if ok { "Saved to your keyring" } else { "The keyring didn't take it" }, cx);
             });
-            b.offer(&format!("Save the password for {who} on {site}?"), Some(("Save", save)), cx);
+            b.offer(&fill("Save the password for {who} on {site}?", &[("who", &who), ("site", &site)]), Some(("Save", save)), cx);
         }
         Keeper::App => {
             let url = format!("https://{host}/");
@@ -352,13 +353,13 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
                 let typed = pass.clone();
                 let name = app_name(&b.settings);
                 let ask = move |b: &mut Browser, id: Option<String>, cx: &mut Context<Browser>| {
-                    let (verb, text) = if id.is_some() { ("Update", format!("Update the password for {who} on {site} in {name}?")) } else { ("Save", format!("Save the password for {who} on {site} to {name}?")) };
+                    let (verb, text) = if id.is_some() { ("Update", fill("Update the password for {who} on {site} in {name}?", &[("who", &who), ("site", &site), ("name", &name)])) } else { ("Save", fill("Save the password for {who} on {site} to {name}?", &[("who", &who), ("site", &site), ("name", &name)])) };
                     let save: Act = Rc::new(move |b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
                         let mut args = vec!["save".to_string(), url.clone(), user.clone()];
                         args.extend(id.clone());
                         let name = app_name(&b.settings);
                         app_do(b, args, Some(pass.clone()), 60, cx, move |b, r, cx| match r {
-                            Ok(_) => b.note(&format!("Saved to {name}"), cx),
+                            Ok(_) => b.note(&fill("Saved to {name}", &[("name", &name)]), cx),
                             Err(f) => say_fail(b, f, cx),
                         });
                     });

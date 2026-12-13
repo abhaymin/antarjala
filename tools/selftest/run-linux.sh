@@ -1,7 +1,9 @@
 #!/bin/bash
 # Runs the full self-test on Linux in a fresh profile, screenshotting each MARK.
+# The scripts name things in English, whatever the desktop speaks.
 #   tools/selftest/run-linux.sh <binary> <out-dir> <window class>
 B=$1; R=$2; CLASS=${3:-antarjala}; IN=${4:-20}
+unset LANGUAGE; export LC_ALL=C.UTF-8
 rm -rf "$R"; mkdir -p "$R/home"
 echo '{"space":0,"spaces":[{"name":"Home","active":1,"tabs":[{"url":"","title":""}]}]}' > "$R/home/session.json"
 echo '{"theme":"light","shield":false}' > "$R/home/settings.json"
