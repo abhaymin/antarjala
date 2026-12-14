@@ -405,7 +405,8 @@ impl Browser {
             }),
             cx.subscribe_in(&edit, window, |b, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::PressEnter { .. } => b.go_edited(window, cx),
-                InputEvent::Blur => b.stop_editing(cx),
+                // Not when it is the window that lost the keyboard: an address is often fetched from another.
+                InputEvent::Blur if window.is_window_active() => b.stop_editing(cx),
                 _ => {}
             }),
             cx.subscribe_in(&tile, window, |b, _, ev: &InputEvent, window, cx| match ev {

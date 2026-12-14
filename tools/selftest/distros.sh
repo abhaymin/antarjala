@@ -11,7 +11,7 @@ mkdir /a && tar -xf /t/src.tar -C /a && cd /a
 cargo build --release 2>&1 | grep -E "^error" -A5 | head -20
 ls -l target/release/antarjala
 xvfb-run -a dbus-run-session -- cargo test --release 2>&1 | grep -E "test result|FAILED"
-for t in full extensions input; do
+for t in full extensions input split inspect; do
   TEST=$t xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- bash tools/selftest/run-linux.sh ./target/release/antarjala /tmp/a-$t antarjala >/dev/null 2>&1
   echo "$t: $(grep DONE /tmp/a-$t/report.txt || echo 'no report')"; grep FAIL /tmp/a-$t/report.txt
 done
