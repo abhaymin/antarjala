@@ -8,7 +8,7 @@ use std::sync::RwLock;
 macro_rules! langs {
     ($(($code:literal, $name:literal)),* $(,)?) => {
         /// Code, name in its own script, words.
-        pub const LANGS: &[(&str, &str, &str)] = &[$(($code, $name, include_str!(concat!("../shared/lang/", $code, ".json")))),*];
+        pub const LANGS: &[(&str, &str, &str)] = &[$(($code, $name, include_str!(concat!("../../shared/lang/", $code, ".json")))),*];
     };
 }
 langs![
@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn every_language_has_every_word() {
-        let en: Words = serde_json::from_str(include_str!("../shared/lang/en.json")).unwrap();
+        let en: Words = serde_json::from_str(include_str!("../../shared/lang/en.json")).unwrap();
         let mut bad = vec![];
         for (code, _, text) in LANGS {
             let words: Words = serde_json::from_str(text).unwrap_or_else(|e| panic!("{code}: {e}"));
@@ -127,9 +127,9 @@ mod tests {
     /// Every word the source asks for by name is in the list translators work from.
     #[test]
     fn every_word_asked_for_is_listed() {
-        let en: Words = serde_json::from_str(include_str!("../shared/lang/en.json")).unwrap();
+        let en: Words = serde_json::from_str(include_str!("../../shared/lang/en.json")).unwrap();
         let mut bad = vec![];
-        for text in [include_str!("view.rs"), include_str!("browser.rs"), include_str!("web.rs"), include_str!("ext.rs"), include_str!("vault.rs"), include_str!("native.rs"), include_str!("address.rs")] {
+        for text in [include_str!("../../src/view.rs"), include_str!("../../src/browser.rs"), include_str!("../../src/web.rs"), include_str!("../../src/ext.rs"), include_str!("../../src/vault.rs"), include_str!("../../src/native.rs"), include_str!("address.rs")] {
             for ask in ["tr(\"", "fill(\"", ".note(\"", "Err(\"", "ok_or(\"", "placeholder(\""] {
                 for part in text.split(ask).skip(1) {
                     let Some(word) = part.split('"').next() else { continue };

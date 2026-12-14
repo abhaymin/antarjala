@@ -5,7 +5,11 @@ edition = "2021"
 description = "Search (driceroland/Search) for Linux, macOS and Windows: GPUI for the browser, the OS's web engine for the pages, in Rust"
 license = "MIT"
 
+[workspace]
+members = ["core"]
+
 [dependencies]
+antarjala-core = { path = "core" }
 # Already in the build through GPUI; named here to decode the window icon.
 image = { version = "0.25", default-features = false, features = ["png"] }
 gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "x11", "component", "assets"] }

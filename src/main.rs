@@ -10,22 +10,20 @@
 //   cargo test
 // With linuxbrew's pkg-config first on PATH, prefix both with PKG_CONFIG=/usr/bin/pkg-config.
 
-mod address;
 mod browser;
 mod ext;
 mod selftest;
 mod keys;
-mod lang;
 mod native;
-#[cfg(any(windows, test))]
-mod rules;
-mod store;
 mod vault;
 mod view;
 mod web;
 #[cfg(test)]
 mod ui_test;
 
+#[cfg(windows)]
+use antarjala_core::rules;
+use antarjala_core::{address, lang, store};
 use gpui_kit::*;
 
 /// gpui-component's own theme follows Search's light or dark, and paints no ground of

@@ -9,8 +9,18 @@ pub fn user_home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default())
 }
 
-/// Where the files live: `$SEARCH_HOME`, else the OS's place for an app's data.
+static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// A phone's app is told its folder by the system. The first one given stays.
+pub fn set_home(dir: PathBuf) {
+    let _ = HOME.set(dir);
+}
+
+/// Where the files live: the folder given, else `$SEARCH_HOME`, else the OS's place for an app's data.
 pub fn home() -> PathBuf {
+    if let Some(dir) = HOME.get() {
+        return dir.clone();
+    }
     let dir = std::env::var("SEARCH_HOME").map(PathBuf::from).unwrap_or_else(|_| {
         let data = if cfg!(target_os = "macos") {
             user_home().join("Library/Application Support")

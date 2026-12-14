@@ -49,7 +49,7 @@
 | `{"op":"open","dir":"/x","lang":"hi"}` | `{"ok":true}` |
 | `{"op":"go","text":"example.com"}` | `{"url":"https://example.com"}`, or `{"url":null}` when refused |
 | `{"op":"editable","url":"https://example.com/"}` | `{"text":"example.com"}` |
-| `{"op":"host","url":"https://www.example.com/a"}` | `{"text":…}` as `address::bare` gives it |
+| `{"op":"host","url":"https://www.example.com/a"}` | `{"text":"example.com"}` |
 | `{"op":"word","text":"Reload"}` | `{"text":"…"}` in the language opened with |
 
 - [ ] Tests: each row above; `"தமிழ் 😀 \"x\""` comes back inside the search address; `"{"`, `{}` and `{"op":"nope"}` each answer with `error`

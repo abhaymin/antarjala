@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn shield_rules_read_as_webkit_reads_them() {
-        let r = Rules::parse(crate::web::SHIELD);
+        let r = Rules::parse(include_str!("../../shared/shield.json"));
         assert!(r.blocks("https://securepubads.g.doubleclick.net/tag/js/gpt.js", "https://www.theguardian.com/"));
         assert!(r.blocks("https://www.google-analytics.com/analytics.js", "https://example.org/a"));
         // First-party requests are the site's own.
