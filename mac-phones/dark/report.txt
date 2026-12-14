@@ -4,6 +4,7 @@ PASS expect editing on
 PASS expect keyboard on
 PASS expect url 127.0.0.1:8765/phone.html
 PASS expect editing off
+PASS expect back off
 PASS expect bar 127.0.0.1
 PASS js window.early => function
 PASS expect heard one,two,மூன்று 😀
@@ -15,16 +16,22 @@ PASS js window.asked || (window.asked = ask('https://en.wikipedia.org/static/fav
 PASS js window.got => loaded
 PASS js window.__searchDusk(true) => darkened
 PASS js window.__searchDusk(false) => off
+PASS js (window.tall = innerHeight) > 0 => true
 PASS expect editing on
 PASS expect keyboard on
 PASS expect selected 127.0.0.1:8765/phone.html
+PASS js innerHeight === window.tall => true
 PASS expect editing off
 PASS expect bar 127.0.0.1
+PASS js location.hash = 'further' => further
+PASS expect back on
+PASS js location.hash === '' => true
 PASS js window.marker = 'before' => before
 PASS expect reload on
+PASS expect bar 127.0.0.1
 PASS expect reload off
 PASS expect keyboard off
 PASS js window.early => function
 PASS js String(window.marker) => undefined
 PASS js window.got => blocked
-DONE 29 passed, 0 failed
+DONE 36 passed, 0 failed

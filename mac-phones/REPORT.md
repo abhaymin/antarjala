@@ -1,4 +1,34 @@
-# iPhone proof and desktop on macOS (2026-12-14)
+# Round 2: the approved bar, and a real iPhone, b5dad9d (2026-12-14)
+
+Same Mac and simulator as round 1. `light/`, `dark/` and `build.log` are now this round's; round 1's are in git.
+
+- Simulator build: first try, no changes. Two warnings: `contentEdgeInsets` (App.swift:158) and
+  `traitCollectionDidChange` (App.swift:282), both deprecated.
+- phone.test: light 36 passed, 0 failed; dark 36 passed, 0 failed (a third run, dark, while recording: the same).
+- Seen right: the bar with Back and the name; the page's lower corners and line; the bar over the keyboard while
+  the page keeps its size; the name still there after the page's process dies.
+- A text box at the foot of a page, tapped with a real touch: WebKit moves it above the keyboard, the bar stays
+  under (`light/text-box.png`), and the page comes back when the keyboard closes. One plain page, light only.
+- First page after an install, dark: blank white for about 0.08 s (10.237 to 10.315 s), from about 0.3 s. Not
+  quite gone. One recording, and the test page is white itself.
+
+## Real iPhone (15 Pro Max, iOS 27.3), identifier com.abhaymenon.antarjala
+- The Xcode project opens and builds as written.
+- The first install was refused, 0xe8008012: the profile did not have the phone. `-target` names no device, so
+  Xcode never adds it. device.sh now builds the scheme with `-destination id=<phone>` and
+  `-allowProvisioningDeviceRegistration`. After that it installed.
+- Signed under the team's wildcard profile. The phone is now in it; it runs out on 2027-12-14.
+- Not opened yet: the phone was locked. No page has been loaded on it and there is no picture.
+
+## Small things
+- With the address being edited on a white page in dark mode, the page shows white in the two corners beside the
+  keyboard's round top (`dark/address.png`).
+- Xcode warns about the traditional headermap style; `ALWAYS_SEARCH_USER_PATHS = NO` would quiet it. Left alone.
+
+## Not done
+- Desktop tests were not run again; landscape; other iOS versions; large text.
+
+# Round 1: iPhone proof and desktop on macOS, fb0a7f1 (2026-12-14)
 
 Mac mini M4, macOS 27.3 (26C60), Xcode 27.2 (27B52), cargo 1.100.0. Source: fb0a7f1, unchanged.
 Simulator: iPhone 17 Pro, iOS 26.5.

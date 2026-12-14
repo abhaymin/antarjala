@@ -1,11 +1,19 @@
-info: downloading component rust-std
-ios/App.swift:120:16: warning: 'contentEdgeInsets' was deprecated in iOS 15.0: This property is ignored when using UIButtonConfiguration [#DeprecatedDeclaration]
-118 |         reload.backgroundColor = wash
-119 |         reload.layer.cornerRadius = 24
-120 |         reload.contentEdgeInsets = UIEdgeInsets(top: 0, left: 24, bottom: 0, right: 24)
+info: component rust-std for target aarch64-apple-ios-sim is up to date
+ios/App.swift:158:16: warning: 'contentEdgeInsets' was deprecated in iOS 15.0: This property is ignored when using UIButtonConfiguration [#DeprecatedDeclaration]
+156 |         reload.backgroundColor = wash
+157 |         reload.layer.cornerRadius = 16
+158 |         reload.contentEdgeInsets = UIEdgeInsets(top: 0, left: 24, bottom: 0, right: 24)
     |                `- warning: 'contentEdgeInsets' was deprecated in iOS 15.0: This property is ignored when using UIButtonConfiguration [#DeprecatedDeclaration]
-121 |         reload.isHidden = true
-122 |         reload.addAction(UIAction { [weak self] _ in self?.again() }, for: .touchUpInside)
+159 |         reload.isHidden = true
+160 |         reload.addAction(UIAction { [weak self] _ in self?.again() }, for: .touchUpInside)
+
+ios/App.swift:282:15: warning: 'traitCollectionDidChange' was deprecated in iOS 17.0: Use the trait change registration APIs declared in the UITraitChangeObservable protocol [#DeprecatedDeclaration]
+280 | 
+281 |     override func traitCollectionDidChange(_ before: UITraitCollection?) {
+282 |         super.traitCollectionDidChange(before)
+    |               `- warning: 'traitCollectionDidChange' was deprecated in iOS 17.0: Use the trait change registration APIs declared in the UITraitChangeObservable protocol [#DeprecatedDeclaration]
+283 |         setNeedsLayout()
+284 |     }
 
 [#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
 ios/build/Antarjala.app
