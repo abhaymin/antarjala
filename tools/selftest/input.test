@@ -73,6 +73,13 @@ type example.com
 press enter
 expect url example.com
 
+# A press in the page leaves the address too. (Test clicks stop at the window, so the page makes its own.)
+click row example.com
+expect part tab-address
+js (document.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})), 'pressed') => pressed
+expect nopart tab-address
+expect url example.com
+
 # The gear opens Settings as a tab; sections, switches and pictures answer clicks.
 click door
 expect active settings
