@@ -47,7 +47,13 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     let back = UIButton(type: .system)
     let reload = UIButton(type: .system)
     private let bar = UIView()
+    private let said = UILabel()
+    private let room = UIScrollView()   // it scrolls for the largest text on a phone held sideways
+    private let progress = UIProgressView(progressViewStyle: .bar)
     private var resting: NSLayoutConstraint!, lifted: NSLayoutConstraint!
+    private var beside: [NSLayoutConstraint] = [], alone: [NSLayoutConstraint] = []   // the address, with Back and without
+    private let ground = Screen.grey(0xff, 0x1c), ink = Screen.grey(0x17, 0xed), wash = Screen.grey(0xe7, 0x2d), frame = Screen.grey(0xf4, 0x13)
+    private var lost: URL?   // the address that could not be opened, while the card says so
     private(set) var url: URL?   // kept here: WebKit forgets it when the page's process dies
     private(set) var heard: [String] = []
     private(set) var filter: WKContentRuleList?
@@ -73,15 +79,16 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
         page.allowsBackForwardNavigationGestures = true
         watching = [page.observe(\.url) { [weak self] page, _ in
             MainActor.assumeIsolated {
-                guard let self, let to = page.url else { return }
+                guard let self, self.lost == nil, let to = page.url, to.absoluteString != "about:blank" else { return }
                 self.url = to
                 if !self.field.isFirstResponder { self.name() }
             }
         }, page.observe(\.canGoBack, options: .initial) { [weak self] page, _ in
-            MainActor.assumeIsolated {
-                self?.back.isEnabled = page.canGoBack
-                self?.back.alpha = page.canGoBack ? 1 : 0.4
-            }
+            MainActor.assumeIsolated { self?.canGoBack() }
+        }, page.observe(\.estimatedProgress) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.loading() }
+        }, page.observe(\.isLoading) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.loading() }
         }]
         build()
 
@@ -104,9 +111,10 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     }
 
     private func build() {
-        let ground = Self.grey(0xff, 0x1c), ink = Self.grey(0x17, 0xed), wash = Self.grey(0xe7, 0x2d), frame = Self.grey(0xf4, 0x13)
         view.backgroundColor = frame
         bar.backgroundColor = frame
+        let under = UIView()   // below the bar: the keyboard's corners are round, and would show the page
+        under.backgroundColor = frame
         page.isHidden = true   // until it has something to show: an empty one is white, at night too
 
         // The page is a card, as on the desktop: round where it meets the bar, with a line one pixel fine around it.
@@ -130,7 +138,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
         back.setImage(arrow.withRenderingMode(.alwaysTemplate).imageFlippedForRightToLeftLayoutDirection(), for: .normal)
         back.tintColor = ink
         back.accessibilityLabel = Core.word("Back")
-        back.addAction(UIAction { [weak self] _ in _ = self?.page.goBack() }, for: .touchUpInside)
+        back.addAction(UIAction { [weak self] _ in self?.goBack() }, for: .touchUpInside)
 
         field.delegate = self
         field.backgroundColor = wash
@@ -140,32 +148,61 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
         field.maximumContentSizeCategory = .extraExtraExtraLarge   // 23, about 1.3 times: the bar has one line
         field.attributedPlaceholder = NSAttributedString(string: Core.word("Search or enter address"), attributes: [.foregroundColor: Self.grey(0x5c, 0xa6)])
         field.textAlignment = .center
+        field.accessibilityLabel = Core.word("Address")
+        field.tintColor = ink
         field.layer.cornerRadius = 16
         field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 1))
         field.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 1))
         field.leftViewMode = .always
-        field.rightViewMode = .always
+        field.rightViewMode = .unlessEditing
+        field.clearButtonMode = .whileEditing
+        field.addAction(UIAction { [weak self] _ in self?.direct() }, for: .editingChanged)
         field.keyboardType = .webSearch
         field.returnKeyType = .go
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
         field.spellCheckingType = .no
 
-        reload.setTitle(Core.word("Reload"), for: .normal)
-        reload.setTitleColor(ink, for: .normal)
-        reload.backgroundColor = wash
-        reload.layer.cornerRadius = 16
-        reload.contentEdgeInsets = UIEdgeInsets(top: 0, left: 24, bottom: 0, right: 24)
+        var look = UIButton.Configuration.filled()
+        look.title = Core.word("Reload")
+        look.baseBackgroundColor = ink
+        look.baseForegroundColor = ground
+        look.cornerStyle = .fixed
+        look.background.cornerRadius = 16
+        look.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 24, bottom: 12, trailing: 24)
+        look.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { was in
+            var now = was
+            now.font = UIFontMetrics(forTextStyle: .callout).scaledFont(for: .systemFont(ofSize: 16, weight: .semibold))
+            return now
+        }
+        reload.configuration = look
         reload.isHidden = true
         reload.addAction(UIAction { [weak self] _ in self?.again() }, for: .touchUpInside)
 
-        // A press on the page ends the editing of the address, and is still the page's.
+        said.font = .preferredFont(forTextStyle: .callout)
+        said.adjustsFontForContentSizeCategory = true
+        said.textColor = Self.grey(0x5c, 0xa6)
+        said.textAlignment = .center
+        said.numberOfLines = 0
+        said.isHidden = true
+        let notice = UIStackView(arrangedSubviews: [said, reload])
+        notice.axis = .vertical
+        notice.alignment = .center
+        notice.spacing = 24
+        room.isHidden = true
+        room.alwaysBounceVertical = false
+
+        progress.progressTintColor = ink
+        progress.trackTintColor = .clear
+        progress.alpha = 0
+
+        // A press on the card ends the editing of the address, page or none, and is still the page's.
         let press = UITapGestureRecognizer(target: self, action: #selector(stopEditing))
         press.cancelsTouchesInView = false
         press.delegate = self
-        page.addGestureRecognizer(press)
+        card.addGestureRecognizer(press)
 
-        for (part, home) in [(card, view!), (bar, view!), (page!, card), (reload, card), (back, bar), (field, bar)] as [(UIView, UIView)] {
+        for (part, home) in [(card, view!), (under, view!), (bar, view!), (page!, card), (room, card), (notice, room), (progress, card), (back, bar), (field, bar)] as [(UIView, UIView)] {
             part.translatesAutoresizingMaskIntoConstraints = false
             home.addSubview(part)
         }
@@ -174,7 +211,11 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
         let safe = view.safeAreaLayoutGuide
         resting = bar.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
         lifted = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
-        NSLayoutConstraint.activate([
+        beside = [field.leadingAnchor.constraint(equalTo: back.trailingAnchor, constant: 8),
+                  field.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16)]
+        alone = [field.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
+                 field.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8)]
+        NSLayoutConstraint.activate(beside + [
             card.topAnchor.constraint(equalTo: safe.topAnchor),
             card.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             card.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
@@ -191,12 +232,26 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             back.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             back.widthAnchor.constraint(equalToConstant: 44),
             back.heightAnchor.constraint(equalToConstant: 44),
-            field.leadingAnchor.constraint(equalTo: back.trailingAnchor, constant: 8),
-            field.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
             field.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             field.heightAnchor.constraint(equalToConstant: 44),
-            reload.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-            reload.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            under.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            under.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            under.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            under.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            progress.topAnchor.constraint(equalTo: card.topAnchor),
+            progress.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            progress.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            room.topAnchor.constraint(equalTo: card.topAnchor),
+            room.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            room.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            room.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            room.contentLayoutGuide.widthAnchor.constraint(equalTo: room.frameLayoutGuide.widthAnchor),
+            room.contentLayoutGuide.heightAnchor.constraint(greaterThanOrEqualTo: room.frameLayoutGuide.heightAnchor),
+            notice.leadingAnchor.constraint(equalTo: room.contentLayoutGuide.leadingAnchor, constant: 32),
+            notice.trailingAnchor.constraint(equalTo: room.contentLayoutGuide.trailingAnchor, constant: -32),
+            notice.topAnchor.constraint(greaterThanOrEqualTo: room.contentLayoutGuide.topAnchor, constant: 24),
+            notice.bottomAnchor.constraint(lessThanOrEqualTo: room.contentLayoutGuide.bottomAnchor, constant: -24),
+            notice.centerYAnchor.constraint(equalTo: room.contentLayoutGuide.centerYAnchor),
             reload.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
         ])
     }
@@ -204,7 +259,53 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     private func lift(_ up: Bool) {
         (up ? resting : lifted).isActive = false
         (up ? lifted : resting).isActive = true
+        NSLayoutConstraint.deactivate(up ? beside : alone)
+        NSLayoutConstraint.activate(up ? alone : beside)
+        back.isHidden = up
+        field.backgroundColor = up ? ground : wash
+        ring()
         UIView.animate(withDuration: 0.25) { self.view.layoutIfNeeded() }
+    }
+
+    /// The line around the address while it is edited: a layer's, so it is told of light and dark.
+    private func ring() {
+        field.layer.borderWidth = field.isFirstResponder ? 2 : 0
+        field.layer.borderColor = ink.resolvedColor(with: traitCollection).cgColor
+    }
+
+    override func traitCollectionDidChange(_ before: UITraitCollection?) {
+        super.traitCollectionDidChange(before)
+        ring()
+    }
+
+    private func loading() {
+        let on = page.isLoading
+        if on && progress.alpha == 0 { progress.setProgress(0, animated: false) }
+        progress.setProgress(Float(page.estimatedProgress), animated: on && !UIAccessibility.isReduceMotionEnabled)
+        UIView.animate(withDuration: 0.2) { self.progress.alpha = on ? 1 : 0 }
+    }
+
+    private func canGoBack() {
+        let can = page.canGoBack || (lost != nil && page.url != nil && page.url?.absoluteString != "about:blank")
+        back.isEnabled = can
+        back.alpha = can ? 1 : 0.4
+    }
+
+    /// From a page that could not be opened, back to the one that is still there.
+    private func goBack() {
+        guard lost != nil else { _ = page.goBack(); return }
+        quiet()
+        page.isHidden = false
+        url = page.url
+        name()
+    }
+
+    private func quiet() {
+        lost = nil
+        room.isHidden = true
+        said.isHidden = true
+        reload.isHidden = true
+        canGoBack()
     }
 
     func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
@@ -212,13 +313,12 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     @objc func stopEditing() { field.resignFirstResponder() }
 
     func load(_ to: URL) {
-        reload.isHidden = true
+        quiet()
         if settled { page.load(URLRequest(url: to)) } else { held = to }
     }
 
     func again() {
-        reload.isHidden = true
-        page.reload()
+        if let lost { load(lost) } else { quiet(); page.reload() }
     }
 
     /// For the test: the ad blocker off and on.
@@ -232,7 +332,21 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     private func name() {
         let editing = field.isFirstResponder
         field.textAlignment = editing ? .natural : .center
+        // A name too long loses its beginning: its end says whose site it is.
+        let line = NSMutableParagraphStyle()
+        line.alignment = field.textAlignment
+        line.lineBreakMode = editing ? .byTruncatingTail : .byTruncatingHead
+        field.defaultTextAttributes[.paragraphStyle] = line
         field.text = url.flatMap { Core.ask(editing ? "editable" : "host", ["url": $0.absoluteString])["text"] as? String } ?? ""
+        direct()
+    }
+
+    /// An address reads from the left in every language; only words that begin in Arabic's or Urdu's letters don't.
+    private func direct() {
+        guard field.markedTextRange == nil, let all = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument) else { return }
+        let first = field.text?.unicodeScalars.first { $0.properties.isAlphabetic }?.value
+        let right = first.map { (0x590...0x8ff).contains($0) || (0xfb1d...0xfdff).contains($0) || (0xfe70...0xfeff).contains($0) } ?? false
+        field.setBaseWritingDirection(field.text?.isEmpty != false ? .natural : right ? .rightToLeft : .leftToRight, for: all)
     }
 
     func textFieldDidBeginEditing(_ field: UITextField) {
@@ -260,9 +374,28 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     }
 
     // Shown once the first of it is here: until then it is an empty white, over a dark app too.
-    func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) { view.isHidden = false }
+    func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) { quiet(); view.isHidden = false }
 
-    func webViewWebContentProcessDidTerminate(_ view: WKWebView) { reload.isHidden = false }
+    // Nothing of it came: the card says why. A download, or one that another took the place of, is not a failure.
+    func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let why = error as NSError
+        guard why.code != NSURLErrorCancelled, !(why.domain == "WebKitErrorDomain" && why.code == 102) else { return }
+        lost = why.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? url
+        url = lost
+        view.isHidden = true
+        said.text = Core.word("The page couldn't open: {why}").replacingOccurrences(of: "{why}", with: "\u{2068}\(why.localizedDescription)\u{2069}")   // kept apart: it may read the other way
+        room.isHidden = false
+        said.isHidden = false
+        reload.isHidden = false
+        canGoBack()
+        if !field.isFirstResponder { name() }
+        UIAccessibility.post(notification: .screenChanged, argument: said)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+        room.isHidden = false
+        reload.isHidden = false
+    }
 }
 
 /// The page's card. Its line is a layer's, which does not follow light and dark by itself.

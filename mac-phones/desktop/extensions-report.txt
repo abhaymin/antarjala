@@ -1,0 +1,15 @@
+Antarjāla self-test on macos (aarch64)
+PASS expect url eimadpbcbfnmbkopoojfekhnkhdbieeh
+PASS expect storebar on
+MARK store-bar
+PASS expect ext eimadpbcbfnmbkopoojfekhnkhdbieeh
+MARK store-installed
+PASS expect storebar off
+PASS js document.querySelectorAll('style.darkreader, style[class*="darkreader"]').length > 0 ? 'dark reader on' : 'not yet' => dark reader on
+MARK darkreader
+MARK settings-extensions
+PASS expect offer Remove Dark Reader
+MARK ask-remove
+PASS expect ext eimadpbcbfnmbkopoojfekhnkhdbieeh
+PASS expect noext eimadpbcbfnmbkopoojfekhnkhdbieeh
+DONE 8 passed, 0 failed

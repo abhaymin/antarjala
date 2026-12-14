@@ -1,0 +1,50 @@
+Antarjāla self-test on macos (aarch64)
+PASS expect field open
+PASS expect url example.com
+PASS expect field closed
+PASS expect tabs 2
+PASS expect field open
+PASS expect url example.org
+PASS expect url example.com
+MARK click-row
+MARK hover
+PASS expect order example.org example.com
+MARK drag
+PASS expect tabs 1
+PASS expect url example.com
+PASS expect tabs 2
+PASS expect field open
+PASS expect tabs 1
+PASS expect tabs 2
+PASS expect tabs 1
+PASS js (function(){ var a = document.createElement('audio'); Object.defineProperty(a, 'paused', { value: false }); document.body.appendChild(a); a.dispatchEvent(new Event('timeupdate')); return 'sounding' })() => sounding
+PASS expect used 9
+PASS expect part tab-address
+MARK tab-address
+PASS expect url example.org
+PASS expect nopart tab-address
+PASS expect part tab-address
+PASS expect nopart tab-address
+PASS expect url example.org
+PASS expect url example.com
+PASS expect part tab-address
+PASS js (document.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})), 'pressed') => pressed
+PASS expect nopart tab-address
+PASS expect url example.com
+PASS expect active settings
+PASS expect setting shows_reading false
+PASS expect setting shows_reading true
+PASS expect setting page_card false
+MARK edge
+PASS expect setting page_card true
+PASS expect setting theme "dark"
+MARK dark
+PASS expect setting theme "light"
+MARK keyboard
+PASS expect setting theme "dark"
+PASS expect setting theme "light"
+PASS expect part switch set-reading
+MARK find-setting
+PASS expect setting shows_reading false
+MARK menu
+DONE 39 passed, 0 failed

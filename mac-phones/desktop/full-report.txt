@@ -1,0 +1,36 @@
+Antarjāla self-test on macos (aarch64)
+PASS expect field open
+PASS expect url example.com
+PASS expect field closed
+PASS js document.title => Example Domain
+MARK page
+PASS expect tabs 2
+PASS expect field open
+PASS expect url lovelace
+MARK search
+PASS expect url wikipedia.org/wiki/Ada_Lovelace
+PASS expect title Ada Lovelace
+PASS expect url example.org
+PASS expect url wikipedia.org
+PASS expect title Ada Lovelace
+PASS js (window.scrollTo(0, ((document.scrollingElement || document.documentElement).scrollHeight - innerHeight) / 2), 'scrolled') => scrolled
+PASS expect read 0.5
+MARK reading
+PASS js (window.scrollTo(0, 0), 'top') => top
+PASS expect read 0
+MARK find
+PASS js getComputedStyle(document.documentElement).colorScheme + ' ' + getComputedStyle(document.body).backgroundColor => rgb
+MARK dark
+PASS js Promise.race([fetch('https://securepubads.g.doubleclick.net/tag/js/gpt.js', {mode: 'no-cors'}).then(function(){ return 'loaded' }, function(){ return 'blocked' }), new Promise(function(r){ setTimeout(function(){ r('still waiting after 6 s') }, 6000) })]) => blocked
+PASS js fetch('https://en.wikipedia.org/static/favicon/wikipedia.ico', {mode: 'no-cors'}).then(function(){ return 'loaded' }, function(){ return 'blocked' }) => loaded
+PASS expect split on
+PASS expect field open
+MARK split
+MARK edge
+PASS expect active settings
+MARK settings
+PASS expect tabs 4
+PASS expect tabs 3
+PASS expect tabs 4
+PASS expect saved wikipedia.org
+DONE 26 passed, 0 failed
