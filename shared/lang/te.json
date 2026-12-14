@@ -322,6 +322,7 @@
  "Add a site": "సైట్‌ను జోడించు",
  "Remove from Home": "హోమ్ నుండి తీసివేయి",
  "Address": "చిరునామా",
+ "Clear the address": "చిరునామాను తొలగించు",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "“మధ్యలోని వల”: ప్రశాంతమైన వెబ్ బ్రౌజర్. GPUI బ్రౌజర్‌ను గీస్తుంది; మీ సిస్టమ్ వెబ్ ఇంజిన్ పేజీలను గీస్తుంది.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} Office Commun వారి Mac బ్రౌజర్ Search (driceroland/Search) నుండి మొదలై దాన్ని ముందుకు తీసుకెళ్తుంది: ఇతర సిస్టమ్‌లు, Chrome ఎక్స్‌టెన్షన్‌లు, ఏజెంట్లు, సింక్.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} Office Commun వారి Mac బ్రౌజర్ Search (driceroland/Search) నుండి మొదలై దాన్ని ముందుకు తీసుకెళ్తుంది: Chrome ఎక్స్‌టెన్షన్‌లు, పాస్టెల్ లేదా నోయిర్ రూపం, అన్నీ దాదాపు 2 MB లో, Linux లో.",

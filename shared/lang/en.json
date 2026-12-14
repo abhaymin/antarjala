@@ -322,6 +322,7 @@
  "Add a site": "",
  "Remove from Home": "",
  "Address": "",
+ "Clear the address": "a phone's button, beside the address being typed: empties the field",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "“The net between” is what the name Antarjāla means; GPUI is a name",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "Search, Office Commun and driceroland/Search are names",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "Search, Office Commun and driceroland/Search are names",

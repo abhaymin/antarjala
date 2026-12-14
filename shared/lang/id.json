@@ -322,6 +322,7 @@
  "Add a site": "Tambah situs",
  "Remove from Home": "Hapus dari Beranda",
  "Address": "Alamat",
+ "Clear the address": "Hapus alamat",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "“Jaring di antara”: peramban web yang tenang. GPUI menggambar peramban, mesin web sistem Anda menggambar halamannya.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} bermula dari Search, peramban Mac oleh Office Commun (driceroland/Search), dan membawanya lebih jauh: sistem lain, ekstensi Chrome, agen, sinkronisasi.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} bermula dari Search, peramban Mac oleh Office Commun (driceroland/Search), dan membawanya lebih jauh: ekstensi Chrome, tampilan pastel atau noir, semuanya dalam sekitar 2 MB, di Linux.",

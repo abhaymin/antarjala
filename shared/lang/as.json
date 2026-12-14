@@ -322,6 +322,7 @@
  "Add a site": "ছাইট যোগ কৰক",
  "Remove from Home": "হোমৰ পৰা আঁতৰাওক",
  "Address": "ঠিকনা",
+ "Clear the address": "ঠিকনাটো মচক",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "“মাজৰ জাল”: এটা শান্ত ৱেব ব্ৰাউজাৰ। ব্ৰাউজাৰটো আঁকে GPUIএ; পৃষ্ঠাবোৰ আঁকে আপোনাৰ ছিষ্টেমৰ ৱেব ইঞ্জিনে।",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app}ৰ আৰম্ভণি Office Communৰ Mac ব্ৰাউজাৰ Search (driceroland/Search)ৰ পৰা, আৰু ই ইয়াক আৰু আগুৱাই নিয়ে: আন ছিষ্টেম, Chrome এক্সটেনশ্বন, এজেণ্ট, ছিংক।",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app}ৰ আৰম্ভণি Office Communৰ Mac ব্ৰাউজাৰ Search (driceroland/Search)ৰ পৰা, আৰু ই ইয়াক আৰু আগুৱাই নিয়ে: Chrome এক্সটেনশ্বন, পেষ্টেল বা নোৱাৰ চেহেৰা, সকলো প্ৰায় ২ MBত, Linuxত।",

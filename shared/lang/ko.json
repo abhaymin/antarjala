@@ -322,6 +322,7 @@
  "Add a site": "사이트 추가",
  "Remove from Home": "홈에서 제거",
  "Address": "주소",
+ "Clear the address": "주소 지우기",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "“사이의 그물”: 조용한 웹 브라우저. 브라우저 화면은 GPUI가, 페이지는 시스템의 웹 엔진이 그립니다.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app}은(는) Office Commun의 Mac용 브라우저 Search(driceroland/Search)에서 출발해 다른 시스템, Chrome 확장 프로그램, 에이전트, 동기화까지 넓혀 갑니다.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app}은(는) Office Commun의 Mac용 브라우저 Search(driceroland/Search)에서 출발해 Chrome 확장 프로그램, 파스텔 또는 누아르 스타일, 약 2MB의 가벼움으로 Linux에서 이어갑니다.",

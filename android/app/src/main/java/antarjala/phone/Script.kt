@@ -43,18 +43,18 @@ class Script(private val app: MainActivity, script: String) {
                 val (what, want) = (rest.split(" ", limit = 2) + "").let { it[0] to it[1] }
                 val is_ = when (what) {
                     "url" -> app.url
-                    "bar" -> app.field.text.toString()
+                    "bar", "ends" -> app.field.text.toString()
                     "editing" -> if (app.field.isFocused) "on" else "off"
                     "keyboard" -> keyboard()
                     "selected" -> app.field.run { text.substring(selectionStart, selectionEnd) }
                     "heard" -> app.heard.joinToString(",")
-                    "reload" -> if (app.reload.visibility == View.VISIBLE) "on" else "off"
+                    "reload" -> if (app.reload.isShown) "on" else "off"
                     "back" -> if (app.back.isEnabled) "on" else "off"
                     "shield" -> if (app.filter != null) "ready" else "none"
                     "core" -> Core.word(want)
                     else -> "no such check"
                 }
-                has(is_, if (what == "url") is_.contains(want) else is_ == want)
+                has(is_, when (what) { "url" -> is_.contains(want); "ends" -> is_.endsWith(want) && is_.startsWith("…"); else -> is_ == want })
             }
             else -> { failed++; say("FAIL $step (no such step)"); then(0) }
         }

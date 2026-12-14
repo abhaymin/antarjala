@@ -322,6 +322,7 @@
  "Add a site": "سائٹ شامل کریں",
  "Remove from Home": "ہوم سے ہٹائیں",
  "Address": "پتا",
+ "Clear the address": "پتا صاف کریں",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "“بیچ کا جال”: ایک پرسکون ویب براؤزر۔ براؤزر کو GPUI بناتا ہے؛ صفحات آپ کے سسٹم کا ویب انجن بناتا ہے۔",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} کا آغاز Office Commun کے Mac براؤزر Search (driceroland/Search) سے ہوا، اور یہ اسے مزید آگے لے جاتا ہے: دوسرے سسٹم، Chrome ایکسٹینشنز، ایجنٹس، سنک۔",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} کا آغاز Office Commun کے Mac براؤزر Search (driceroland/Search) سے ہوا، اور یہ اسے مزید آگے لے جاتا ہے: Chrome ایکسٹینشنز، پیسٹل یا نوار انداز، سب کچھ تقریباً 2 MB میں، Linux پر۔",

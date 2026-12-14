@@ -322,6 +322,7 @@
  "Add a site": "Website hinzufügen",
  "Remove from Home": "Aus Start entfernen",
  "Address": "Adresse",
+ "Clear the address": "Adresse löschen",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "„Das Netz dazwischen“: ein ruhiger Webbrowser. GPUI zeichnet den Browser, die Web-Engine Ihres Systems die Seiten.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} ging aus Search hervor, dem Mac-Browser von Office Commun (driceroland/Search), und führt ihn weiter: andere Systeme, Chrome-Erweiterungen, Agenten, Synchronisierung.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} ging aus Search hervor, dem Mac-Browser von Office Commun (driceroland/Search), und führt ihn weiter: Chrome-Erweiterungen, ein Look in Pastell oder Noir, alles in etwa 2 MB, unter Linux.",

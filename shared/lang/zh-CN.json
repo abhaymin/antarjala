@@ -322,6 +322,7 @@
  "Add a site": "添加网站",
  "Remove from Home": "从主页移除",
  "Address": "地址",
+ "Clear the address": "清除地址",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "“间之网”：一款安静的网络浏览器。GPUI 绘制浏览器，你系统自带的网页引擎绘制页面。",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} 起源于 Office Commun 的 Mac 浏览器 Search（driceroland/Search），并在此基础上继续拓展：更多系统、Chrome 扩展程序、智能体、同步。",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} 起源于 Office Commun 的 Mac 浏览器 Search（driceroland/Search），并在此基础上继续拓展：Chrome 扩展程序、粉彩或墨黑外观，全部仅约 2 MB，运行于 Linux。",

@@ -322,6 +322,7 @@
  "Add a site": "サイトを追加",
  "Remove from Home": "ホームから削除",
  "Address": "アドレス",
+ "Clear the address": "アドレスを消去",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "「間の網」: 静かなウェブブラウザ。ブラウザの描画は GPUI、ページの描画はお使いのシステムのウェブエンジンが行います。",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} は、Office Commun の Mac 用ブラウザ Search (driceroland/Search) から生まれ、さらに他のシステム、Chrome 拡張機能、エージェント、同期へと広げています。",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} は、Office Commun の Mac 用ブラウザ Search (driceroland/Search) から生まれ、さらに Chrome 拡張機能、パステルかノワールの外観、約 2 MB の軽さを Linux で実現します。",

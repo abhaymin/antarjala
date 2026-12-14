@@ -322,6 +322,7 @@
  "Add a site": "साइट जोड़ें",
  "Remove from Home": "होम से हटाएँ",
  "Address": "पता",
+ "Clear the address": "पता साफ़ करें",
  "“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.": "“जाल के बीच का”: एक शांत वेब ब्राउज़र। GPUI ब्राउज़र बनाता है; पेज आपके सिस्टम का वेब इंजन बनाता है।",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} की शुरुआत Search से हुई, जो Office Commun का Mac ब्राउज़र है (driceroland/Search); यह उसे आगे ले जाता है: दूसरे सिस्टम, Chrome एक्सटेंशन, एजेंट, सिंक।",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} की शुरुआत Search से हुई, जो Office Commun का Mac ब्राउज़र है (driceroland/Search); यह उसे आगे ले जाता है: Chrome एक्सटेंशन, पेस्टल या नुआर रूप, सब कुछ लगभग 2 MB में, Linux पर।",
