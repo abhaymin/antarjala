@@ -130,6 +130,41 @@ Emulators only, Android 12 and 17, no real phone yet.
 - **First page after an install**: WebKit unpacks about 200 media files then. From a cold start to the page: 2.2 to 2.5 seconds after an install, 0.6 to 0.7 after that, on a quiet machine; up to 30 seconds on a fully loaded one, so the test waits up to a minute for each check.
 - **iPhone proof**: written, its core builds for both iPhone targets, its Swift parses. Never compiled against Apple's kit or run.
 
+## Sizes, speed and stability (14 December 2026, proposed)
+
+The screens are drawn in `design/boards/` (`iPhone*`, `Android*`, `PhoneSizes`) and on the canvas. They are drawings: the apps have only the page and its bar. The sources are in the report "Phone browser design and performance", kept beside this repository. Nothing here has been measured on a real phone.
+
+**Sizes.** Colours, icons, wording and the page as a card are the desktop's. Sizes are not: 28 px rows are too small to touch, and at 2.625 pixels per dp, a common Android density, only multiples of 8 dp are whole pixels.
+
+| Part | iPhone (pt) | Android (dp) |
+|---|---|---|
+| Bar, full and shrunk | 56, 32 | 56, 32 |
+| Address field, drawn and to touch | 44, 44 | 40, 48 |
+| Rows in lists and menus | 56 | 56 |
+| Side margin, gap | 16, 8 | 16, 8 |
+| Corners: page and card, choice | 16, 8 | 16, 8 |
+| Icon | 24, line 1.5 | 24, line 1.5 |
+| Body text | 17 | 16 |
+| Finest line | 1 pixel | 1 pixel |
+
+Space for the system's bars is asked of the phone, never fixed. A width that comes from text or from dividing a row is rounded to a whole pixel.
+
+**Speed, our targets.** First frame, typically: 0.5 s on a mid-range Android phone, 0.4 s on the oldest iPhone supported. While the bar or the tabs move: 99 of 100 frames on time on Android, under 5 ms of delay a second on iPhone. The page is resized at most once for a movement of the bar, after it ends, and not at all when the keyboard opens for the address.
+
+**Stability, our targets.** No tab is ever lost. A page that stops is reloaded quietly, at most twice, then says it stopped. Three live pages until memory is measured. An engine update every two to four weeks on Android, within seven days of a security notice.
+
+**To fix in the proofs.** Both resize the page when the keyboard opens for the address. Android's `dp()` cuts fractions off where the system rounds them. Android targets 15; the Play Store asks for 16.
+
+**Changes to the approved design, for the user to decide.**
+
+1. The bar shrinks to a strip with the site's name while reading. The approved design hides it.
+2. A menu button in the bar, besides the long press. Without it nothing shows that there is a menu, and a new tab has no way to Settings.
+3. In the tab grid, Done sits where the tab count was, and New tab at the other side, so a second tap in the same place doesn't open a tab.
+4. The bar can be moved to the top in Settings.
+5. The text in the bar stops growing at about 1.3 times. All other text follows the phone fully.
+6. The bar is solid on both phones, though the desktop has Glass on by default.
+7. Below iOS 26 the bar does not shrink.
+
 ## Needed from the user, and when
 
 - Before step 2: leave to download Android's emulator, two system images and the NDK from Google, and the ready-built engine from wpewebkit.org. Several GB in all.
