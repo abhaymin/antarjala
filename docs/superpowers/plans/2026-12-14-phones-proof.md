@@ -84,7 +84,7 @@ One screen: the page, and the bar at the bottom. It shows the site's name; a tap
 
 **Files:** `android/wpe.patch`.
 
-- [x] Failing check first: from the page process's user, the app's files are readable
+- [x] Failing check first. Found: the page process has the app's own user and security label, and that user owns the app's files (`cookies.sqlite`, mode 0600). Reading one from inside the page process was not tried
 - [x] `android:isolatedProcess="true"` on the web process services; fix what it breaks (fonts, media plugins and temporary files sit in the app's private folder)
 - [ ] Not reached. Check: the page process runs as another user and cannot read the app's files; task 4's script still passes, with text drawn in Latin, Devanagari, Tamil and Arabic
 - [x] Stopped: no graphics for an isolated process. See the design, "What step 2 found"

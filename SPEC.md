@@ -78,7 +78,7 @@ A split shows two, three or four pages of one space at once; a tab is in one spl
 
 ## Developer tools
 
-F12, Ctrl+Shift+I or a tab's Inspect Page opens the engine's own inspector, and the key closes it again. On Linux it docks at the foot of the page's card, in the app's light or dark; in a page too narrow for it, it gets a window of its own.
+F12, Ctrl+Shift+I or a tab's Inspect Page opens the engine's own inspector, and the key closes it again (not yet on Windows, where it stays until its own window is closed: wry cannot tell that it is open). On Linux it docks at the foot of the page's card, in the app's light or dark; in a page too narrow for it, it gets a window of its own.
 
 ## Languages
 
