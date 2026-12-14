@@ -11,6 +11,8 @@ type 127.0.0.1:8765/phone.html
 press enter
 expect url 127.0.0.1:8765/phone.html
 expect editing off
+# Nothing lies before the first page.
+expect back off
 expect bar 127.0.0.1
 
 # The bridge is there before the page's first script, and messages arrive in order, letters intact.

@@ -69,6 +69,7 @@ class MainActivity : Activity() {
     var filter: UserContent.Filter? = null
     var url = ""
     private var held: String? = null
+    private var open: String? = null   // from the moment it is asked for
     private var settled = false
 
     override fun onCreate(state: Bundle?) {
@@ -93,8 +94,17 @@ class MainActivity : Activity() {
             held?.let { page.loadUrl(it) }
         }
         // Starts the page's process now, not at the first address: after an install it unpacks its media plugins.
-        page.loadUrl("about:blank")
-        take(intent)
+        // Asked by a script and not by a blank page, which Back would lead to.
+        page.evaluateJavascript("0") {}
+        at("")
+        // Made again, as after a change of language: the page that was open, and not the link that once opened the app.
+        if (state == null) take(intent) else state.getString("open")?.let(::load)
+    }
+
+    // ponytail: the address alone; its history comes with session.json, which the app's tabs are kept in.
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        state.putString("open", open)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -109,6 +119,7 @@ class MainActivity : Activity() {
 
     fun load(to: String) {
         reload.visibility = View.GONE
+        open = to
         if (settled) page.loadUrl(to) else held = to
     }
 
@@ -210,7 +221,7 @@ class MainActivity : Activity() {
         field.setTextColor(ink)
         field.setHintTextColor(grey(0x5c, 0xa6))
         val spare = dp(48) - dp(40)   // 40 to see, 48 to touch
-        field.background = InsetDrawable(GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(wash) }, 0, spare / 2, 0, spare - spare / 2)
+        field.background = InsetDrawable(GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(wash) }, 0, spare - spare / 2, 0, spare / 2)
         field.setPadding(dp(16), 0, dp(16), 0)
         reload.setTextColor(ink)
         reload.background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(wash) }
@@ -224,6 +235,7 @@ class MainActivity : Activity() {
 
     private fun at(to: String) {
         url = if (to == "about:blank") "" else to
+        if (url.isNotEmpty()) open = url
         // Before the first address it is the app's ground that shows. The page's own is WebKit's to choose: white, or
         // dark where the page says it can be, and never ours, which would put a plain page's black text on our dark.
         page.visibility = if (url.isEmpty()) View.INVISIBLE else View.VISIBLE
