@@ -147,13 +147,13 @@ The screens are drawn in `design/boards/` (`iPhone*`, `Android*`, `PhoneSizes`) 
 | Body text | 17 | 16 |
 | Finest line | 1 pixel | 1 pixel |
 
-Space for the system's bars is asked of the phone, never fixed. A width that comes from text or from dividing a row is rounded to a whole pixel.
+Space for the system's bars is asked of the phone, never fixed. A width that comes from text, and anything centred, is rounded to a whole pixel by the app. Checked on the drawings at 3x and 2.625x, box edges only: all others are whole, except two Android parts that fall on half a pixel, the switch's knob and the sheet's handle. Hairlines and rings were not checked.
 
 **Speed, our targets.** First frame, typically: 0.5 s on a mid-range Android phone, 0.4 s on the oldest iPhone supported. While the bar or the tabs move: 99 of 100 frames on time on Android, under 5 ms of delay a second on iPhone. The page is resized at most once for a movement of the bar, after it ends, and not at all when the keyboard opens for the address.
 
 **Stability, our targets.** No tab is ever lost. A page that stops is reloaded quietly, at most twice, then says it stopped. Three live pages until memory is measured. An engine update every two to four weeks on Android, within seven days of a security notice.
 
-**To fix in the proofs.** Both resize the page when the keyboard opens for the address. Android's `dp()` cuts fractions off where the system rounds them. Android targets 15; the Play Store asks for 16.
+**To fix in the proofs.** Both resize the page when the keyboard opens for the address. Android's `dp()` cuts fractions off where the system rounds them. Android targets 15; the Play Store has asked new apps and updates for 16 since 31 August 2026 (Google's target API page).
 
 **Changes to the approved design, for the user to decide.**
 
