@@ -155,7 +155,7 @@ Space for the system's bars is asked of the phone, never fixed. A width that com
 
 **Built in the proofs.** The bar at these sizes with Back and the address, the page as a card, and the bar's text stopping at 1.3 times. The menu button and the tab count come with what they open. The keyboard lifts the bar over a page that keeps its size; a text box in the page still makes the page shorter. Back is off on the first page, and the page survives a change of the phone's language, which makes Android build the screen again; its history does not yet. Android: 36 of 36 checks on the 12 and 17 emulators, light and dark, and the language check on 17. At 2.625x the bar is 147 pixels, the field 105 and the margin 42; no white page in a screen recording of a cold start at night; the app targets Android 16. Urdu at double text size was looked at on 17 only. iPhone: the same changes are written and parse, and are not yet compiled or run.
 
-**Known and left.** Darkening a page recolours its emoji, on all systems. The page is inverted as a whole, and setting single letters back would mean rewriting the page's own text.
+**Known and left.** On Android the first page straight after an install took 2 to 4 seconds in most tries and more than 5 in some, and once its card was seen black before the page was drawn; later starts took 1.1 to 1.5. Darkening a page recolours its emoji, on all systems. The page is inverted as a whole, and setting single letters back would mean rewriting the page's own text.
 
 **Our calls, not asked about.** The bar stays on Views and UIKit; Compose and SwiftUI are for the lists and Settings. On Android the page ends above the bar.
 
