@@ -11,6 +11,8 @@ type 127.0.0.1:8765/phone.html
 press enter
 expect url 127.0.0.1:8765/phone.html
 expect editing off
+# Nothing lies before the first page.
+expect back off
 expect bar 127.0.0.1
 
 # The bridge is there before the page's first script, and messages arrive in order, letters intact.
@@ -34,18 +36,29 @@ mark dark-page
 js window.__searchDusk(false) => off
 
 # A tap on the bar makes it the address, selected. A tap on the page puts the name back.
+# The keyboard comes over the page, which keeps its size.
+js (window.tall = innerHeight) > 0 => true
 tap field
 expect editing on
 expect keyboard on
 expect selected 127.0.0.1:8765/phone.html
+js innerHeight === window.tall => true
+mark address
 tap page
 expect editing off
 expect bar 127.0.0.1
+
+# Back goes back.
+js location.hash = 'further' => further
+expect back on
+tap back
+js location.hash === '' => true
 
 # The page's process dies: the app stays, and the page comes back.
 js window.marker = 'before' => before
 kill web
 expect reload on
+expect bar 127.0.0.1
 mark stopped
 tap reload
 expect reload off

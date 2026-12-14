@@ -11,6 +11,8 @@ $A root >/dev/null 2>&1; $A wait-for-device
 $A uninstall $P >/dev/null 2>&1; $A install -r "$APK" >/dev/null || exit 1
 $A reverse tcp:8765 tcp:8765 >/dev/null
 [ -n "${NIGHT:-}" ] && $A shell cmd uimode night "$NIGHT" >/dev/null
+# An emulator takes the computer's keyboard for its own, and then keeps the one on its screen away.
+[ "$($A shell getprop ro.boot.qemu)" = 1 ] && $A shell settings put secure show_ime_with_hard_keyboard 1
 $A shell input keyevent HOME; sleep 2   # another app's open keyboard would shift the first layout
 $A logcat -c
 $A shell "am start -W -n $P/.MainActivity --es script '$(sed "s/'/'\\\\''/g" "$D/phone.test")'" </dev/null >/dev/null
@@ -34,6 +36,14 @@ while IFS= read -r line; do
   case "$line" in DONE*|"FATAL EXCEPTION"*) break;; esac
 done < <(exec timeout "${LIMIT:-300}" $A logcat -s AntarjalaTest:I AndroidRuntime:E -v raw </dev/null)
 kill $! 2>/dev/null
+# A change of the app's language makes its screen again, and the page has to be there still. (Android 13 and later.)
+if [ "$($A shell getprop ro.build.version.sdk)" -ge 33 ]; then
+  $A shell cmd locale set-app-locales $P --locales ur; sleep 3
+  $A shell "am start -n $P/.MainActivity --es script 'expect url 127.0.0.1:8765/phone.html'" >/dev/null 2>&1
+  for i in $(seq 35); do sleep 2; n=$($A logcat -d -s AntarjalaTest:I -v raw | grep -c ^DONE); [ "$n" -ge 2 ] && break; done
+  $A logcat -d -s AntarjalaTest:I -v raw | grep -q "^DONE 1 passed, 0 failed" && echo "PASS the page stays when the language changes" || echo "FAIL the page is lost when the language changes"
+  $A shell cmd locale set-app-locales $P --locales "''"
+fi | tee -a "$R/report.txt"
 sleep 1; $A logcat -d > "$R/logcat.txt"
 grep -q "^FAIL" "$R/report.txt" 2>/dev/null && exit 1
 grep -q "DONE.* 0 failed" "$R/report.txt" 2>/dev/null || { [ -s "$R/report.txt" ] || echo "no report"; grep -E "E AndroidRuntime|F DEBUG" "$R/logcat.txt" | head -20; exit 1; }
