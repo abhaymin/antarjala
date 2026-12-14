@@ -1,6 +1,6 @@
 # Antarjāla on Android and iPhone
 
-Status: approved 14 December 2026. Nothing here is built yet. Reviewed once against the source on 14 December.
+Status: approved 14 December 2026, with seven changes approved later that day. Built so far: a one-screen proof for each phone.
 
 ## Why
 
@@ -45,21 +45,21 @@ The first Android release is for the user's own phone, installed as a file. A Pl
 
 ```
  ┌────────────────────────┐   ┌────────────────────────┐
- │                        │   │ Tabs             Done  │
+ │                        │   │ Tabs                   │
  │                        │   │ ┌────────┐ ┌────────┐  │
  │       the page         │   │ │ page   │ │ page   │  │
  │                        │   │ │ picture│ │ picture│  │
  │                        │   │ └ Title ×┘ └ Title ×┘  │
  │                        │   │ ┌────────┐             │
  │                        │   │ │        │             │
- ├────────────────────────┤   │ └ Title ×┘             │
- │ ‹  ( example.com )  ▢3 │   │ Private      + New tab │
+ ╰────────────────────────╯   │ └ Title ×┘             │
+ │ ‹ (⋯  example.com  ) ▢3 │   │ +   Tabs|Private  Done │
  └────────────────────────┘   └────────────────────────┘
 ```
 
-- **The bar** sits at the bottom, within reach of the thumb: back, the site's name, and the number of open tabs. It slides away as the page scrolls down and returns on scrolling up.
+- **The bar** sits at the bottom, within reach of the thumb: back, the site's name, and the number of open tabs. It shrinks to a strip with the site's name as the page scrolls down and returns on scrolling up; below iOS 26 it does not shrink. It is solid, and Settings can move it to the top.
 - **The address**: a tap on the site's name turns it into the full address, selected, with the keyboard up and suggestions above it. This is the desktop rule: name when idle, address when editing. A tap on the page puts the name back.
-- **More**: a long press on the site's name opens reload, forward, find on page, share, reader, bookmark, bookmarks, history, downloads and Settings. It also has the desktop's two switches for the site in front: Block ads and trackers, and Darken this site.
+- **More**: the menu button in the bar, or a long press on the site's name, opens reload, forward, find on page, share, reader, bookmark, bookmarks, history, downloads and Settings. It also has the desktop's two switches for the site in front: Block ads and trackers, and Darken this site.
 - **Tabs**: the count opens a grid of page pictures. × or a swipe closes a tab. Private tabs have their own grid, are never saved, and are gone when the app closes.
 - **New tab page**: a pastel background and site tiles (the bookmarks in the `Home` folder), with the address field ready.
 - **Bookmarks and history** are plain lists with a search field. History can be cleared by day or all at once.
@@ -123,14 +123,14 @@ WebKit's GLib interface, which the Linux desktop uses for all three, is the one 
 Emulators only, Android 12 and 17, no real phone yet.
 
 - **The three patched abilities work**: scripts before the page's own, messages from the page, and the block list. `tools/selftest/phone.test` passes 29 of 29 on both, in light and dark, on the minified build. `android/wpe.sh` rebuilds the engine package from a fresh clone.
-- **Page processes cannot be isolated the way this engine draws today; two routes are untried.** The trial (Android 12) got the page process running as an isolated user with its libraries loaded. It then stopped with `gralloc-mapper is missing`: Android refuses an isolated process the graphics service (`hwbinder`), and the policy on both versions forbids it the graphics device too. WPE draws inside the page process. The untried routes are drawing without the graphics chip, which would be slower, and WebKit's separate graphics process, which is engine work. The trial is kept in `android/isolation-trial.patch` (a whole patch, in place of `wpe.patch`). Today the page process has the app's own user, which owns `cookies.sqlite`. By the rule under Risks, step 3 waits for the user's decision.
+- **Page processes cannot be isolated the way this engine draws today; two routes are untried.** Drawing without the graphics chip is tried next, before more Android screens. The trial (Android 12) got the page process running as an isolated user with its libraries loaded. It then stopped with `gralloc-mapper is missing`: Android refuses an isolated process the graphics service (`hwbinder`), and the policy on both versions forbids it the graphics device too. WPE draws inside the page process. The untried routes are drawing without the graphics chip, which would be slower, and WebKit's separate graphics process, which is engine work. The trial is kept in `android/isolation-trial.patch` (a whole patch, in place of `wpe.patch`). Today the page process has the app's own user, which owns `cookies.sqlite`. By the rule under Risks, step 3 waits for the user's decision.
 - **TalkBack**: the engine package is built without any accessibility support, so it needs an engine build of our own as well as code to pass the page's outline to Android.
 - **Size**: 102 MB (101,558,438 bytes, unsigned) for real phones (arm64); WebKit itself is 48 MB of it. This package is built, never run: no arm64 phone yet.
 - **Memory**, all processes, x86_64 emulator: 138 to 149 MB empty, 290 to 300 MB with the English Wikipedia article on India. Three pages are not measured: the proof has one.
 - **First page after an install**: WebKit unpacks about 200 media files then. From a cold start to the page: 2.2 to 2.5 seconds after an install, 0.6 to 0.7 after that, on a quiet machine; up to 30 seconds on a fully loaded one, so the test waits up to a minute for each check.
 - **iPhone proof**: built on the Mac mini (M4, Xcode 27.2) at the first try, from `fb0a7f1`. `phone.test` passes 29 of 29 in light and in dark on the iPhone 17 Pro simulator, iOS 26.5. Not run: a real iPhone, landscape, other iOS versions. The desktop's five suites pass on macOS too: 26, 8, 39, 16 and 4. Results and pictures are on the branch `mac-phones`.
 
-## Sizes, speed and stability (14 December 2026, proposed)
+## Sizes, speed and stability (14 December 2026)
 
 The screens are drawn in `design/boards/` (`iPhone*`, `Android*`, `PhoneSizes`) and on the canvas. They are drawings: the apps have only the page and its bar. The sources are in the report "Phone browser design and performance", kept beside this repository. Nothing here has been measured on a real phone.
 
@@ -153,9 +153,13 @@ Space for the system's bars is asked of the phone, never fixed. A width that com
 
 **Stability, our targets.** No tab is ever lost. A page that stops is reloaded quietly, at most twice, then says it stopped. Three live pages until memory is measured. An engine update every two to four weeks on Android, within seven days of a security notice.
 
-**To fix in the proofs.** Both resize the page when the keyboard opens for the address. On iPhone in dark mode the first page is empty white for about 0.3 s before its text, as `load` shows the web view before it has painted. After a page stops on iPhone, the bar loses the site's name. Darkening a page recolours emoji, on all systems (`shared/`). Android's `dp()` cuts fractions off where the system rounds them. Android targets 15; the Play Store has asked new apps and updates for 16 since 31 August 2026 (Google's target API page).
+**Built in the proofs.** The bar at these sizes with Back and the address, the page as a card, and the bar's text stopping at 1.3 times. The menu button and the tab count come with what they open. The keyboard lifts the bar over a page that keeps its size; a text box in the page still makes the page shorter. Android: 35 of 35 checks on 12 and 17, light and dark; measured on the 12 and 17 emulators at 2.625x, the bar is 147 pixels, the field 105 and the margin 42; no white flash in a screen recording; the app targets Android 16. iPhone: the same changes are written and parse, and are not yet compiled or run.
 
-**Changes to the approved design, for the user to decide.**
+**Known and left.** Darkening a page recolours its emoji, on all systems. The page is inverted as a whole, and setting single letters back would mean rewriting the page's own text.
+
+**Our calls, not asked about.** The bar stays on Views and UIKit; Compose and SwiftUI are for the lists and Settings. On Android the page ends above the bar.
+
+**Changes to the first design, all approved by the user on 14 December 2026.**
 
 1. The bar shrinks to a strip with the site's name while reading. The approved design hides it.
 2. A menu button in the bar, besides the long press. Without it nothing shows that there is a menu, and a new tab has no way to Settings.

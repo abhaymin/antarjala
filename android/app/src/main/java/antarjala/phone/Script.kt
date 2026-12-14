@@ -26,7 +26,7 @@ class Script(private val app: MainActivity, script: String) {
         when (verb) {
             "wait" -> then(rest.toLong())
             "tap" -> {
-                val part = when (rest) { "field" -> app.field; "reload" -> app.reload; else -> app.page }
+                val part = when (rest) { "field" -> app.field; "reload" -> app.reload; "back" -> app.back; else -> app.page }
                 val at = IntArray(2).also(part::getLocationOnScreen)
                 say("TAP ${at[0] + part.width / 2} ${at[1] + part.height / 2}")
                 then(1500)
@@ -45,10 +45,11 @@ class Script(private val app: MainActivity, script: String) {
                     "url" -> app.url
                     "bar" -> app.field.text.toString()
                     "editing" -> if (app.field.isFocused) "on" else "off"
-                    "keyboard" -> if (app.field.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())) "on" else "off"
+                    "keyboard" -> keyboard()
                     "selected" -> app.field.run { text.substring(selectionStart, selectionEnd) }
                     "heard" -> app.heard.joinToString(",")
                     "reload" -> if (app.reload.visibility == View.VISIBLE) "on" else "off"
+                    "back" -> if (app.back.isEnabled) "on" else "off"
                     "shield" -> if (app.filter != null) "ready" else "none"
                     "core" -> Core.word(want)
                     else -> "no such check"
@@ -57,6 +58,13 @@ class Script(private val app: MainActivity, script: String) {
             }
             else -> { failed++; say("FAIL $step (no such step)"); then(0) }
         }
+    }
+
+    /** On once it takes room and the bar stands on it, off once it takes none and the bar is back in its place. */
+    private fun keyboard(): String {
+        val tall = app.field.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+        val below = app.bar.rootView.height - IntArray(2).also(app.bar::getLocationInWindow)[1] - app.bar.height
+        return if (tall > 0 && below == tall) "on" else if (tall == 0 && app.bar.translationY == 0f) "off" else "$tall high, bar $below up"
     }
 
     private fun check(step: String, until: Long = System.currentTimeMillis() + 60_000, ask: ((String, Boolean) -> Unit) -> Unit) {

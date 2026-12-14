@@ -40,6 +40,7 @@ final class Script {
                 switch what {
                 case "field": app.field.becomeFirstResponder()
                 case "reload": app.reload.sendActions(for: .touchUpInside)
+                case "back": app.back.sendActions(for: .touchUpInside)
                 default: app.stopEditing()
                 }
                 await rest(1000)
@@ -69,13 +70,14 @@ final class Script {
 
     private func state(_ what: String, _ want: String) -> String {
         switch what {
-        case "url": return app.page.url?.absoluteString ?? ""
+        case "url": return app.url?.absoluteString ?? ""
         case "bar": return app.field.text ?? ""
         // The simulator keeps the keyboard away while the Mac's own is connected to it, so the focus has to speak for it.
         case "editing", "keyboard": return app.field.isFirstResponder ? "on" : "off"
         case "selected": return app.field.selectedTextRange.flatMap { app.field.text(in: $0) } ?? ""
         case "heard": return app.heard.joined(separator: ",")
         case "reload": return app.reload.isHidden ? "off" : "on"
+        case "back": return app.back.isEnabled ? "on" : "off"
         case "shield": return app.filter == nil ? "none" : "ready"
         case "core": return Core.word(want)
         default: return "no such check"

@@ -8,13 +8,13 @@ def abi = project.findProperty("abi") ?: "arm64-v8a"
 
 android {
     namespace = "antarjala.phone"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "29.0.14206865"   // strips the libraries
 
     defaultConfig {
         applicationId = "antarjala.phone"   // a placeholder: the user picks a name they own before any release
         minSdk = 31
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.3.0"
         ndk { abiFilters abi }
