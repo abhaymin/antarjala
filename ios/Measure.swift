@@ -1,0 +1,123 @@
+#if SELFTEST
+import UIKit
+
+/// For the tests: whether the buttons are where they belong, and how long things take. Not in the app people get.
+@MainActor
+enum Measure {
+    private static var bar: [String: CGRect] = [:]   // where each was first seen, for a width of the screen
+
+    /// "ok", or what is out of its place: too small for a finger, over another, off the bar's line or its margins,
+    /// or not where it was on the screen before.
+    static func place(_ app: Screen) -> String {
+        guard let root = app.view, let window = root.window else { return "no window" }
+        window.layoutIfNeeded()
+        let safe = root.bounds.inset(by: root.safeAreaInsets), right = root.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let up = !app.grid.isHidden, editing = app.field.isFirstResponder
+        let shown: [(String, UIView)] = up ? [("new", app.grid.plus), ("tabs", app.grid.regular), ("private", app.grid.secretly), ("done", app.grid.done)]
+            : editing ? [("address", app.field)] : [("back", app.back), ("address", app.field), ("count", app.count)]
+        let at = shown.map { ($0.0, $0.1.convert($0.1.bounds, to: root)) }
+        var bad: [String] = []
+        for (i, (name, f)) in at.enumerated() {
+            if f.width < 43.9 || f.height < 43.9 { bad.append("\(name) is \(Int(f.width)) by \(Int(f.height))") }
+            if f.minX < safe.minX + 7.9 || f.maxX > safe.maxX - 7.9 { bad.append("\(name) is too near the side") }
+            if !editing, abs(f.midY - (safe.maxY - Look.bar / 2)) > 0.6 { bad.append("\(name) is off the line") }
+            for (other, g) in at[(i + 1)...] where f.insetBy(dx: 0.1, dy: 0.1).intersects(g) { bad.append("\(name) is over \(other)") }
+            if (f.midX - safe.midX) * (right ? -1 : 1) > 0, ["back", "new"].contains(name) { bad.append("\(name) is on the wrong side") }
+            if (f.midX - safe.midX) * (right ? -1 : 1) < 0, ["count", "done"].contains(name) { bad.append("\(name) is on the wrong side") }
+            let key = "\(name) \(editing) \(Int(root.bounds.width))"
+            if let was = bar[key], abs(was.minX - f.minX) + abs(was.minY - f.minY) + abs(was.width - f.width) > 1 { bad.append("\(name) moved from \(was) to \(f)") }
+            bar[key] = bar[key] ?? f
+        }
+        if let back = bar["back false \(Int(root.bounds.width))"], let new = bar["new false \(Int(root.bounds.width))"], back != new { bad.append("New tab is not where Back was") }
+        print("PLACE \(at.map { "\($0.0) \(Int($0.1.minX)),\(Int($0.1.minY)) \(Int($0.1.width))x\(Int($0.1.height))" }.joined(separator: " | "))")
+        return bad.isEmpty ? "ok" : bad.joined(separator: "; ")
+    }
+
+    private static func now() -> Double { CACurrentMediaTime() * 1000 }
+
+    /// Since the system began the process.
+    static func age() -> Int {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, id = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        sysctl(&id, 4, &info, &size, nil, 0)
+        let t = info.kp_proc.p_un.__p_starttime
+        return Int((Date().timeIntervalSince1970 - Double(t.tv_sec) - Double(t.tv_usec) / 1e6) * 1000)
+    }
+
+    static func memory() -> Int {
+        var info = task_vm_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
+        return Int(info.phys_footprint / 1_048_576)
+    }
+
+    /// The work the app does before the next picture can be shown: over 8 ms, a 120 Hz screen misses one.
+    private static func work(_ name: String, _ times: Int, _ rest: Int, _ what: (Int) -> Void) async {
+        var took: [Double] = []
+        for i in 0..<times {
+            let from = now()
+            what(i)
+            CATransaction.flush()
+            took.append(now() - from)
+            try? await Task.sleep(for: .milliseconds(rest))
+        }
+        took.sort()
+        print(String(format: "TIME %@: middle %.1f ms, worst %.1f ms, of %d", name, took[took.count / 2], took.last!, times))
+    }
+
+    static func run(_ what: String, _ app: Screen) async {
+        switch what {
+        case "switch":
+            let live = app.tabs.filter { $0.view != nil }
+            await work("switch between \(live.count) live pages", 20, 400) { app.bring(live[$0 % live.count]) }
+        case "grid":
+            await work("open the grid, \(app.tabs.count) tabs", 10, 500) { i in app.showGrid(i % 2 == 0) }
+        case "save":
+            await work("save \(app.tabs.count) tabs", 20, 20) { i in app.tabs[0].title = "T\(i)"; app.keep() }
+        case "new":
+            await work("new tab", 10, 400) { i in i % 2 == 0 ? app.open(secret: false) : app.close(app.front) }
+        case "scroll":
+            let list = app.grid.list!, meter = Meter(list)
+            let (frames, late, worst) = await meter.run()
+            print(String(format: "TIME scroll the grid, %d tabs: %d pictures, %d late, worst %.0f ms", app.tabs.count, frames, late, worst))
+        default: print("MEMORY \(memory()) MB, \(app.tabs.count) tabs, \(app.tabs.filter { $0.view != nil }.count) live; \(age()) ms since the start")
+        }
+        fflush(stdout)
+    }
+
+    /// Moves the grid from end to end as a quick finger would, and counts the pictures that came late.
+    private final class Meter {
+        let list: UICollectionView
+        var link: CADisplayLink?, last = 0.0, frames = 0, late = 0, worst = 0.0, way: CGFloat = 1, turns = 0
+        var done: CheckedContinuation<Void, Never>?
+        init(_ list: UICollectionView) { self.list = list }
+        func run() async -> (Int, Int, Double) {
+            await withCheckedContinuation { done = $0; link = CADisplayLink(target: self, selector: #selector(step)); link!.add(to: .main, forMode: .common) }
+            return (frames, late, worst)
+        }
+        @objc func step(_ link: CADisplayLink) {
+            if last > 0 {
+                let gap = (link.timestamp - last) * 1000
+                frames += 1
+                if gap > link.duration * 1500 { late += 1 }
+                worst = max(worst, gap)
+            }
+            last = link.timestamp
+            let end = max(0, list.contentSize.height - list.bounds.height), y = list.contentOffset.y + way * 50
+            list.contentOffset.y = min(max(0, y), end)
+            if y <= 0 || y >= end { way = -way; turns += 1 }
+            if turns >= 4 { link.invalidate(); done?.resume(); done = nil }
+        }
+    }
+
+    /// Tabs as they are after a start: an address, a title and a picture on disk, no page.
+    static func many(_ n: Int, _ app: Screen) {
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 360)).image { at in
+            for i in 0..<12 { UIColor(hue: CGFloat(i) / 24, saturation: 0.3, brightness: 0.9, alpha: 1).setFill(); at.fill(CGRect(x: 8, y: i * 30, width: 184, height: 24)) }
+        }
+        app.add((0..<n).map { i in
+            let tab = Tab(kept: ["url": "http://127.0.0.1:8765/phone.html?\(i)", "title": "Page number \(i)"])
+            tab.picture = picture
+            return tab
+        })
+    }
+}
+#endif

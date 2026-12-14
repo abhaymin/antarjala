@@ -1,0 +1,35 @@
+# Every button where it belongs, on every screen of the iPhone: big enough, on one line, apart, and not moved from
+# one screen to the next (ios/Measure.swift, place).
+expect shield ready
+expect place ok
+mark new-tab
+tap field
+expect place ok
+tap away
+expect place ok
+tap field
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+expect place ok
+mark page
+tap tabs
+expect place ok
+mark grid
+tap private
+expect place ok
+tap new
+expect place ok
+mark private-new
+tap field
+type 127.0.0.1:8764/
+press enter
+expect reload on
+expect place ok
+mark private-lost
+tap tabs
+expect place ok
+tap regular
+expect place ok
+tap done
+expect place ok

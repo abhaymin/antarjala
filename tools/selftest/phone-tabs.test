@@ -1,0 +1,110 @@
+# Tabs on a phone: the grid, private tabs, pages kept live, and what is found again (phone-tabs-again.test).
+# tabs: how many, regular and private. saved: the fragments of the addresses on disk, "-" for an empty tab.
+expect shield ready
+expect tabs 1,0
+expect title New tab
+site example.com
+mark new-tab
+
+tap field
+type 127.0.0.1:8765/phone.html#a
+press enter
+expect url phone.html#a
+expect title Proof
+js window.keep = 'a' => a
+
+# New tab in the grid opens one, and an empty one is not opened twice.
+tap tabs
+expect grid on
+mark grid-one
+tap new
+expect grid off
+expect tabs 2,0
+expect back off
+expect bar 
+tap tabs
+tap new
+expect tabs 2,0
+tap field
+type 127.0.0.1:8765/phone.html#b
+press enter
+expect url phone.html#b
+expect title Proof
+
+# A link that wants a window of its own gets a tab beside this one.
+js (document.body.insertAdjacentHTML('beforeend', '<a id=w target=_blank href="/phone.html#c">w</a>'), w.click(), 1) => 1
+expect tabs 3,0
+expect url phone.html#c
+expect count 3
+tap tabs
+mark grid
+open 1
+expect url phone.html#a
+js window.keep => a
+
+# Three pages are live at most. The fourth takes the place of the one used longest ago, which comes back by itself.
+tap tabs
+tap new
+tap field
+type 127.0.0.1:8765/phone.html#d
+press enter
+expect url phone.html#d
+expect title Proof
+expect live 3
+tap tabs
+open 2
+expect url phone.html#b
+js location.hash => #b
+expect live 3
+expect saved a,b,c,d
+
+# Private tabs: their own grid and count, their own cookies, and never on disk.
+js (document.cookie = 'seen=1; path=/', document.cookie) => seen=1
+tap tabs
+tap private
+mark private-empty
+tap new
+expect secret on
+expect tabs 4,1
+expect count 1
+tap field
+type 127.0.0.1:8765/phone.html#hidden
+press enter
+expect url phone.html#hidden
+expect title Proof
+js '[' + document.cookie + ']' => []
+js (document.cookie = 'secret=1; path=/', document.cookie) => secret=1
+mark private-page
+wait 1000
+expect saved a,b,c,d
+tap tabs
+mark private-grid
+close 1
+expect secret off
+expect tabs 4,0
+expect saved a,b,c,d
+tap done
+expect grid off
+js document.cookie => seen=1
+
+# A private tab opened after that knows nothing of the last one.
+tap tabs
+tap private
+tap new
+tap field
+type 127.0.0.1:8765/phone.html#hidden
+press enter
+expect url phone.html#hidden
+js '[' + document.cookie + ']' => []
+
+# Closing: the next one takes its place, and the last leaves an empty tab.
+tap tabs
+close 1
+tap regular
+close 1
+expect saved b,c,d
+close 3
+wait 1000
+expect saved b,c
+tap done
+mark done
