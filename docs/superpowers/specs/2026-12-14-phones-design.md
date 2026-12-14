@@ -1,6 +1,6 @@
 # Antarjāla on Android and iPhone
 
-Status: draft, waiting for approval. Nothing here is built yet. Reviewed once against the source on 14 December.
+Status: approved 14 December 2026. Nothing here is built yet. Reviewed once against the source on 14 December.
 
 ## Why
 
@@ -84,7 +84,7 @@ The first Android release is for the user's own phone, installed as a file. A Pl
 | Messages from a page to the app | everything in `bridge.js` |
 | Content rule lists | ad blocking |
 
-WebKit's GLib interface, which the Linux desktop uses for all three, is the one WPE offers too, so our patch connects it to Java: a user content manager given to each view as it is made, and one method for each row above. The patch lives in `android/wpe.patch`.
+WebKit's GLib interface, which the Linux desktop uses for all three, is the one WPE offers too, so our patch connects it to Java: each view already has a user content manager, and the patch adds one method for each row above. The patch lives in `android/wpe.patch`.
 
 **iPhone (`ios/`).** Swift and SwiftUI over `WKWebView`, which has all three. The rule-list code follows `src/native.rs` on macOS.
 
@@ -95,9 +95,9 @@ WebKit's GLib interface, which the Linux desktop uses for all three, is the one 
 ## Steps, each ending in something that runs
 
 1. **Core split.** Every desktop suite passes unchanged.
-2. **Android proof.** One screen on the emulator that loads a page, blocks an ad, receives a message from the page and turns it dark. It also gives the real download size and memory use. It also answers the two open questions under Risks, page isolation and TalkBack. **We stop and come back to the user if any of the three patched abilities cannot work, if page processes cannot be isolated, or if the download is over 120 MB.**
+2. **Android proof.** One screen on the emulator that loads a page, blocks an ad, receives a message from the page and turns it dark. It also gives the real download size and memory use. It also answers the two open questions under Risks, page isolation and TalkBack. **We stop and come back to the user if any of the three patched abilities cannot work, or if page processes cannot be isolated.** The download has no upper limit: the user accepted a bigger one for a bundled WebKit.
 3. **Android app**: the bar, address, tabs, new tab page, settings, downloads, private tabs, languages.
-4. **iPhone proof**, the same screen on the Mac's simulator.
+4. **iPhone proof**, the same screen on the Mac's simulator. Its code is written beside step 2, at the user's request, and stays untested until the Mac runs it.
 5. **iPhone app.**
 
 ## How it is checked
@@ -112,7 +112,6 @@ WebKit's GLib interface, which the Linux desktop uses for all three, is the one 
 
 - **Page isolation (Android).** WebKit runs each page in its own process so that a hostile page cannot reach the rest of the app. WPE Android starts those processes without Android's isolation, so they run as the same user as the app and could reach its files, such as cookies and history. Step 2 tries `isolatedProcess` for page processes. We do not release to anyone, the user included, for everyday browsing without it.
 - **TalkBack (Android).** WPE Android has no code that describes page content to a screen reader, so TalkBack would read our buttons but not the page. Step 2 finds out what adding it would take. Until then it is a stated limit of the Android app.
-
 - **Security updates.** A bundled engine is only as new as our last release, so each WebKit security release needs a new Android release from us. iPhones get theirs from Apple.
 - **Engine version.** WPE Android's last release, 0.3.3 of March 2026, carries WebKit 2.50.6. Its current source uses 2.55.1.1, which is a development version, and the features listed above come from that source. Step 2 starts from the current source; before any public release we move to a stable engine. If no ready-built stable package fits the current source, we build that engine ourselves with the project's own tools, which makes each security update slower to ship.
 - **Size.** 95 MB is an estimate. The current engine package alone is 63 MB in a stronger compression than Android uses.
