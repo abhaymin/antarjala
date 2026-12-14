@@ -1,0 +1,363 @@
+diff --git a/wpeview/src/main/cpp/CMakeLists.txt b/wpeview/src/main/cpp/CMakeLists.txt
+index a0729c3..0b29521 100644
+--- a/wpeview/src/main/cpp/CMakeLists.txt
++++ b/wpeview/src/main/cpp/CMakeLists.txt
+@@ -108,6 +108,12 @@ target_link_libraries(
+     gstreamer-1.0
+     WPEWebKit-2.0)
+ 
++# libWPESharedMemory
++add_library(WPESharedMemory SHARED Common/SharedMemory.cpp)
++target_configure_quality(WPESharedMemory)
++target_link_options(WPESharedMemory PRIVATE -Wl,-z,global)
++target_link_libraries(WPESharedMemory ${android-lib})
++
+ # libWPEAndroidRuntime
+ add_library(
+     WPEAndroidRuntime SHARED
+@@ -125,6 +131,7 @@ add_library(
+     Runtime/WPERuntime.cpp
+     capi/JNIMappings.cpp
+     capi/SoupTLD.cpp
++    capi/UserContent.cpp
+     capi/WebKitCookieManager.cpp
+     capi/WebKitDownload.cpp
+     capi/WebKitImageBitmap.cpp
+diff --git a/wpeview/src/main/cpp/Common/SharedMemory.cpp b/wpeview/src/main/cpp/Common/SharedMemory.cpp
+new file mode 100644
+index 0000000..35b4081
+--- /dev/null
++++ b/wpeview/src/main/cpp/Common/SharedMemory.cpp
+@@ -0,0 +1,58 @@
++/**
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++// WebKit gives a compiled content filter to its processes as shared memory, but maps it from the file it saved it in.
++// Android's ASharedMemory_setProt() refuses a file, so the filter never arrives. This library is linked with -z global
++// and loaded before WebKit, so WebKit finds this function first: a file becomes shared memory with the same content,
++// under the same descriptor.
++
++#include <android/sharedmem.h>
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++extern "C" __attribute__((visibility("default"))) int ASharedMemory_setProt(int fd, int prot)
++{
++    static const auto systemSetProt = reinterpret_cast<int (*)(int, int)>(
++        dlsym(dlopen("libandroid.so", RTLD_NOW), "ASharedMemory_setProt"));
++    if (!systemSetProt)
++        return -1;
++    const int result = systemSetProt(fd, prot);
++    struct stat info = {};
++    if (!result || fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0)
++        return result;
++
++    const auto size = static_cast<size_t>(info.st_size);
++    const int memory = ASharedMemory_create("file", size);
++    if (memory < 0)
++        return -1;
++    bool copied = false;
++    void* from = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
++    void* to = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, memory, 0);
++    if (from != MAP_FAILED && to != MAP_FAILED) {
++        __builtin_memcpy(to, from, size);
++        copied = true;
++    }
++    if (from != MAP_FAILED)
++        munmap(from, size);
++    if (to != MAP_FAILED)
++        munmap(to, size);
++    copied = copied && !systemSetProt(memory, prot) && dup3(memory, fd, O_CLOEXEC) == fd;
++    close(memory);
++    return copied ? 0 : -1;
++}
+diff --git a/wpeview/src/main/cpp/capi/UserContent.cpp b/wpeview/src/main/cpp/capi/UserContent.cpp
+new file mode 100644
+index 0000000..1773741
+--- /dev/null
++++ b/wpeview/src/main/cpp/capi/UserContent.cpp
+@@ -0,0 +1,139 @@
++/**
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++// What a page gets from the app and tells it: scripts, messages and lists of blocked addresses. Each web view has a
++// WebKitUserContentManager of its own, and these calls reach it. Text passes as UTF-8 bytes.
++
++#include <cstring>
++#include <jni.h>
++#include <string>
++#include <wpe/webkit.h>
++
++namespace {
++
++JavaVM* s_vm;
++
++std::string text(JNIEnv* env, jbyteArray bytes)
++{
++    std::string out(static_cast<size_t>(env->GetArrayLength(bytes)), '\0');
++    env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(out.size()), reinterpret_cast<jbyte*>(out.data()));
++    return out;
++}
++
++// Calls callback.method(bytes), or with null for no text. WebKit calls back on the main thread, which is Java's too.
++void tell(jobject callback, const char* method, jlong number, const char* said)
++{
++    JNIEnv* env = nullptr;
++    if (s_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK)
++        return;
++    env->PushLocalFrame(8);
++    jbyteArray bytes = nullptr;
++    if (said) {
++        const auto length = static_cast<jsize>(strlen(said));
++        bytes = env->NewByteArray(length);
++        if (bytes)
++            env->SetByteArrayRegion(bytes, 0, length, reinterpret_cast<const jbyte*>(said));
++    }
++    jmethodID id = env->GetMethodID(env->GetObjectClass(callback), method, "(J[B)V");
++    if (id)
++        env->CallVoidMethod(callback, id, number, bytes);
++    // An exception of the app's own callback goes to the app's log, and not into WebKit.
++    if (env->ExceptionCheck()) {
++        env->ExceptionDescribe();
++        env->ExceptionClear();
++    }
++    env->PopLocalFrame(nullptr);
++}
++
++void forget(jobject callback)
++{
++    JNIEnv* env = nullptr;
++    if (s_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK)
++        env->DeleteGlobalRef(callback);
++}
++
++WebKitUserContentManager* manager(jlong webView)
++{
++    return webkit_web_view_get_user_content_manager(reinterpret_cast<WebKitWebView*>(webView));
++}
++
++void onMessage(WebKitUserContentManager*, JSCValue* value, gpointer callback)
++{
++    g_autofree char* said = jsc_value_to_string(value);
++    tell(static_cast<jobject>(callback), "call", 0, said ? said : "");
++}
++
++void onFilter(GObject* store, GAsyncResult* result, gpointer callback)
++{
++    g_autoptr(GError) error = nullptr;
++    WebKitUserContentFilter* filter = webkit_user_content_filter_store_save_finish(
++        reinterpret_cast<WebKitUserContentFilterStore*>(store), result, &error);
++    tell(static_cast<jobject>(callback), "call", reinterpret_cast<jlong>(filter), error ? error->message : nullptr);
++    forget(static_cast<jobject>(callback));
++}
++
++} // namespace
++
++extern "C" {
++
++JNIEXPORT void JNICALL Java_org_wpewebkit_wpeview_UserContent_nativeAddScript(
++    JNIEnv* env, jclass, jlong webView, jbyteArray source, jboolean atStart, jboolean topOnly)
++{
++    WebKitUserScript* script = webkit_user_script_new(text(env, source).c_str(),
++        topOnly ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
++        atStart ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, nullptr,
++        nullptr);
++    webkit_user_content_manager_add_script(manager(webView), script);
++    webkit_user_script_unref(script);
++}
++
++JNIEXPORT jboolean JNICALL Java_org_wpewebkit_wpeview_UserContent_nativeAddHandler(
++    JNIEnv* env, jclass, jlong webView, jbyteArray name, jobject callback)
++{
++    env->GetJavaVM(&s_vm);
++    const std::string handler = text(env, name);
++    auto* ucm = manager(webView);
++    // The signal first: a message cannot come before someone listens.
++    const gulong id = g_signal_connect_data(ucm, ("script-message-received::" + handler).c_str(),
++        G_CALLBACK(onMessage), env->NewGlobalRef(callback),
++        [](gpointer data, GClosure*) { forget(static_cast<jobject>(data)); }, static_cast<GConnectFlags>(0));
++    if (webkit_user_content_manager_register_script_message_handler(ucm, handler.c_str(), nullptr))
++        return JNI_TRUE;
++    g_signal_handler_disconnect(ucm, id);
++    return JNI_FALSE;
++}
++
++JNIEXPORT void JNICALL Java_org_wpewebkit_wpeview_UserContent_nativeSetFilter(
++    JNIEnv*, jclass, jlong webView, jlong filter)
++{
++    auto* ucm = manager(webView);
++    webkit_user_content_manager_remove_all_filters(ucm);
++    if (filter)
++        webkit_user_content_manager_add_filter(ucm, reinterpret_cast<WebKitUserContentFilter*>(filter));
++}
++
++JNIEXPORT void JNICALL Java_org_wpewebkit_wpeview_UserContent_nativeCompileFilter(
++    JNIEnv* env, jclass, jbyteArray dir, jbyteArray id, jbyteArray json, jobject callback)
++{
++    env->GetJavaVM(&s_vm);
++    const std::string rules = text(env, json);
++    g_autoptr(WebKitUserContentFilterStore) store = webkit_user_content_filter_store_new(text(env, dir).c_str());
++    g_autoptr(GBytes) bytes = g_bytes_new(rules.data(), rules.size());
++    webkit_user_content_filter_store_save(
++        store, text(env, id).c_str(), bytes, nullptr, onFilter, env->NewGlobalRef(callback));
++}
++
++} // extern "C"
+diff --git a/wpeview/src/main/java/org/wpewebkit/WPEApplication.java b/wpeview/src/main/java/org/wpewebkit/WPEApplication.java
+index 6b57cb5..8d80c94 100644
+--- a/wpeview/src/main/java/org/wpewebkit/WPEApplication.java
++++ b/wpeview/src/main/java/org/wpewebkit/WPEApplication.java
+@@ -33,7 +33,7 @@ public class WPEApplication extends Application {
+         MAIN {
+             @Override
+             public String[] getLibraryNames() {
+-                return new String[] {"WPEAndroidRuntime"};
++                return new String[] {"WPESharedMemory", "WPEAndroidRuntime"};
+             }
+         },
+         NETWORK {
+diff --git a/wpeview/src/main/java/org/wpewebkit/wpe/WebKitWebView.java b/wpeview/src/main/java/org/wpewebkit/wpe/WebKitWebView.java
+index 7c6f333..2638621 100644
+--- a/wpeview/src/main/java/org/wpewebkit/wpe/WebKitWebView.java
++++ b/wpeview/src/main/java/org/wpewebkit/wpe/WebKitWebView.java
+@@ -148,7 +148,7 @@ public final class WebKitWebView {
+ 
+     public long getNativePtr() { return mNativePtr; }
+ 
+-    long getWebKitWebViewPtr() { return mNativePtr != 0 ? nativeGetWebKitWebViewPtr(mNativePtr) : 0; }
++    public long getWebKitWebViewPtr() { return mNativePtr != 0 ? nativeGetWebKitWebViewPtr(mNativePtr) : 0; }
+ 
+     public WebKitWebView(@NonNull WPEDisplay display, @NonNull WebKitWebContext context, @Nullable WPEToplevel toplevel,
+                          @Nullable WebKitNetworkSession networkSession, @Nullable WebKitSettings settings) {
+diff --git a/wpeview/src/main/java/org/wpewebkit/wpeview/UserContent.java b/wpeview/src/main/java/org/wpewebkit/wpeview/UserContent.java
+new file mode 100644
+index 0000000..b1d688f
+--- /dev/null
++++ b/wpeview/src/main/java/org/wpewebkit/wpeview/UserContent.java
+@@ -0,0 +1,97 @@
++/**
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++package org.wpewebkit.wpeview;
++
++import static java.nio.charset.StandardCharsets.UTF_8;
++
++import androidx.annotation.Keep;
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++import androidx.annotation.UiThread;
++
++/**
++ * What an app puts into a {@link WebPage} and hears from it: scripts that run in each document, messages that a script
++ * posts with {@code window.webkit.messageHandlers.<name>.postMessage()}, and lists of rules in WebKit's content blocker
++ * format. Set these up before the page loads: scripts and handlers count from the next document on.
++ */
++@UiThread
++public final class UserContent {
++    @FunctionalInterface
++    public interface MessageHandler {
++        void onMessage(@NonNull String body);
++    }
++
++    /** A compiled list of rules, which any number of pages can use. It lasts as long as the app. */
++    public static final class Filter {
++        final long ptr;
++        Filter(long ptr) { this.ptr = ptr; }
++    }
++
++    @FunctionalInterface
++    public interface FilterCallback {
++        /** Gives the compiled list, or why there is none. */
++        void onResult(@Nullable Filter filter, @Nullable String error);
++    }
++
++    // What native code calls back.
++    @Keep
++    private interface Callback {
++        @Keep
++        void call(long number, @Nullable byte[] text);
++    }
++
++    private final WebPage page;
++
++    public UserContent(@NonNull WebPage page) { this.page = page; }
++
++    private long webView() {
++        WebPage.checkMainThread();
++        long ptr = page.webKitWebView.getWebKitWebViewPtr();
++        if (ptr == 0)
++            throw new IllegalStateException("The page is destroyed");
++        return ptr;
++    }
++
++    /** Runs {@code source} in every new document, before its own scripts or once it is parsed. */
++    public void addScript(@NonNull String source, boolean atDocumentStart, boolean topFrameOnly) {
++        nativeAddScript(webView(), source.getBytes(UTF_8), atDocumentStart, topFrameOnly);
++    }
++
++    /** Hears what pages post to {@code name}, on the main thread. Each name is given once. */
++    public void addMessageHandler(@NonNull String name, @NonNull MessageHandler handler) {
++        Callback call = (number, text) -> handler.onMessage(text == null ? "" : new String(text, UTF_8));
++        if (!nativeAddHandler(webView(), name.getBytes(UTF_8), call))
++            throw new IllegalArgumentException("A handler named " + name + " exists");
++    }
++
++    /** Applies a list to the page, in place of the one before, or none. */
++    public void setFilter(@Nullable Filter filter) { nativeSetFilter(webView(), filter == null ? 0 : filter.ptr); }
++
++    /** Compiles rules into {@code dir} under {@code id}. WebKit must have started: make the {@link WebContext} first. */
++    public static void compileFilter(@NonNull String dir, @NonNull String id, @NonNull String json,
++                                     @NonNull FilterCallback callback) {
++        WebPage.checkMainThread();
++        Callback call = (ptr, text)
++            -> callback.onResult(ptr == 0 ? null : new Filter(ptr), text == null ? null : new String(text, UTF_8));
++        nativeCompileFilter(dir.getBytes(UTF_8), id.getBytes(UTF_8), json.getBytes(UTF_8), call);
++    }
++
++    private static native void nativeAddScript(long webView, byte[] source, boolean atStart, boolean topOnly);
++    private static native boolean nativeAddHandler(long webView, byte[] name, Callback callback);
++    private static native void nativeSetFilter(long webView, long filter);
++    private static native void nativeCompileFilter(byte[] dir, byte[] id, byte[] json, Callback callback);
++}

@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proof</title>
+<script>
+  // The bridge must be here before this, the page's first script.
+  window.early = typeof window.__searchPost;
+  ['one', 'two', 'மூன்று 😀'].forEach(function (m) { window.webkit.messageHandlers.proof.postMessage(m); });
+  function ask(url) { window.got = ''; fetch(url, { mode: 'no-cors' }).then(function () { got = 'loaded' }, function () { got = 'blocked' }); }
+  addEventListener('load', function () { ask('https://securepubads.g.doubleclick.net/tag/js/gpt.js'); });
+</script>
+<style>body { font: 20px/1.6 sans-serif; margin: 24px } video { width: 100% }</style>
+<h1>Antarjāla</h1>
+<p>The quick brown fox jumps over the lazy dog.</p>
+<p lang="hi">अंतर्जाल, हिन्दी में।</p>
+<p lang="ta">தமிழில் ஒரு பத்தி.</p>
+<p lang="ar" dir="rtl">فقرة باللغة العربية.</p>
+<p lang="ja">日本語の段落。 😀</p>

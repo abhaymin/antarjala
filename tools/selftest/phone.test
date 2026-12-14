@@ -1,0 +1,52 @@
+# A phone's one screen. Run with run-android.sh or run-ios.sh. The bar is the field below the page.
+expect shield ready
+expect editing off
+
+# An address typed with the keyboard.
+tap field
+expect editing on
+mark keyboard
+type 127.0.0.1:8765/phone.html
+press enter
+expect url 127.0.0.1:8765/phone.html
+expect editing off
+expect bar 127.0.0.1
+
+# The bridge is there before the page's first script, and messages arrive in order, letters intact.
+js window.early => function
+expect heard one,two,மூன்று 😀
+expect core தமிழ் 😀 "x"
+
+# The ad blocker: refused with it, let through without it, and other addresses are never touched.
+js window.got => blocked
+shield off
+js window.got => loaded
+shield on
+js window.got => blocked
+js window.asked || (window.asked = ask('https://en.wikipedia.org/static/favicon/wikipedia.ico') || 1) => 1
+js window.got => loaded
+
+# Dark pages.
+mark light
+js window.__searchDusk(true) => darkened
+mark dark-page
+js window.__searchDusk(false) => off
+
+# A tap on the bar makes it the address, selected. A tap on the page puts the name back.
+tap field
+expect editing on
+expect selected 127.0.0.1:8765/phone.html
+tap page
+expect editing off
+expect bar 127.0.0.1
+
+# The page's process dies: the app stays, and the page comes back.
+js window.marker = 'before' => before
+kill web
+expect reload on
+mark stopped
+tap reload
+expect reload off
+js window.early => function
+js String(window.marker) => undefined
+mark end

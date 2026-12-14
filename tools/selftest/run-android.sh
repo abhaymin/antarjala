@@ -1,0 +1,28 @@
+#!/bin/bash
+# Plays phone.test on a phone or emulator, and pulls a picture at each MARK.
+#   tools/selftest/run-android.sh <apk> <out-dir> [serial]      (needs adb, python3; `kill` needs an emulator's root)
+set -u
+APK=$1; R=$2; D=$(cd "$(dirname "$0")" && pwd)
+A=${ADB:-$HOME/Android/Sdk/platform-tools/adb}; [ -n "${3:-}" ] && A="$A -s $3"
+P=antarjala.phone; rm -rf "$R"; mkdir -p "$R"
+python3 -m http.server 8765 --bind 127.0.0.1 --directory "$D/phone" >/dev/null 2>&1 & WEB=$!
+trap 'kill $WEB 2>/dev/null' EXIT
+$A root >/dev/null 2>&1; $A wait-for-device
+$A uninstall $P >/dev/null 2>&1; $A install -r "$APK" >/dev/null || exit 1
+$A reverse tcp:8765 tcp:8765 >/dev/null
+[ -n "${NIGHT:-}" ] && $A shell cmd uimode night "$NIGHT" >/dev/null
+$A logcat -c
+$A shell "am start -W -n $P/.MainActivity --es script '$(sed "s/'/'\\\\''/g" "$D/phone.test")'" </dev/null >/dev/null
+timeout "${LIMIT:-300}" $A logcat -s AntarjalaTest:I AndroidRuntime:E -v raw </dev/null | while IFS= read -r line; do
+  case "$line" in
+    PASS*|FAIL*|DONE*) echo "$line" | tee -a "$R/report.txt";;
+    TAP*) $A shell input tap ${line#TAP } </dev/null;;
+    TYPE*) $A shell input text "'${line#TYPE }'" </dev/null;;
+    "KEY enter") $A shell input keyevent 66 </dev/null;;
+    KILL*) $A shell "kill -9 \$(pidof $P:WPEWebProcess0 || ps -A -o PID,NAME | grep -i webprocess | awk '{print \$1}')" </dev/null;;
+    MARK*) sleep 1; $A exec-out screencap -p </dev/null > "$R/${line#MARK }.png";;
+  esac
+  case "$line" in DONE*|"FATAL EXCEPTION"*) break;; esac
+done
+sleep 1; $A logcat -d > "$R/logcat.txt"
+grep -q "DONE.* 0 failed" "$R/report.txt" 2>/dev/null || { [ -s "$R/report.txt" ] || echo "no report"; grep -E "E AndroidRuntime|F DEBUG" "$R/logcat.txt" | head -20; exit 1; }

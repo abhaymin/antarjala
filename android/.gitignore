@@ -1,0 +1,7 @@
+/.gradle/
+/.kotlin/
+/build/
+/app/build/
+/libs/
+/app/src/main/jniLibs/
+/app/src/main/res/

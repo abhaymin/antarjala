@@ -4,8 +4,10 @@
 use crate::{address, lang, store};
 use serde_json::{json, Value};
 
+/// Never panics: a phone's app would go down with it. (So phone builds must unwind, not abort.)
 pub fn call(request: &str) -> String {
-    answer(request).unwrap_or_else(|why| json!({ "error": why })).to_string()
+    let said = std::panic::catch_unwind(|| answer(request)).unwrap_or_else(|_| Err("the core failed".into()));
+    said.unwrap_or_else(|why| json!({ "error": why })).to_string()
 }
 
 fn answer(request: &str) -> Result<Value, String> {
@@ -24,6 +26,12 @@ fn answer(request: &str) -> Result<Value, String> {
         "editable" => json!({ "text": address::editable(arg("url")?) }),
         "host" => json!({ "text": address::host(arg("url")?).trim_start_matches("www.") }),
         "word" => json!({ "text": lang::tr(arg("text")?) }),
+        // What goes into every page: the bridge, the page's scripts, and the ad blocker's rules for WebKit.
+        "page" => json!({
+            "bridge": include_str!("../../shared/bridge.js"),
+            "page": include_str!("../../shared/page.js"),
+            "shield": include_str!("../../shared/shield.json"),
+        }),
         op => return Err(format!("no such op: {op}")),
     })
 }
@@ -31,10 +39,10 @@ fn answer(request: &str) -> Result<Value, String> {
 /// For Swift. The answer is given back to `antarjala_free`.
 ///
 /// # Safety
-/// `request` is a C string.
+/// `request` is a C string, or null.
 #[no_mangle]
 pub unsafe extern "C" fn antarjala_call(request: *const std::ffi::c_char) -> *mut std::ffi::c_char {
-    let text = std::ffi::CStr::from_ptr(request).to_string_lossy();
+    let text = if request.is_null() { "".into() } else { std::ffi::CStr::from_ptr(request).to_string_lossy() };
     std::ffi::CString::new(call(&text)).unwrap_or_default().into_raw()
 }
 
@@ -83,6 +91,11 @@ mod tests {
     fn what_cannot_be_read_is_an_error_not_a_crash() {
         for r in ["{", "{}", r#"{"op":"nope"}"#, r#"{"op":"go"}"#, "\u{0}"] {
             assert!(call(r).contains("\"error\""), "{r}");
+        }
+        unsafe {
+            let said = antarjala_call(std::ptr::null());
+            assert!(std::ffi::CStr::from_ptr(said).to_string_lossy().contains("error"));
+            antarjala_free(said);
         }
     }
 }
