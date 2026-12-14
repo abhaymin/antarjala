@@ -75,6 +75,8 @@ class MainActivity : Activity() {
             settled = true
             held?.let { page.loadUrl(it) }
         }
+        // Starts the page's process now, not at the first address: after an install it unpacks its media plugins.
+        page.loadUrl("about:blank")
         take(intent)
     }
 
@@ -165,7 +167,7 @@ class MainActivity : Activity() {
     }
 
     private fun at(to: String) {
-        url = to
+        url = if (to == "about:blank") "" else to
         if (!field.isFocused) name()
     }
 

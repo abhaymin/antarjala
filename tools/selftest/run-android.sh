@@ -13,7 +13,7 @@ $A reverse tcp:8765 tcp:8765 >/dev/null
 [ -n "${NIGHT:-}" ] && $A shell cmd uimode night "$NIGHT" >/dev/null
 $A logcat -c
 $A shell "am start -W -n $P/.MainActivity --es script '$(sed "s/'/'\\\\''/g" "$D/phone.test")'" </dev/null >/dev/null
-timeout "${LIMIT:-300}" $A logcat -s AntarjalaTest:I AndroidRuntime:E -v raw </dev/null | while IFS= read -r line; do
+while IFS= read -r line; do
   case "$line" in
     PASS*|FAIL*|DONE*) echo "$line" | tee -a "$R/report.txt";;
     TAP*) $A shell input tap ${line#TAP } </dev/null;;
@@ -23,6 +23,7 @@ timeout "${LIMIT:-300}" $A logcat -s AntarjalaTest:I AndroidRuntime:E -v raw </d
     MARK*) sleep 1; $A exec-out screencap -p </dev/null > "$R/${line#MARK }.png";;
   esac
   case "$line" in DONE*|"FATAL EXCEPTION"*) break;; esac
-done
+done < <(exec timeout "${LIMIT:-300}" $A logcat -s AntarjalaTest:I AndroidRuntime:E -v raw </dev/null)
+kill $! 2>/dev/null
 sleep 1; $A logcat -d > "$R/logcat.txt"
 grep -q "DONE.* 0 failed" "$R/report.txt" 2>/dev/null || { [ -s "$R/report.txt" ] || echo "no report"; grep -E "E AndroidRuntime|F DEBUG" "$R/logcat.txt" | head -20; exit 1; }

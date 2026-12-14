@@ -49,4 +49,5 @@ tap reload
 expect reload off
 js window.early => function
 js String(window.marker) => undefined
+js window.got => blocked
 mark end
