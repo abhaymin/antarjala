@@ -8,7 +8,7 @@ import android.view.View
 /**
  * Plays tools/selftest/phone.test, the desktop's script language (src/selftest.rs) with a phone's steps.
  * What the app cannot do to itself it asks of run-android.sh through the log: touches, keys, pictures, a kill.
- * A check is asked again until it holds, or 20 seconds are up.
+ * A check is asked again until it holds, or a minute is up (the first page after an install waits for WebKit to unpack).
  */
 class Script(private val app: MainActivity, script: String) {
     private val steps = script.lines().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }.iterator()
@@ -58,7 +58,7 @@ class Script(private val app: MainActivity, script: String) {
         }
     }
 
-    private fun check(step: String, until: Long = System.currentTimeMillis() + 20_000, ask: ((String, Boolean) -> Unit) -> Unit) {
+    private fun check(step: String, until: Long = System.currentTimeMillis() + 60_000, ask: ((String, Boolean) -> Unit) -> Unit) {
         var answered = false
         fun end(is_: String, ok: Boolean) {
             if (answered) return

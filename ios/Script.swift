@@ -3,7 +3,7 @@ import UIKit
 
 /// Plays tools/selftest/phone.test, as android's Script.kt does. The simulator lets nobody press its screen from
 /// outside, so touches and keys go in through the calls the system makes: an XCUITest takes their place with the
-/// full app. Pictures are asked of run-ios.sh. A check is asked again until it holds, or 20 seconds are up.
+/// full app. Pictures are asked of run-ios.sh. A check is asked again until it holds, or a minute is up.
 @MainActor
 final class Script {
     private static var running: Script?
@@ -82,7 +82,7 @@ final class Script {
     }
 
     private func check(_ step: String, _ ask: () async -> (String, Bool)) async {
-        let until = Date.now.addingTimeInterval(20)
+        let until = Date.now.addingTimeInterval(60)
         while true {
             let (has, holds) = await ask()
             if holds { passed += 1; return say("PASS \(step)") }

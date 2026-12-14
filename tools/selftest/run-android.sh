@@ -20,10 +20,19 @@ while IFS= read -r line; do
     TYPE*) $A shell input text "'${line#TYPE }'" </dev/null;;
     "KEY enter") $A shell input keyevent 66 </dev/null;;
     KILL*) $A shell "kill -9 \$(pidof $P:WPEWebProcess0 || ps -A -o PID,NAME | grep -i webprocess | awk '{print \$1}')" </dev/null;;
-    MARK*) sleep 1; $A exec-out screencap -p </dev/null > "$R/${line#MARK }.png";;
+    MARK*) m=${line#MARK }
+      # The plain page is white by day and by night, and black once darkened: the pixel itself, for up to 3 seconds.
+      case $m in light) want=white;; dark-page) want=black;; *) want=;; esac
+      for i in 1 2 3 4 5 6; do
+        sleep 0.5; $A exec-out screencap -p </dev/null > "$R/$m.png"
+        [ -z "$want" ] && [ $i = 2 ] && break
+        [ -n "$want" ] && [ "$(convert "$R/$m.png" -gravity center -crop 1x1+0+0 +repage -fill none +opaque $want -format '%[fx:a]' info:)" = 1 ] && break
+      done
+      [ -n "$want" ] && { [ $i -lt 6 ] && echo "PASS $m is $want" || echo "FAIL $m is not $want"; } | tee -a "$R/report.txt";;
   esac
   case "$line" in DONE*|"FATAL EXCEPTION"*) break;; esac
 done < <(exec timeout "${LIMIT:-300}" $A logcat -s AntarjalaTest:I AndroidRuntime:E -v raw </dev/null)
 kill $! 2>/dev/null
 sleep 1; $A logcat -d > "$R/logcat.txt"
+grep -q "^FAIL" "$R/report.txt" 2>/dev/null && exit 1
 grep -q "DONE.* 0 failed" "$R/report.txt" 2>/dev/null || { [ -s "$R/report.txt" ] || echo "no report"; grep -E "E AndroidRuntime|F DEBUG" "$R/logcat.txt" | head -20; exit 1; }

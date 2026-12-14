@@ -156,7 +156,6 @@ class MainActivity : Activity() {
         val ink = grey(0x17, 0xed)
         val wash = grey(0xe7, 0x2d)
         root.setBackgroundColor(ground)
-        page.setBackgroundColor(ground)
         field.setTextColor(ink)
         field.setHintTextColor(grey(0x5c, 0xa6))
         field.background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(wash) }
@@ -168,6 +167,9 @@ class MainActivity : Activity() {
 
     private fun at(to: String) {
         url = if (to == "about:blank") "" else to
+        // Before the first address it is the app's ground that shows. The page's own is WebKit's to choose: white, or
+        // dark where the page says it can be, and never ours, which would put a plain page's black text on our dark.
+        page.visibility = if (url.isEmpty()) View.INVISIBLE else View.VISIBLE
         if (!field.isFocused) name()
     }
 

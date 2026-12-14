@@ -93,9 +93,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     private func build() {
         let ground = Self.grey(0xff, 0x1c), ink = Self.grey(0x17, 0xed), wash = Self.grey(0xe7, 0x2d)
         view.backgroundColor = ground
-        page.underPageBackgroundColor = ground
-        page.isOpaque = false   // or it is white before the first page, at night too
-        page.backgroundColor = ground
+        page.isHidden = true   // until it has an address: an empty one is white, at night too
 
         field.delegate = self
         field.backgroundColor = wash
@@ -155,6 +153,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
 
     func load(_ to: URL) {
         reload.isHidden = true
+        page.isHidden = false
         if settled { page.load(URLRequest(url: to)) } else { held = to }
     }
 
