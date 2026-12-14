@@ -1,0 +1,9 @@
+Antarjāla self-test on macos (aarch64)
+PASS expect inspector open
+PASS js innerHeight < 620 => true
+MARK docked
+MARK dark
+PASS expect inspector closed
+PASS js innerHeight > 700 => true
+MARK closed
+DONE 4 passed, 0 failed

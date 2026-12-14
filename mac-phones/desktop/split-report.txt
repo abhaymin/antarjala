@@ -1,0 +1,25 @@
+Antarjāla self-test on macos (aarch64)
+PASS expect tabs 5
+PASS expect split 2
+PASS expect url example.org
+MARK two
+PASS expect split 3
+MARK three
+PASS expect split 4
+MARK four
+PASS expect split 4
+PASS expect field open
+PASS expect split 4
+MARK field
+PASS expect lines 0.25 0.5
+PASS expect lines 0.25 0.15
+MARK moved
+PASS expect split 0
+MARK hidden
+PASS expect split 4
+MARK dark
+PASS expect tabs 4
+PASS expect split 3
+PASS expect split 0
+PASS expect tabs 4
+DONE 16 passed, 0 failed

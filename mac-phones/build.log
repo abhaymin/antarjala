@@ -1,0 +1,11 @@
+info: downloading component rust-std
+ios/App.swift:120:16: warning: 'contentEdgeInsets' was deprecated in iOS 15.0: This property is ignored when using UIButtonConfiguration [#DeprecatedDeclaration]
+118 |         reload.backgroundColor = wash
+119 |         reload.layer.cornerRadius = 24
+120 |         reload.contentEdgeInsets = UIEdgeInsets(top: 0, left: 24, bottom: 0, right: 24)
+    |                `- warning: 'contentEdgeInsets' was deprecated in iOS 15.0: This property is ignored when using UIButtonConfiguration [#DeprecatedDeclaration]
+121 |         reload.isHidden = true
+122 |         reload.addAction(UIAction { [weak self] _ in self?.again() }, for: .touchUpInside)
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+ios/build/Antarjala.app
