@@ -11,6 +11,7 @@ $A root >/dev/null 2>&1; $A wait-for-device
 $A uninstall $P >/dev/null 2>&1; $A install -r "$APK" >/dev/null || exit 1
 $A reverse tcp:8765 tcp:8765 >/dev/null
 [ -n "${NIGHT:-}" ] && $A shell cmd uimode night "$NIGHT" >/dev/null
+$A shell input keyevent HOME; sleep 2   # another app's open keyboard would shift the first layout
 $A logcat -c
 $A shell "am start -W -n $P/.MainActivity --es script '$(sed "s/'/'\\\\''/g" "$D/phone.test")'" </dev/null >/dev/null
 while IFS= read -r line; do

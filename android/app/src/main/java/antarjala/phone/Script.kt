@@ -45,6 +45,7 @@ class Script(private val app: MainActivity, script: String) {
                     "url" -> app.url
                     "bar" -> app.field.text.toString()
                     "editing" -> if (app.field.isFocused) "on" else "off"
+                    "keyboard" -> if (app.field.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())) "on" else "off"
                     "selected" -> app.field.run { text.substring(selectionStart, selectionEnd) }
                     "heard" -> app.heard.joinToString(",")
                     "reload" -> if (app.reload.visibility == View.VISIBLE) "on" else "off"

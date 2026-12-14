@@ -71,7 +71,8 @@ final class Script {
         switch what {
         case "url": return app.page.url?.absoluteString ?? ""
         case "bar": return app.field.text ?? ""
-        case "editing": return app.field.isFirstResponder ? "on" : "off"
+        // The simulator keeps the keyboard away while the Mac's own is connected to it, so the focus has to speak for it.
+        case "editing", "keyboard": return app.field.isFirstResponder ? "on" : "off"
         case "selected": return app.field.selectedTextRange.flatMap { app.field.text(in: $0) } ?? ""
         case "heard": return app.heard.joined(separator: ",")
         case "reload": return app.reload.isHidden ? "off" : "on"

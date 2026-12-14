@@ -5,6 +5,7 @@ expect editing off
 # An address typed with the keyboard.
 tap field
 expect editing on
+expect keyboard on
 mark keyboard
 type 127.0.0.1:8765/phone.html
 press enter
@@ -35,6 +36,7 @@ js window.__searchDusk(false) => off
 # A tap on the bar makes it the address, selected. A tap on the page puts the name back.
 tap field
 expect editing on
+expect keyboard on
 expect selected 127.0.0.1:8765/phone.html
 tap page
 expect editing off
@@ -47,6 +49,7 @@ expect reload on
 mark stopped
 tap reload
 expect reload off
+expect keyboard off
 js window.early => function
 js String(window.marker) => undefined
 js window.got => blocked

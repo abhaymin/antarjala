@@ -119,7 +119,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(20), 0, dp(20), 0)
             setSelectAllOnFocus(true)
-            setOnFocusChangeListener { _, _ -> name() }
+            // The keyboard is asked for: Android 17 leaves it away when the tap that brings the focus also selects the text.
+            setOnFocusChangeListener { _, on -> name(); if (on) post(::keyboard) }
+            setOnClickListener { keyboard() }
             setOnEditorActionListener { _, _, _ -> go(); true }
         }
         val middle = FrameLayout(this)
@@ -161,6 +163,9 @@ class MainActivity : Activity() {
         field.background = GradientDrawable().apply { cornerRadius = dp(24).toFloat(); setColor(wash) }
         reload.setTextColor(ink)
         reload.backgroundTintList = ColorStateList.valueOf(wash)
+        window.statusBarColor = ground
+        window.navigationBarColor = ground
+        window.isNavigationBarContrastEnforced = false
         val bars = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else bars, bars)
     }
@@ -188,6 +193,8 @@ class MainActivity : Activity() {
         stopEditing()
         load(to)
     }
+
+    private fun keyboard() { window.insetsController?.show(WindowInsets.Type.ime()) }
 
     private fun stopEditing() {
         root.requestFocus()
