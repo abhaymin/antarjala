@@ -1,6 +1,6 @@
 # Antarjāla on Android and iPhone
 
-Status: draft, waiting for approval. Nothing here is built yet.
+Status: draft, waiting for approval. Nothing here is built yet. Reviewed once against the source on 14 December.
 
 ## Why
 
@@ -37,7 +37,9 @@ It would be a failure if the app fell back to Android's built-in Chromium view, 
 
 ## Order
 
-Android first. An emulator runs on this machine, so every step can be tested here; iPhone can only be built and tested on the Mac, after a push. This reverses the advice given on 14 December, which was made before we knew that WPE Android's engine comes ready-built.
+Android first. This machine can run Android's emulator once it is installed, so most steps can be tested here; iPhone can only be built and tested on the Mac, after a push. This reverses the advice given on 14 December, which was made before we knew that WPE Android's engine comes ready-built.
+
+The first Android release is for the user's own phone, installed as a file. A Play Store listing follows once the conditions under Risks are met; from then on the store delivers updates. The app makes no update checks of its own.
 
 ## What the person sees
 
@@ -57,20 +59,22 @@ Android first. An emulator runs on this machine, so every step can be tested her
 
 - **The bar** sits at the bottom, within reach of the thumb: back, the site's name, and the number of open tabs. It slides away as the page scrolls down and returns on scrolling up.
 - **The address**: a tap on the site's name turns it into the full address, selected, with the keyboard up and suggestions above it. This is the desktop rule: name when idle, address when editing. A tap on the page puts the name back.
-- **More**: a long press on the site's name opens reload, forward, find on page, share, reader, add to the new tab page, and Settings.
+- **More**: a long press on the site's name opens reload, forward, find on page, share, reader, bookmark, bookmarks, history, downloads and Settings. It also has the desktop's two switches for the site in front: Block ads and trackers, and Darken this site.
 - **Tabs**: the count opens a grid of page pictures. × or a swipe closes a tab. Private tabs have their own grid, are never saved, and are gone when the app closes.
-- **New tab page**: the desktop's background and site tiles, with the address field ready.
+- **New tab page**: a pastel background and site tiles (the bookmarks in the `Home` folder), with the address field ready.
+- **Bookmarks and history** are plain lists with a search field. History can be cleared by day or all at once.
+- **Links from other apps** open in a new tab. On Android the app can be made the default browser from the first release. On iPhone that needs Apple's approval, requested once there is a developer account.
 - **Settings**: Appearance, Language, Search, Privacy, Passwords and About, using the desktop's wording where it exists.
 - Arabic and Urdu are mirrored. Text follows the phone's text size, and touch targets are at least 48 px on Android and 44 pt on iPhone.
 - Every button has a name for TalkBack and VoiceOver.
 
 ## How it is built
 
-**Core (Rust).** A new crate, `core/`, takes `address.rs`, `rules.rs`, `lang.rs` and `store.rs` out of `src/`; none of them touches the window today. The desktop then uses the crate, with no change in behaviour. The phones call it through one C function that takes and returns JSON: open the data folder, suggest, go, tab changed, setting changed, words for a language. On the phones the system gives the data folder, so the core takes it as a parameter instead of reading `$HOME`.
+**Core (Rust).** A new crate, `core/`, takes `address.rs`, `rules.rs`, `lang.rs` and `store.rs` out of `src/`; none of them touches the window today. The desktop then uses the crate, with no change in behaviour. The phones call it through one C function that takes and returns JSON: open the data folder, suggest, go, tab changed, setting changed, words for a language. On the phones the system gives the data folder, so the core takes it as a parameter instead of reading `$HOME`. The phones pass their own first-run settings: tiles on, the Wheat background, and dark pages following the phone's theme. The desktop's defaults stay as they are.
 
 **Tabs on the phones** are the same `session.json` as on the desktop, written after each change, so a tab survives the system closing the app. Only the front tab and the two used before it keep a live page; the rest keep their picture and address, and reload when opened.
 
-**Shared files** (`bridge.js`, `page.js`, `reader.js`, `shield.json`, `dark.css`, `light.css`, `lang/`) are packed as they are.
+**Shared files** (`bridge.js`, `page.js`, `reader.js`, `shield.json`, `lang/`) are packed as they are. Page darkening is in `page.js`. The screens' colours are copied from the palette in `src/view.rs`.
 
 **Android (`android/`).** Kotlin and Jetpack Compose over WPE Android, pinned to one commit and one engine version. We build its thin Java and C++ layer ourselves and use its ready-built engine. The current source has custom schemes, downloads, permission questions, find, page pictures and autofill. It has no way to add three things we need:
 
@@ -91,7 +95,7 @@ WebKit's GLib interface, which the Linux desktop uses for all three, is the one 
 ## Steps, each ending in something that runs
 
 1. **Core split.** Every desktop suite passes unchanged.
-2. **Android proof.** One screen on the emulator that loads a page, blocks an ad, receives a message from the page and turns it dark. It also gives the real download size and memory use. **If any of the three patched abilities cannot work, or the download is over 120 MB, we stop and come back to the user.**
+2. **Android proof.** One screen on the emulator that loads a page, blocks an ad, receives a message from the page and turns it dark. It also gives the real download size and memory use. It also answers the two open questions under Risks, page isolation and TalkBack. **We stop and come back to the user if any of the three patched abilities cannot work, if page processes cannot be isolated, or if the download is over 120 MB.**
 3. **Android app**: the bar, address, tabs, new tab page, settings, downloads, private tabs, languages.
 4. **iPhone proof**, the same screen on the Mac's simulator.
 5. **iPhone app.**
@@ -100,20 +104,25 @@ WebKit's GLib interface, which the Linux desktop uses for all three, is the one 
 
 - The core keeps its unit tests and gains one for each call the phones make.
 - The app runs a test script format like the desktop's, with touch steps (`tap`, `swipe`, `type`, `expect`), and takes a picture at each `mark`.
-- Android runs on an emulator at Android 12 and at the newest version. Scrolling, battery use and the camera need a real phone.
+- Android runs on an emulator at Android 12 and at the newest version. WPE Android keeps sessions in memory on emulators by default, because disk caches have crashed there. We turn disk sessions on for the test of staying signed in; if that crashes, the test moves to a real phone. Scrolling, battery use and the camera need a real phone in any case.
 - Every screen is looked at in light and dark, in English, Hindi, Tamil and Urdu, and at the largest text size.
 - The download size and the memory used by three open pages are recorded for each release.
 
 ## Risks
 
+- **Page isolation (Android).** WebKit runs each page in its own process so that a hostile page cannot reach the rest of the app. WPE Android starts those processes without Android's isolation, so they run as the same user as the app and could reach its files, such as cookies and history. Step 2 tries `isolatedProcess` for page processes. We do not release to anyone, the user included, for everyday browsing without it.
+- **TalkBack (Android).** WPE Android has no code that describes page content to a screen reader, so TalkBack would read our buttons but not the page. Step 2 finds out what adding it would take. Until then it is a stated limit of the Android app.
+
 - **Security updates.** A bundled engine is only as new as our last release, so each WebKit security release needs a new Android release from us. iPhones get theirs from Apple.
-- **Engine version.** WPE Android's last release, 0.3.3 of March 2026, carries WebKit 2.50.6. Its current source uses 2.55.1.1, which is a development version, and the features listed above come from that source. Step 2 starts from the current source; we move to a stable engine before any public release.
+- **Engine version.** WPE Android's last release, 0.3.3 of March 2026, carries WebKit 2.50.6. Its current source uses 2.55.1.1, which is a development version, and the features listed above come from that source. Step 2 starts from the current source; before any public release we move to a stable engine. If no ready-built stable package fits the current source, we build that engine ourselves with the project's own tools, which makes each security update slower to ship.
 - **Size.** 95 MB is an estimate. The current engine package alone is 63 MB in a stronger compression than Android uses.
 - **Memory.** Each page runs in its own process, and Android closes apps that use too much. The limit of three live pages is a first guess that step 2 measures.
 - **App Store review** is Apple's decision.
 
 ## Needed from the user, and when
 
+- Before step 2: leave to download Android's emulator, two system images and the NDK from Google, and the ready-built engine from wpewebkit.org. Several GB in all.
+- During step 3: an Android phone, version 12 or later, connected by USB.
 - Before step 4: leave to push, and the Mac.
 - Before anyone else can install the iPhone app: an Apple developer account.
-- Before a Play Store listing: a Google developer account. Installing the file directly needs none.
+- Before a Play Store listing: a Google developer account. Google is also adding developer checks for apps installed as files; we confirm the rules when step 3 ends.
