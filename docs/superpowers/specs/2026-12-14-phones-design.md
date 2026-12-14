@@ -128,7 +128,7 @@ Emulators only, Android 12 and 17, no real phone yet.
 - **Size**: 102 MB (101,558,438 bytes, unsigned) for real phones (arm64); WebKit itself is 48 MB of it. This package is built, never run: no arm64 phone yet.
 - **Memory**, all processes, x86_64 emulator: 138 to 149 MB empty, 290 to 300 MB with the English Wikipedia article on India. Three pages are not measured: the proof has one.
 - **First page after an install**: WebKit unpacks about 200 media files then. From a cold start to the page: 2.2 to 2.5 seconds after an install, 0.6 to 0.7 after that, on a quiet machine; up to 30 seconds on a fully loaded one, so the test waits up to a minute for each check.
-- **iPhone proof**: written, its core builds for both iPhone targets, its Swift parses. Never compiled against Apple's kit or run.
+- **iPhone proof**: built on the Mac mini (M4, Xcode 27.2) at the first try, from `fb0a7f1`. `phone.test` passes 29 of 29 in light and in dark on the iPhone 17 Pro simulator, iOS 26.5. Not run: a real iPhone, landscape, other iOS versions. The desktop's five suites pass on macOS too: 26, 8, 39, 16 and 4. Results and pictures are on the branch `mac-phones`.
 
 ## Sizes, speed and stability (14 December 2026, proposed)
 
@@ -153,7 +153,7 @@ Space for the system's bars is asked of the phone, never fixed. A width that com
 
 **Stability, our targets.** No tab is ever lost. A page that stops is reloaded quietly, at most twice, then says it stopped. Three live pages until memory is measured. An engine update every two to four weeks on Android, within seven days of a security notice.
 
-**To fix in the proofs.** Both resize the page when the keyboard opens for the address. Android's `dp()` cuts fractions off where the system rounds them. Android targets 15; the Play Store has asked new apps and updates for 16 since 31 August 2026 (Google's target API page).
+**To fix in the proofs.** Both resize the page when the keyboard opens for the address. On iPhone in dark mode the first page is empty white for about 0.3 s before its text, as `load` shows the web view before it has painted. After a page stops on iPhone, the bar loses the site's name. Darkening a page recolours emoji, on all systems (`shared/`). Android's `dp()` cuts fractions off where the system rounds them. Android targets 15; the Play Store has asked new apps and updates for 16 since 31 August 2026 (Google's target API page).
 
 **Changes to the approved design, for the user to decide.**
 
