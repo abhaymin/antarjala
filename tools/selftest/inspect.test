@@ -1,4 +1,5 @@
-# Developer tools: docked in the page's card, in the app's light or dark, closed by the same key.
+# Developer tools, on Linux: docked in the page's card, in the app's light or dark, closed by the same key.
+# Not for Windows, where they are a window of their own and wry always says they are closed.
 type example.com
 press enter
 press f12

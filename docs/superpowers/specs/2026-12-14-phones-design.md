@@ -118,6 +118,18 @@ WebKit's GLib interface, which the Linux desktop uses for all three, is the one 
 - **Memory.** Each page runs in its own process, and Android closes apps that use too much. The limit of three live pages is a first guess that step 2 measures.
 - **App Store review** is Apple's decision.
 
+## What step 2 found (14 December 2026)
+
+Emulators only, Android 12 and 17, no real phone yet.
+
+- **The three patched abilities work**: scripts before the page's own, messages from the page, and the block list. `tools/selftest/phone.test` passes 29 of 29 on both, in light and dark, on the minified build. `android/wpe.sh` rebuilds the engine package from a fresh clone.
+- **Page processes cannot be isolated with this engine.** The trial (Android 12) got the page process running as an isolated user with its libraries loaded. It then stopped with `gralloc-mapper is missing`: Android refuses an isolated process the graphics service (`hwbinder`), and the policy on both versions forbids it the graphics device too. WPE draws inside the page process. Isolation needs either drawing without the graphics chip or WebKit's separate graphics process, which is engine work. Today the page process has the app's own user, which owns `cookies.sqlite`. By the rule under Risks, step 3 waits for the user's decision.
+- **TalkBack**: the engine package is built without any accessibility support, so it needs an engine build of our own as well as code to pass the page's outline to Android.
+- **Size**: 102 MB (101,558,438 bytes, unsigned) for real phones (arm64); WebKit itself is 48 MB of it.
+- **Memory**, all processes, x86_64 emulator: 138 to 149 MB empty, 290 to 300 MB with the English Wikipedia article on India. Three pages are not measured: the proof has one.
+- **First page after an install**: WebKit unpacks about 200 media files then. It took about a second on a quiet machine, up to 30 seconds on a fully loaded one.
+- **iPhone proof**: written, its core builds for both iPhone targets, its Swift parses. Never compiled against Apple's kit or run.
+
 ## Needed from the user, and when
 
 - Before step 2: leave to download Android's emulator, two system images and the NDK from Google, and the ready-built engine from wpewebkit.org. Several GB in all.

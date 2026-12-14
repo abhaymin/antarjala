@@ -32,11 +32,11 @@
 
 **Produces:** crate `antarjala-core` with public modules `address`, `lang`, `rules`, `store`; `store::set_home(PathBuf)`, which wins over `$SEARCH_HOME`. `src/main.rs` has `use antarjala_core::{address, lang, rules, store};`, so `crate::address` and the rest keep working.
 
-- [ ] Move the files with `git mv`, fix `include_str!` paths, make the repository a workspace
-- [ ] Test `store::set_home` : after `set_home(d)`, `home() == d`
-- [ ] `cargo test --workspace --release`: the 22 existing tests and the new one pass
-- [ ] Cross-check: `cargo check -p antarjala-core --target aarch64-linux-android` and `aarch64-apple-ios`
-- [ ] All Linux suites: 26, 8, 39, 16, 4, 11. Commit
+- [x] Move the files with `git mv`, fix `include_str!` paths, make the repository a workspace
+- [x] Test `store::set_home` : after `set_home(d)`, `home() == d`
+- [x] `cargo test --workspace --release`: the 22 existing tests and the new one pass
+- [x] Cross-check: `cargo check -p antarjala-core --target aarch64-linux-android` and `aarch64-apple-ios`
+- [x] All Linux suites: 26, 8, 39, 16, 4, 11. Commit
 
 ## Task 2: one call for the phones
 
@@ -52,8 +52,8 @@
 | `{"op":"host","url":"https://www.example.com/a"}` | `{"text":"example.com"}` |
 | `{"op":"word","text":"Reload"}` | `{"text":"…"}` in the language opened with |
 
-- [ ] Tests: each row above; `"தமிழ் 😀 \"x\""` comes back inside the search address; `"{"`, `{}` and `{"op":"nope"}` each answer with `error`
-- [ ] Implement, run, commit
+- [x] Tests: each row above; `"தமிழ் 😀 \"x\""` comes back inside the search address; `"{"`, `{}` and `{"op":"nope"}` each answer with `error`
+- [x] Implement, run, commit
 
 ## Task 3: WPE patch — scripts, messages, block lists
 
@@ -65,8 +65,8 @@
 `static void compileContentFilter(String dir, String id, String json, FilterCallback done)` with `interface FilterCallback { void onResult(ContentFilter filterOrNull, String errorOrNull); }`,
 `void setContentFilter(ContentFilter filterOrNull)`.
 
-- [ ] Write the patch, following the file's own JNI patterns; build the library for x86_64
-- [ ] Proved by task 4's script
+- [x] Write the patch, following the file's own JNI patterns; build the library for x86_64
+- [x] Proved by task 4's script
 
 ## Task 4: the Android proof
 
@@ -76,28 +76,28 @@ One screen: the page, and the bar at the bottom. It shows the site's name; a tap
 
 `phone.test` uses the desktop's step names: `type`, `press enter`, `expect url`, `expect part`, `js … => …`, `mark`, plus `tap`.
 
-- [ ] Steps: a page loads; `bridge.js` runs before the page's own script; a message arrives; the shield blocks a request that loads with the shield off; `__searchDusk(true)` answers `darkened`; an address typed with the real keyboard path loads; tap on the page ends editing; killing the web process leaves the app up and a reload works
-- [ ] Passes on Android 12 and Android 17 (API 37) emulators; look at each picture in light and dark
-- [ ] Commit
+- [x] Steps: a page loads; `bridge.js` runs before the page's own script; a message arrives; the shield blocks a request that loads with the shield off; `__searchDusk(true)` answers `darkened`; an address typed with the real keyboard path loads; tap on the page ends editing; killing the web process leaves the app up and a reload works
+- [x] Passes on Android 12 and Android 17 (API 37) emulators; look at each picture in light and dark
+- [x] Commit
 
 ## Task 5: page isolation
 
 **Files:** `android/wpe.patch`.
 
-- [ ] Failing check first: from the page process's user, the app's files are readable
-- [ ] `android:isolatedProcess="true"` on the web process services; fix what it breaks (fonts, media plugins and temporary files sit in the app's private folder)
-- [ ] Check: the page process runs as another user and cannot read the app's files; task 4's script still passes, with text drawn in Latin, Devanagari, Tamil and Arabic
-- [ ] Commit, or stop and tell the user why it cannot work
+- [x] Failing check first: from the page process's user, the app's files are readable
+- [x] `android:isolatedProcess="true"` on the web process services; fix what it breaks (fonts, media plugins and temporary files sit in the app's private folder)
+- [ ] Not reached. Check: the page process runs as another user and cannot read the app's files; task 4's script still passes, with text drawn in Latin, Devanagari, Tamil and Arabic
+- [x] Stopped: no graphics for an isolated process. See the design, "What step 2 found"
 
 ## Task 6: numbers
 
-- [ ] Release APK for arm64: size. Memory with one and three pages open on the emulator. Written into the spec
+- [x] (one page; the proof has no tabs) Release APK for arm64: size. Memory with one and three pages open on the emulator. Written into the spec
 
 ## Task 7: the iPhone proof, written here and run on the Mac
 
-**Files:** create `ios/` (Xcode project, `App.swift`, `Page.swift`, `Core.swift`), `ios/build.sh` (builds the core for device and simulator, then the app), `tools/selftest/run-ios.sh`.
+**Files:** create `ios/` (`App.swift`, `Script.swift`, `core.h`, `Info.plist`; no Xcode project yet), `ios/build.sh` (builds the core for device and simulator, then the app), `tools/selftest/run-ios.sh`.
 
 Same screen, same `phone.test`.
 
-- [ ] Write it; the core builds for `aarch64-apple-ios` and `aarch64-apple-ios-sim`
-- [ ] Commit. It is **untested** until the Mac runs `ios/build.sh`
+- [x] Write it; the core builds for `aarch64-apple-ios` and `aarch64-apple-ios-sim`
+- [x] Commit. It is **untested** until the Mac runs `ios/build.sh`
