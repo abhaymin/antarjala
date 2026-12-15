@@ -1,0 +1,14 @@
+# Settings read from the right, in Urdu from the start.
+expect shield ready
+tap menu
+choose Settings
+mark rtl-settings
+choose Language
+mark rtl-language
+choose English
+mark ltr-language
+choose Back
+choose Language
+speak ar
+mark rtl-again
+speak -

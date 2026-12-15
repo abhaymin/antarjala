@@ -1,0 +1,128 @@
+# Every screen of Settings on the iPhone, and that what is chosen there holds.
+expect shield ready
+tap field
+type 127.0.0.1:8765/article.html
+press enter
+expect title The river at noon
+tap menu
+choose Settings
+expect screen Settings
+expect room ok
+mark settings
+choose Appearance
+expect screen Appearance
+expect room ok
+expect on Darken pages that stay light
+mark appearance
+choose Dark
+wait 500
+mark appearance-dark
+js !!document.querySelector('[id*=dusk],[class*=dusk]') || getComputedStyle(document.documentElement).filter => true
+choose Tide
+choose Back
+choose Back
+expect screen page
+mark page-dark
+tap tabs
+tap new
+mark tide
+set theme light
+mark tide-light
+set wall_value wheat
+mark wheat
+set theme dark
+mark wheat-night
+picture light
+set theme light
+mark picture
+picture dark
+mark picture-dark
+set wall gradient
+
+# The bar at the top, with everything in its place.
+tap menu
+choose Settings
+choose Appearance
+choose Top
+choose Back
+choose Back
+expect place ok
+mark top-new-tab
+tap tabs
+expect place ok
+mark top-grid
+open 1
+expect title The river at noon
+expect place ok
+mark top-page
+tap field
+expect place ok
+type river
+expect offers The river at noon,river
+mark top-offers
+tap away
+scroll 400
+expect small off
+set bar bottom
+expect place ok
+
+tap menu
+choose Settings
+choose Language
+expect screen Language
+expect room ok
+mark language
+speak hi
+expect screen भाषा
+mark language-hindi
+speak ur
+mark language-urdu
+speak -
+expect screen Language
+choose Back
+choose Search
+expect screen Search
+expect room ok
+mark search
+choose DuckDuckGo
+expect on DuckDuckGo
+choose Custom
+fill not an address
+choose Save
+mark custom-refused
+fill https://find.example/?q=%s
+choose Save
+expect on Custom
+choose Add
+fill yt | https://www.youtube.com/results?search_query=%s
+mark keyword
+choose Add
+mark search-own
+choose Google
+choose Back
+choose Privacy
+expect screen Privacy
+expect room ok
+mark privacy
+choose Block ads and trackers
+expect on 
+expect shield none
+choose Block ads and trackers
+expect shield ready
+choose Clear History
+mark clear-history
+choose Delete
+expect note History cleared
+choose Cookies and site data
+choose Clear data
+expect note Cookies and site data cleared
+choose Back
+choose Passwords
+expect screen Passwords
+expect room ok
+mark passwords
+choose Back
+choose About
+expect screen About
+expect room ok
+mark about

@@ -17,10 +17,95 @@ fn answer(request: &str) -> Result<Value, String> {
         "open" => {
             store::set_home(arg("dir")?.into());
             lang::speak(arg("lang")?);
+            if !store::home().join(SETTINGS).exists() {
+                let _ = std::fs::create_dir_all(store::home());
+                store::save(SETTINGS, &store::phone_settings());
+            }
+            json!({ "ok": true })
+        }
+        "languages" => json!({ "now": lang::now(), "languages": std::iter::once(("en", "English")).chain(lang::LANGS.iter().map(|l| (l.0, l.1))).map(|(code, name)| json!({ "code": code, "name": name })).collect::<Vec<_>>() }),
+        // A sentence with {names} in it.
+        "fill" => {
+            let with: Vec<(&str, &str)> = r["with"].as_object().ok_or("no with")?.iter().filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))).collect();
+            json!({ "text": lang::fill(arg("text")?, &with) })
+        }
+        // What a phone's own Settings show, and what may be set from them.
+        "settings" => {
+            let s = settings();
+            let engines: Vec<Value> = address::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1 })).collect();
+            let keywords: Vec<Value> = s.keywords.iter().map(|k| json!({ "keyword": k.keyword, "template": k.template, "site": address::keyword_name(&k.template) })).collect();
+            json!({ "engine": s.engine, "custom_engine": s.custom_engine, "theme": s.theme, "dusk": s.dusk, "shield": s.shield, "shield_paused": s.shield_paused,
+                "dusk_off": s.dusk_off, "wall": s.wall, "wall_value": s.wall_value, "bar": s.bar, "engines": engines, "keywords": keywords })
+        }
+        "set" => {
+            let name = arg("name")?;
+            let mut s = settings();
+            let one_of = |all: &[&str]| arg("value").and_then(|v| all.contains(&v).then(|| v.to_string()).ok_or_else(|| format!("{name} can't be {v}")));
+            let yes = || r["value"].as_bool().ok_or("not true or false");
+            match name {
+                "theme" => s.theme = one_of(&["system", "light", "dark"])?,
+                "bar" => s.bar = one_of(&["bottom", "top"])?,
+                "dusk" => s.dusk = yes()?,
+                "shield" => s.shield = yes()?,
+                "wall" => s.wall = one_of(&["gradient", "picture"])?,
+                "wall_value" => s.wall_value = arg("value")?.into(),
+                "engine" => s.engine = one_of(&address::ENGINES.map(|e| e.0))?,
+                // Taken only as the desktop would use it: an address with the words in it.
+                "custom_engine" => {
+                    let typed = address::keyword_address(&arg("value")?.replace("{searchTerms}", "%s"));
+                    if !address::keyword_accepts(&typed) {
+                        return Ok(json!({ "no": lang::tr("An http or https address with %s once, where the words go") }));
+                    }
+                    (s.engine, s.custom_engine) = ("custom".into(), typed);
+                }
+                _ => return Err(format!("no such setting: {name}")),
+            }
+            store::save(SETTINGS, &s);
+            json!({ "ok": true })
+        }
+        "add keyword" => {
+            let (word, template) = (arg("keyword")?, arg("template")?);
+            let mut s = settings();
+            if let Some(why) = address::keyword_problem(word, template, &s.keywords) {
+                return Ok(json!({ "no": lang::tr(&why) }));
+            }
+            s.keywords.push(store::Keyword { keyword: word.trim().into(), template: address::keyword_address(template) });
+            store::save(SETTINGS, &s);
+            json!({ "ok": true })
+        }
+        "remove keyword" => {
+            let word = arg("keyword")?;
+            let mut s = settings();
+            s.keywords.retain(|k| k.keyword != word);
+            store::save(SETTINGS, &s);
+            json!({ "ok": true })
+        }
+        // What the menu says of the page in front, and its two switches.
+        "site" => {
+            let (url, s) = (arg("url")?, settings());
+            let host = address::host(url);
+            let marked = store::load::<Vec<store::Bookmark>>(MARKS).iter().any(|b| b.url == url);
+            json!({ "marked": marked, "shield": s.shield && !store::holds(&s.shield_paused, &host), "dusk": s.dusk && !store::holds(&s.dusk_off, &host) })
+        }
+        "set site" => {
+            let host = address::host(arg("url")?);
+            let on = r["on"].as_bool().ok_or("no on")?;
+            let mut s = settings();
+            let off = match arg("what")? {
+                "shield" => &mut s.shield_paused,
+                "dusk" => &mut s.dusk_off,
+                what => return Err(format!("no such switch: {what}")),
+            };
+            // On again for a page is on again for the site it is under.
+            off.retain(|h| !store::holds(std::slice::from_ref(h), &host));
+            if !on && !host.is_empty() {
+                off.push(host);
+            }
+            store::save(SETTINGS, &s);
             json!({ "ok": true })
         }
         "go" => {
-            let s: store::Settings = store::load("settings.json");
+            let s = settings();
             json!({ "url": address::destination(arg("text")?, &address::template(&s.engine, &s.custom_engine), &s.keywords) })
         }
         "editable" => json!({ "text": address::editable(arg("url")?) }),
@@ -32,8 +117,96 @@ fn answer(request: &str) -> Result<Value, String> {
         "page" => json!({
             "bridge": include_str!("../../shared/bridge.js"),
             "page": include_str!("../../shared/page.js"),
-            "shield": include_str!("../../shared/shield.json"),
+            "shield": shield(&settings()),
         }),
+        // While an address is typed: the tabs given, the bookmarks and the history, best first, and the rest of an address begun.
+        "suggest" => {
+            let text = arg("text")?;
+            let tabs: Vec<(u64, &str, &str)> = r["tabs"].as_array().map(|t| t.iter().filter_map(|t| Some((t["id"].as_u64()?, t["url"].as_str()?, t["title"].as_str()?))).collect()).unwrap_or_default();
+            let marks: Vec<store::Bookmark> = store::load(MARKS);
+            let past: Vec<store::Visit> = store::load(HISTORY);
+            let known: Vec<address::Known> = tabs
+                .iter()
+                .map(|t| address::Known { kind: address::Kind::Tab(t.0), url: t.1, title: t.2, visits: 0, last: 0 })
+                .chain(marks.iter().map(|b| address::Known { kind: address::Kind::Bookmark, url: &b.url, title: &b.title, visits: 0, last: 0 }))
+                .chain(past.iter().map(|v| address::Known { kind: address::Kind::History, url: &v.url, title: &v.title, visits: v.visits, last: v.last }))
+                .collect();
+            let hits = address::suggest(text, &known);
+            let rows: Vec<Value> = hits
+                .iter()
+                .map(|h| {
+                    let (kind, tab) = match h.kind {
+                        address::Kind::Tab(id) => ("tab", Some(id)),
+                        address::Kind::Bookmark => ("bookmark", None),
+                        address::Kind::History => ("history", None),
+                    };
+                    json!({ "kind": kind, "tab": tab, "title": h.title, "url": h.url, "bare": address::bare(&h.url) })
+                })
+                .collect();
+            // The words searched for: at a site whose keyword begins them, else with the engine.
+            let s = settings();
+            let (label, to) = match address::keyword(text, &s.keywords) {
+                Some((k, url)) => {
+                    let words = text.split_once(' ').map_or("", |w| w.1.trim());
+                    (lang::fill("Search {site} for “{words}”", &[("site", &address::keyword_name(&k.template)), ("words", words)]), Some(url))
+                }
+                None => (lang::tr("Search").into(), address::search(text, &address::template(&s.engine, &s.custom_engine))),
+            };
+            json!({ "hits": rows, "whole": address::complete(text, &hits), "search": to.map(|url| json!({ "label": label, "url": url })) })
+        }
+        // A page seen. Private ones are not to be given.
+        "visit" => {
+            let mut past: Vec<store::Visit> = store::load(HISTORY);
+            store::remember(&mut past, arg("url")?, arg("title")?, store::now());
+            store::save(HISTORY, &past);
+            json!({ "ok": true })
+        }
+        // Newest first, with what is looked for in the address or the title.
+        "history" => {
+            let has = finder(arg("text")?);
+            let past: Vec<store::Visit> = store::load(HISTORY);
+            json!({ "pages": past.iter().filter(|v| has(&v.url, &v.title)).map(|v| json!({ "url": v.url, "title": v.title, "bare": address::bare(&v.url), "last": v.last })).collect::<Vec<_>>() })
+        }
+        // One address, or the pages last seen from one moment to before another; with neither, nothing.
+        "forget" => {
+            let mut past: Vec<store::Visit> = store::load(HISTORY);
+            match (r["url"].as_str(), r["from"].as_u64(), r["to"].as_u64()) {
+                (Some(url), ..) => past.retain(|v| v.url != url),
+                (None, Some(from), Some(to)) => past.retain(|v| v.last < from || v.last >= to),
+                (None, Some(from), None) => past.retain(|v| v.last < from),
+                _ => return Err("no url or from".into()),
+            }
+            store::save(HISTORY, &past);
+            json!({ "ok": true })
+        }
+        "bookmarks" => {
+            let has = finder(arg("text")?);
+            let marks: Vec<store::Bookmark> = store::load(MARKS);
+            json!({ "pages": marks.iter().filter(|b| has(&b.url, &b.title)).map(|b| json!({ "url": b.url, "title": b.title, "bare": address::bare(&b.url), "folder": b.folder })).collect::<Vec<_>>() })
+        }
+        "bookmark" => {
+            let url = arg("url")?;
+            let mut marks: Vec<store::Bookmark> = store::load(MARKS);
+            marks.retain(|b| b.url != url);
+            if r["on"].as_bool().ok_or("no on")? {
+                marks.push(store::Bookmark { url: url.into(), title: arg("title")?.into(), folder: String::new() });
+            }
+            store::save(MARKS, &marks);
+            json!({ "ok": true })
+        }
+        "downloads" => json!({ "files": store::load::<Vec<store::Download>>(DOWNLOADS) }),
+        // One entry per file, newest first. Its path is the file's name in the phone's folder for them.
+        "download" => {
+            let mut all: Vec<store::Download> = store::load(DOWNLOADS);
+            let path = arg("path")?;
+            all.retain(|d| d.path != path);
+            if let Some(done) = r["done"].as_bool() {
+                all.insert(0, store::Download { url: arg("url")?.into(), path: path.into(), done });
+            }
+            store::save(DOWNLOADS, &all);
+            json!({ "ok": true })
+        }
+        "reader" => json!({ "text": include_str!("../../shared/reader.js").trim_end().trim_end_matches(';') }),
         // The tabs of the space in front, and which of them is. The phone has no other spaces, groups or
         // splits to show; those of a file from a desktop are left as they are, but for this space's splits.
         "tabs" => {
@@ -69,29 +242,29 @@ fn answer(request: &str) -> Result<Value, String> {
         }
         // The new tab's sites: the bookmarks in the folder Home. The rules are the desktop's (src/browser.rs).
         "tiles" => {
-            let marks: Vec<store::Bookmark> = store::load("bookmarks.json");
+            let marks: Vec<store::Bookmark> = store::load(MARKS);
             json!({ "tiles": marks.iter().filter(|b| is_tile(b)).take(TILES).map(|b| json!({ "url": b.url, "title": b.title })).collect::<Vec<_>>() })
         }
         "add tile" => {
-            let mut marks: Vec<store::Bookmark> = store::load("bookmarks.json");
+            let mut marks: Vec<store::Bookmark> = store::load(MARKS);
             let tiles = marks.iter().filter(|b| is_tile(b));
             match address::address(arg("text")?).filter(|u| u.starts_with("http")) {
                 None => json!({ "no": lang::tr("That isn't a website's address.") }),
                 Some(url) if tiles.clone().any(|b| b.url == url) => json!({ "no": lang::tr("That site is a tile already.") }),
                 Some(_) if tiles.count() >= TILES => json!({ "no": lang::fill("There's room for {n} tiles.", &[("n", "12")]) }),
                 Some(url) => {
-                    let title = address::bare(&url);
+                    let title = r["title"].as_str().filter(|t| !t.is_empty()).map_or_else(|| address::bare(&url), str::to_string);
                     marks.push(store::Bookmark { url, title, folder: "Home".into() });
-                    store::save("bookmarks.json", &marks);
+                    store::save(MARKS, &marks);
                     json!({ "ok": true })
                 }
             }
         }
         "remove tile" => {
             let url = arg("url")?;
-            let mut marks: Vec<store::Bookmark> = store::load("bookmarks.json");
+            let mut marks: Vec<store::Bookmark> = store::load(MARKS);
             marks.retain(|b| !(is_tile(b) && b.url == url));
-            store::save("bookmarks.json", &marks);
+            store::save(MARKS, &marks);
             json!({ "ok": true })
         }
         op => return Err(format!("no such op: {op}")),
@@ -99,6 +272,39 @@ fn answer(request: &str) -> Result<Value, String> {
 }
 
 const TILES: usize = 12;
+const SETTINGS: &str = "settings.json";
+const MARKS: &str = "bookmarks.json";
+const HISTORY: &str = "history.json";
+const DOWNLOADS: &str = "downloads.json";
+
+fn settings() -> store::Settings {
+    store::load(SETTINGS)
+}
+
+/// The ad blocker's rules, as WebKit takes them, with the sites left alone; none when it is off. WebKit applies
+/// "ignore-previous-rules" within one list only, so those sites are its last rule.
+fn shield(s: &store::Settings) -> String {
+    let rules = include_str!("../../shared/shield.json");
+    if !s.shield {
+        return String::new();
+    }
+    let alone: Vec<String> = s.shield_paused.iter().filter(|h| h.is_ascii() && !h.is_empty()).map(|h| format!("*{}", h.to_lowercase())).collect();
+    if alone.is_empty() {
+        return rules.into();
+    }
+    let mut all: Vec<Value> = serde_json::from_str(rules).unwrap_or_default();
+    all.push(json!({ "trigger": { "url-filter": ".*", "if-domain": alone }, "action": { "type": "ignore-previous-rules" } }));
+    json!(all).to_string()
+}
+
+/// Whether every word looked for is in an address or a title.
+fn finder(text: &str) -> impl Fn(&str, &str) -> bool {
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    move |url, title| {
+        let hay = if words.is_empty() { String::new() } else { format!("{} {title}", address::bare(url)).to_lowercase() };
+        words.iter().all(|w| hay.contains(w.as_str()))
+    }
+}
 
 fn is_tile(b: &store::Bookmark) -> bool {
     b.folder.eq_ignore_ascii_case("home") && (b.url.starts_with("https://") || b.url.starts_with("http://"))
@@ -178,6 +384,69 @@ mod tests {
         let url = ask(json!({"op":"tiles"}))["tiles"][0]["url"].clone();
         ask(json!({"op":"remove tile","url":url}));
         assert_eq!(ask(json!({"op":"tiles"})), json!({"tiles":[]}));
+
+        // A phone starts with its own settings, and takes only what its Settings can show.
+        assert_eq!(ask(json!({"op":"settings"}))["wall_value"], "wheat");
+        assert_eq!(ask(json!({"op":"set","name":"theme","value":"dark"})), json!({"ok":true}));
+        assert_eq!(ask(json!({"op":"settings"}))["theme"], "dark");
+        for (name, value) in [("theme", json!("pink")), ("dusk", json!("yes")), ("password_app", json!("/bin/sh")), ("engine", json!("custom"))] {
+            assert!(ask(json!({"op":"set","name":name,"value":value}))["error"].is_string(), "{name}");
+        }
+        assert!(ask(json!({"op":"set","name":"custom_engine","value":"https://%s.org/"}))["no"].is_string());
+        ask(json!({"op":"set","name":"custom_engine","value":"find.example/?q={searchTerms}"}));
+        assert_eq!(ask(json!({"op":"go","text":"two words"}))["url"], "https://find.example/?q=two%20words");
+        ask(json!({"op":"set","name":"engine","value":"google"}));
+        assert_eq!(ask(json!({"op":"add keyword","keyword":"w","template":"wiki.example/%s"})), json!({"ok":true}));
+        assert!(ask(json!({"op":"add keyword","keyword":"W","template":"wiki.example/%s"}))["no"].is_string());
+        assert_eq!(ask(json!({"op":"go","text":"w ada"}))["url"], "https://wiki.example/ada");
+        ask(json!({"op":"remove keyword","keyword":"w"}));
+        assert_eq!(ask(json!({"op":"settings"}))["keywords"], json!([]));
+        assert_eq!(ask(json!({"op":"languages"}))["languages"].as_array().unwrap().len(), lang::LANGS.len() + 1);
+        assert_eq!(ask(json!({"op":"fill","text":"Done: {name}","with":{"name":"a.pdf"}}))["text"], "Done: a.pdf");
+
+        // The two switches of a site, and the rules WebKit is given for them.
+        let page = "https://news.example.com/a";
+        let rules = |()| serde_json::from_str::<Value>(ask(json!({"op":"page"}))["shield"].as_str().unwrap()).unwrap();
+        let many = rules(()).as_array().unwrap().len();
+        ask(json!({"op":"set site","url":"https://example.com/","what":"shield","on":false}));
+        assert_eq!(ask(json!({"op":"site","url":page})), json!({"marked":false,"shield":false,"dusk":true}));
+        assert_eq!(rules(())[many]["trigger"]["if-domain"], json!(["*example.com"]));
+        ask(json!({"op":"set site","url":page,"what":"shield","on":true}));
+        assert_eq!(ask(json!({"op":"site","url":page}))["shield"], true);
+        assert_eq!(rules(()).as_array().unwrap().len(), many);
+        ask(json!({"op":"set","name":"shield","value":false}));
+        assert_eq!(ask(json!({"op":"page"}))["shield"], "");
+        ask(json!({"op":"set","name":"shield","value":true}));
+
+        // History and bookmarks: kept, found, offered while typing, and forgotten.
+        for (url, title) in [("https://a.org/ada", "Ada Lovelace"), ("https://b.org/", "Babbage"), ("about:blank", "")] {
+            ask(json!({"op":"visit","url":url,"title":title}));
+        }
+        let pages = |op: &str, text: &str| ask(json!({"op":op,"text":text}))["pages"].as_array().unwrap().iter().map(|p| p["bare"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(pages("history", ""), ["b.org", "a.org/ada"]);
+        assert_eq!(pages("history", "LOVE a.org"), ["a.org/ada"]);
+        ask(json!({"op":"bookmark","url":"https://b.org/","title":"Babbage","on":true}));
+        assert_eq!(ask(json!({"op":"site","url":"https://b.org/"}))["marked"], true);
+        assert_eq!(pages("bookmarks", "babb"), ["b.org"]);
+        let said = ask(json!({"op":"suggest","text":"a","tabs":[{"id":7,"url":"https://c.org/ada","title":"C"}]}));
+        assert_eq!(said["hits"].as_array().unwrap().iter().map(|h| h["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["tab", "history", "bookmark"]);
+        assert_eq!(said["search"], json!({"label":"Search","url":"https://www.google.com/search?q=a"}));
+        assert_eq!((&said["hits"][0]["tab"], &said["whole"]), (&json!(7), &json!("a.org")));
+        ask(json!({"op":"bookmark","url":"https://b.org/","on":false}));
+        assert!(pages("bookmarks", "").is_empty());
+        ask(json!({"op":"forget","url":"https://b.org/"}));
+        assert_eq!(pages("history", ""), ["a.org/ada"]);
+        ask(json!({"op":"forget","from":0,"to":5}));
+        assert_eq!(pages("history", "").len(), 1);
+        assert!(ask(json!({"op":"forget"}))["error"].is_string());
+        ask(json!({"op":"forget","from":0}));
+        assert!(pages("history", "").is_empty());
+
+        ask(json!({"op":"download","path":"a.pdf","url":"https://a.org/a.pdf","done":false}));
+        ask(json!({"op":"download","path":"a.pdf","url":"https://a.org/a.pdf","done":true}));
+        assert_eq!(ask(json!({"op":"downloads"}))["files"], json!([{"url":"https://a.org/a.pdf","path":"a.pdf","done":true}]));
+        ask(json!({"op":"download","path":"a.pdf"}));
+        assert_eq!(ask(json!({"op":"downloads"}))["files"], json!([]));
         let _ = std::fs::remove_dir_all(dir);
     }
 

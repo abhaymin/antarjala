@@ -1,6 +1,6 @@
 # Antarjāla on Android and iPhone
 
-Status: approved 14 December 2026, with seven changes approved later that day. Built so far: a one-screen proof for each phone.
+Status: approved 14 December 2026, with seven changes approved later that day. Built so far: a one-screen proof for each phone; on the iPhone also tabs, the menu, bookmarks, history, downloads and Settings (round 4 in `mac-phones/REPORT.md`).
 
 ## Why
 

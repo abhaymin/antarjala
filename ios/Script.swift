@@ -45,6 +45,8 @@ final class Script {
                 case "done": app.grid.done.sendActions(for: .touchUpInside)
                 case "new": app.grid.plus.sendActions(for: .touchUpInside)
                 case "regular": app.grid.regular.sendActions(for: .touchUpInside)
+                case "menu": app.menu.sendActions(for: .touchUpInside)
+                case "strip": app.strip.sendActions(for: .touchUpInside)
                 case "private": app.grid.secretly.sendActions(for: .touchUpInside)
                 default: app.stopEditing()
                 }
@@ -59,7 +61,38 @@ final class Script {
             case "measure": await Measure.run(what, app)
             case "many": Measure.many(Int(what) ?? 0, app)
             case "site": _ = Core.ask("add tile", ["text": what]); app.newTab.fill()
-            case "kill": app.page?.perform(Selector(("_killWebContentProcess"))); await rest(1000)
+            // "web": until it is not opened again by itself; "once": one time.
+            case "kill":
+                for _ in 0..<(what == "once" ? 1 : 3) where !app.front.died {
+                    app.page?.perform(Selector(("_killWebContentProcess")))
+                    await rest(2500)
+                }
+            // What is pressed by its name, on whatever is in front: a row, a tile, a choice, the answer in a question.
+            case "choose":
+                if !choose(what) { failed += 1; say("FAIL \(step) (there is: \(controls().compactMap(\.accessibilityLabel).joined(separator: " | ")))") }
+                await rest(1200)
+            case "fill":   // the fields of a question, with | between
+                for (field, text) in zip((front as? UIAlertController)?.textFields ?? [], what.components(separatedBy: " | ")) { field.text = text }
+            case "look": (front as? Shelf).map { $0.field.text = what; $0.fill() }; await rest(500)
+            case "entry": (front as? Shelf)?.open(Int(what) ?? 1); await rest(1200)
+            case "remove": (front as? Shelf)?.remove(Int(what) ?? 1); await rest(800)
+            case "offer": if let n = Int(what), app.offers.rows.indices.contains(n - 1) { app.offers.rows[n - 1].sendActions(for: .touchUpInside) }; await rest(1000)
+            case "letters": for one in what { app.field.insertText(String(one)); await rest(150) }
+            case "scroll":   // as a finger would, so many points, up with a minus
+                guard let by = Int(what), let scroll = app.page?.scrollView else { break }
+                let end = scroll.contentSize.height - scroll.bounds.height
+                for _ in 0..<10 {
+                    scroll.contentOffset.y = min(max(0, scroll.contentOffset.y + CGFloat(by) / 10), max(0, end))
+                    app.moved(to: scroll.contentOffset.y, of: end)
+                    await rest(16)
+                }
+                await rest(500)
+            case "set": let two = what.split(separator: " ", maxSplits: 1).map(String.init); app.set(two[0], two[1] == "on" ? true : two[1] == "off" ? false : two[1] as Any); await rest(500)
+            case "picture": Settings(app).hang(UIGraphicsImageRenderer(size: CGSize(width: 900, height: 1600)).jpegData(withCompressionQuality: 0.8) { at in
+                for i in 0..<40 { UIColor(hue: 0.55 + CGFloat(i) / 200, saturation: 0.5, brightness: what == "dark" ? 0.3 : 0.95, alpha: 1).setFill(); at.fill(CGRect(x: 0, y: i * 40, width: 900, height: 40)) }
+            }); await rest(500)
+            case "speak": Speech.choose(what == "-" ? nil : what); app.speak(); Settings.shown?.reopen(); await rest(600); await rest(500)
+            case "past": Measure.past(Int(what) ?? 0)
             case "shield": app.shield(what == "on"); await rest(1000)
             case "js":
                 let parts = what.components(separatedBy: " => ")
@@ -80,6 +113,33 @@ final class Script {
         say("DONE \(passed) passed, \(failed) failed")
     }
 
+    private var front: UIViewController {
+        var at: UIViewController = app
+        while let over = at.presentedViewController, !over.isBeingDismissed { at = over }
+        return (at as? UINavigationController)?.topViewController ?? at
+    }
+
+    private func controls() -> [UIControl] {
+        func under(_ view: UIView) -> [UIControl] { view.subviews.flatMap { one in one.isHidden ? [] : ((one as? UIControl).map { [$0] } ?? []) + under(one) } }
+        return under(front.view)
+    }
+
+    private func choose(_ name: String) -> Bool {
+        let word = Core.word(name)
+        if let box = front as? UIAlertController, let action = box.actions.first(where: { $0.title == word }) {
+            typealias Act = @convention(block) (UIAlertAction) -> Void
+            let act = action.value(forKey: "handler").map { unsafeBitCast($0 as AnyObject, to: Act.self) }
+            box.presentingViewController?.dismiss(animated: false) { act?(action) }
+            return true
+        }
+        let all = controls().filter(\.isEnabled)
+        if let one = all.first(where: { $0.accessibilityLabel == word || ($0 as? Row)?.title == word || ($0 as? UIButton)?.currentTitle == word || ($0 as? UIButton)?.configuration?.title == word }) {
+            one.sendActions(for: .touchUpInside)
+            return true
+        }
+        return false
+    }
+
     private func state(_ what: String, _ want: String) -> String {
         switch what {
         case "url": return app.url?.absoluteString ?? ""
@@ -98,6 +158,13 @@ final class Script {
         case "live": return "\(app.tabs.filter { $0.view != nil }.count)"
         case "title": return app.front.name
         case "saved": return (Core.ask("tabs")["tabs"] as? [[String: Any]] ?? []).compactMap { ($0["url"] as? String).flatMap(URL.init)?.fragment ?? "-" }.joined(separator: ",")
+        case "screen": return (front as? Page)?.heading.text ?? (front is Menu ? "menu" : front === app ? "page" : "\(type(of: front))")
+        case "entries": return (front as? Shelf)?.names.joined(separator: ",") ?? "no list"
+        case "on": return controls().compactMap { $0 as? Row }.filter { $0.toggle?.on == true || $0.accessibilityTraits.contains(.selected) }.map(\.title).joined(separator: ",")
+        case "offers": return app.offers.isHidden ? "off" : app.offers.rows.map(\.title).joined(separator: ",")
+        case "small": return app.small ? "on" : "off"
+        case "note": return Note.said
+        case "room": return Measure.room(front, app)
         case "back": return app.back.isEnabled ? "on" : "off"
         case "shield": return app.filter == nil ? "none" : "ready"
         case "core": return Core.word(want)

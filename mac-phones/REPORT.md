@@ -1,3 +1,24 @@
+# Round 4: the menu, bookmarks, history, downloads and Settings on the iPhone (2026-12-15)
+
+Same Mac and simulator (iPhone 17 Pro, iOS 26.5). New: `ios/Menu.swift`, `Shelf.swift` (bookmarks, history,
+downloads), `Settings.swift`, `Offers.swift` (what is offered while typing), `Rows.swift`, `Downloads.swift`;
+25 new words in all 25 languages; core calls for settings, sites, history, bookmarks, downloads and suggestions.
+
+- Tests, all passed: phone 36, phone-tabs 45, phone-tabs-again 9, phone-menu 57 (also at the largest text size),
+  phone-settings 36, phone-place 14 (English, Urdu, Tamil), phone-speed. Core tests 12 of 12.
+- Speed (simulator): switching live pages 5 ms, menu open 4 ms, suggestions 2 ms (worst 14) beside the screen's
+  work, history screen 7 ms with 5000 entries filled in after 0.45 s, 103 tabs scrolled with no late picture.
+  Memory 28 to 34 MB.
+- Found and fixed by the tests: history saved before the page had its title; Settings changes were lost while
+  Settings covered the screen; the suggestions card stretched to the top; "Switch to tab" cut at the largest
+  text; a language read from the right, chosen while the app runs, left screens half turned.
+
+## Known and left
+- The reading strip needs iOS 26; on 17 to 25 the bar stays full size.
+- Links from other apps open here only once Apple approves the app as a default browser. Camera, microphone and
+  location stay refused. The photo-saving question is in English only.
+- Not installed on the iPhone in this round: it was not reachable from the Mac.
+
 # Round 2: the approved bar, and a real iPhone, b5dad9d (2026-12-14)
 
 Same Mac and simulator as round 1. `light/`, `dark/` and `build.log` are now this round's; round 1's are in git.

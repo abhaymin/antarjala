@@ -15,22 +15,54 @@ enum Measure {
         let up = !app.grid.isHidden, editing = app.field.isFirstResponder
         let shown: [(String, UIView)] = up ? [("new", app.grid.plus), ("tabs", app.grid.regular), ("private", app.grid.secretly), ("done", app.grid.done)]
             : editing ? [("address", app.field)] : [("back", app.back), ("address", app.field), ("count", app.count)]
+        if !up, !editing {   // the menu's button is in the address field, at its beginning
+            let menu = app.menu.convert(app.menu.bounds, to: root), field = app.field.convert(app.field.bounds, to: root)
+            if menu.width < 43.9 || menu.height < 43.9 || abs((right ? field.maxX - menu.maxX : menu.minX - field.minX)) > 0.6 || abs(menu.midY - field.midY) > 0.6 { return "the menu is out of its place: \(menu) in \(field)" }
+        }
         let at = shown.map { ($0.0, $0.1.convert($0.1.bounds, to: root)) }
         var bad: [String] = []
         for (i, (name, f)) in at.enumerated() {
             if f.width < 43.9 || f.height < 43.9 { bad.append("\(name) is \(Int(f.width)) by \(Int(f.height))") }
             if f.minX < safe.minX + 7.9 || f.maxX > safe.maxX - 7.9 { bad.append("\(name) is too near the side") }
-            if !editing, abs(f.midY - (safe.maxY - Look.bar / 2)) > 0.6 { bad.append("\(name) is off the line") }
+            if !editing, abs(f.midY - (app.onTop ? safe.minY + Look.bar / 2 : safe.maxY - Look.bar / 2)) > 0.6 { bad.append("\(name) is off the line") }
             for (other, g) in at[(i + 1)...] where f.insetBy(dx: 0.1, dy: 0.1).intersects(g) { bad.append("\(name) is over \(other)") }
             if (f.midX - safe.midX) * (right ? -1 : 1) > 0, ["back", "new"].contains(name) { bad.append("\(name) is on the wrong side") }
             if (f.midX - safe.midX) * (right ? -1 : 1) < 0, ["count", "done"].contains(name) { bad.append("\(name) is on the wrong side") }
-            let key = "\(name) \(editing) \(Int(root.bounds.width))"
+            let key = "\(name) \(editing) \(app.onTop) \(right) \(Int(root.bounds.width))"
             if let was = bar[key], abs(was.minX - f.minX) + abs(was.minY - f.minY) + abs(was.width - f.width) > 1 { bad.append("\(name) moved from \(was) to \(f)") }
             bar[key] = bar[key] ?? f
         }
-        if let back = bar["back false \(Int(root.bounds.width))"], let new = bar["new false \(Int(root.bounds.width))"], back != new { bad.append("New tab is not where Back was") }
+        if let back = bar["back false \(app.onTop) \(right) \(Int(root.bounds.width))"], let new = bar["new false \(app.onTop) \(right) \(Int(root.bounds.width))"], back != new { bad.append("New tab is not where Back was") }
         print("PLACE \(at.map { "\($0.0) \(Int($0.1.minX)),\(Int($0.1.minY)) \(Int($0.1.width))x\(Int($0.1.height))" }.joined(separator: " | "))")
         return bad.isEmpty ? "ok" : bad.joined(separator: "; ")
+    }
+
+    /// "ok", or the presses on the screen in front that are too small for a finger or past its side, and words cut short.
+    static func room(_ front: UIViewController, _ app: Screen) -> String {
+        guard let root = front.view, let window = root.window else { return "no window" }
+        window.layoutIfNeeded()
+        var bad: [String] = []
+        func look(_ view: UIView) {
+            guard !view.isHidden, view.alpha > 0 else { return }
+            let f = view.convert(view.bounds, to: root)
+            if let one = view as? UIControl, !(view is UITextField), f.height > 0 {
+                let name = one.accessibilityLabel ?? (one as? UIButton)?.currentTitle ?? "?"
+                if f.width < 43.9 || f.height < 43.9 { bad.append("\(name) is \(Int(f.width)) by \(Int(f.height))") }
+                if f.minX < -0.1 || f.maxX > root.bounds.width + 0.1 { bad.append("\(name) is past the side") }
+            }
+            if let text = view as? UILabel, let said = text.text, !said.isEmpty, text.numberOfLines == 0 {
+                let need = text.sizeThatFits(CGSize(width: f.width, height: .greatestFiniteMagnitude)).height
+                if need > f.height + 1 { bad.append("“\(said)” is cut") }
+            }
+            view.subviews.forEach(look)
+        }
+        look(root)
+        return bad.isEmpty ? "ok" : bad.joined(separator: "; ")
+    }
+
+    /// So many pages in the history, over the last months.
+    static func past(_ n: Int) {
+        for i in 0..<n { _ = Core.ask("visit", ["url": "https://site\(i % 400).example/page/\(i)", "title": "Page \(i) about tea and bread"]) }
     }
 
     private static func now() -> Double { CACurrentMediaTime() * 1000 }
@@ -74,6 +106,26 @@ enum Measure {
             await work("save \(app.tabs.count) tabs", 20, 20) { i in app.tabs[0].title = "T\(i)"; app.keep() }
         case "new":
             await work("new tab", 10, 400) { i in i % 2 == 0 ? app.open(secret: false) : app.close(app.front) }
+        case "suggest":
+            var took: [Double] = []
+            for text in ["s", "si", "site", "site1", "tea", "bread", "page 9", "zzz"] {
+                let from = now()
+                let said: [String: Any] = await withCheckedContinuation { go in Core.later("suggest", ["text": text, "tabs": []]) { $0 } then: { go.resume(returning: $0) } }
+                took.append(now() - from)
+                _ = said
+            }
+            print(String(format: "TIME suggestions: middle %.1f ms, worst %.1f ms (beside the screen's work)", took.sorted()[4], took.max()!))
+        case "history":
+            let from = now()
+            let shelf = Shelf(app, .history)
+            app.present(Book(rootViewController: shelf), animated: false)
+            CATransaction.flush()
+            let first = now() - from
+            while shelf.names.isEmpty, now() - from < 20_000 { try? await Task.sleep(for: .milliseconds(5)) }
+            print(String(format: "TIME open the history: screen %.1f ms, %d entries there after %.0f ms", first, shelf.names.count, now() - from))
+            app.dismiss(animated: false)
+        case "menu":
+            await work("open and close the menu", 10, 700) { i in i % 2 == 0 ? app.showMenu() : app.dismiss(animated: true) }
         case "scroll":
             let list = app.grid.list!, meter = Meter(list)
             let (frames, late, worst) = await meter.run()

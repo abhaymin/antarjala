@@ -27,5 +27,10 @@ measure save
 measure grid
 tap tabs
 measure scroll
+tap done
+past 5000
+measure history
+measure suggest
+measure menu
 measure memory
 expect live 3
