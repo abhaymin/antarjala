@@ -327,5 +327,7 @@
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} bermula dari Search, peramban Mac oleh Office Commun (driceroland/Search), dan membawanya lebih jauh: sistem lain, ekstensi Chrome, agen, sinkronisasi.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} bermula dari Search, peramban Mac oleh Office Commun (driceroland/Search), dan membawanya lebih jauh: ekstensi Chrome, tampilan pastel atau noir, semuanya dalam sekitar 2 MB, di Linux.",
  "“The door of knowledge”: a quiet web browser. GTK draws the browser; your system's web engine draws the pages.": "“Pintu pengetahuan”: peramban web yang tenang. GTK menggambar peramban, mesin web sistem Anda menggambar halamannya.",
- "this sign-in": "info masuk ini"
+ "this sign-in": "info masuk ini",
+ "More options": "Opsi lainnya",
+ "Private tabs are never saved. They close when you close {app}.": "Tab pribadi tidak pernah disimpan. Tab ini tertutup saat Anda menutup {app}."
 }

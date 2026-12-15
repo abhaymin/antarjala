@@ -327,5 +327,7 @@
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} Office Commun వారి Mac బ్రౌజర్ Search (driceroland/Search) నుండి మొదలై దాన్ని ముందుకు తీసుకెళ్తుంది: ఇతర సిస్టమ్‌లు, Chrome ఎక్స్‌టెన్షన్‌లు, ఏజెంట్లు, సింక్.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} Office Commun వారి Mac బ్రౌజర్ Search (driceroland/Search) నుండి మొదలై దాన్ని ముందుకు తీసుకెళ్తుంది: Chrome ఎక్స్‌టెన్షన్‌లు, పాస్టెల్ లేదా నోయిర్ రూపం, అన్నీ దాదాపు 2 MB లో, Linux లో.",
  "“The door of knowledge”: a quiet web browser. GTK draws the browser; your system's web engine draws the pages.": "“జ్ఞాన ద్వారం”: ప్రశాంతమైన వెబ్ బ్రౌజర్. GTK బ్రౌజర్‌ను గీస్తుంది; మీ సిస్టమ్ వెబ్ ఇంజిన్ పేజీలను గీస్తుంది.",
- "this sign-in": "ఈ సైన్-ఇన్"
+ "this sign-in": "ఈ సైన్-ఇన్",
+ "More options": "మరిన్ని ఎంపికలు",
+ "Private tabs are never saved. They close when you close {app}.": "ప్రైవేట్ ట్యాబ్‌లు ఎప్పుడూ సేవ్ కావు. {app} మూసినప్పుడు అవి మూసుకుంటాయి."
 }

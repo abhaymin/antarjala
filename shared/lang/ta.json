@@ -327,5 +327,7 @@
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} Office Commun உருவாக்கிய Mac உலாவியான Search (driceroland/Search) இலிருந்து தொடங்கி, அதை மேலும் கொண்டுசெல்கிறது: பிற சிஸ்டங்கள், Chrome நீட்டிப்புகள், ஏஜென்ட்கள், ஒத்திசைவு.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} Office Commun உருவாக்கிய Mac உலாவியான Search (driceroland/Search) இலிருந்து தொடங்கி, அதை மேலும் கொண்டுசெல்கிறது: Chrome நீட்டிப்புகள், பாஸ்டல் அல்லது நொய்ர் தோற்றம், அனைத்தும் ஏறக்குறைய 2 MB-இல், Linux-இல்.",
  "“The door of knowledge”: a quiet web browser. GTK draws the browser; your system's web engine draws the pages.": "“அறிவின் வாசல்”: அமைதியான இணைய உலாவி. GTK உலாவியை வரைகிறது; பக்கங்களை உங்கள் சிஸ்டத்தின் இணைய இயந்திரம் வரைகிறது.",
- "this sign-in": "இந்த உள்நுழைவு"
+ "this sign-in": "இந்த உள்நுழைவு",
+ "More options": "கூடுதல் விருப்பங்கள்",
+ "Private tabs are never saved. They close when you close {app}.": "தனிப்பட்ட தாவல்கள் ஒருபோதும் சேமிக்கப்படாது. {app} ஐ மூடும்போது அவை மூடப்படும்."
 }

@@ -327,5 +327,7 @@
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app} ਦੀ ਸ਼ੁਰੂਆਤ Search ਤੋਂ ਹੋਈ, ਜੋ Office Commun ਦਾ Mac ਬ੍ਰਾਊਜ਼ਰ ਹੈ (driceroland/Search); ਇਹ ਇਸਨੂੰ ਅੱਗੇ ਲੈ ਜਾਂਦਾ ਹੈ: ਹੋਰ ਸਿਸਟਮ, Chrome ਐਕਸਟੈਂਸ਼ਨਾਂ, ਏਜੰਟ, ਸਿੰਕ।",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app} ਦੀ ਸ਼ੁਰੂਆਤ Search ਤੋਂ ਹੋਈ, ਜੋ Office Commun ਦਾ Mac ਬ੍ਰਾਊਜ਼ਰ ਹੈ (driceroland/Search); ਇਹ ਇਸਨੂੰ ਅੱਗੇ ਲੈ ਜਾਂਦਾ ਹੈ: Chrome ਐਕਸਟੈਂਸ਼ਨਾਂ, ਪੇਸਟਲ ਜਾਂ ਨੁਆਰ ਦਿੱਖ, ਸਭ ਕੁਝ ਲਗਭਗ 2 MB ਵਿੱਚ, Linux ਉੱਤੇ।",
  "“The door of knowledge”: a quiet web browser. GTK draws the browser; your system's web engine draws the pages.": "“ਗਿਆਨ ਦਾ ਦੁਆਰ”: ਇੱਕ ਸ਼ਾਂਤ ਵੈੱਬ ਬ੍ਰਾਊਜ਼ਰ। GTK ਬ੍ਰਾਊਜ਼ਰ ਨੂੰ ਉਲੀਕਦਾ ਹੈ; ਪੰਨੇ ਤੁਹਾਡੇ ਸਿਸਟਮ ਦਾ ਵੈੱਬ ਇੰਜਣ ਉਲੀਕਦਾ ਹੈ।",
- "this sign-in": "ਇਸ ਸਾਈਨ-ਇਨ"
+ "this sign-in": "ਇਸ ਸਾਈਨ-ਇਨ",
+ "More options": "ਹੋਰ ਵਿਕਲਪ",
+ "Private tabs are never saved. They close when you close {app}.": "ਨਿੱਜੀ ਟੈਬਾਂ ਕਦੇ ਸੰਭਾਲੀਆਂ ਨਹੀਂ ਜਾਂਦੀਆਂ। {app} ਬੰਦ ਕਰਨ ’ਤੇ ਉਹ ਬੰਦ ਹੋ ਜਾਂਦੀਆਂ ਹਨ।"
 }

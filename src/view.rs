@@ -722,6 +722,49 @@ impl Browser {
                 div().flex_1().min_w_0().truncate().when(t.private, |d| d.italic()).child(t.name()).into_any_element()
             })
             .when(self.cur().split_of(id).is_some(), |d| d.child(div().flex_none().text_color(p.muted).child(icon("split", 12.))))
+            // What a right-click does, in sight: beside the page in front, and the menu. Shown on hover; the menu also on the open tab.
+            .when(!live && !t.pinned && t.url != crate::browser::SETTINGS_URL && self.cur().split_of(id).is_none(), |d| {
+                d.child(
+                    div()
+                        .id(("beside", id))
+                        .child(probe(format!("beside {} {}", address::bare(&t.url), t.title)))
+                        .size(px(18.))
+                        .rounded(px(5.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(transparent_black())
+                        .group_hover(hover_group.clone(), |st| st.text_color(p.muted))
+                        .hover(|st| st.bg(p.faint))
+                        .tooltip(named("Show Beside This Page"))
+                        .child(icon("split", 12.))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |b, _, w, cx| {
+                            let front = b.active();
+                            b.merge(id, front, w, cx)
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .id(("more", id))
+                    .child(probe(format!("more {} {}", address::bare(&t.url), t.title)))
+                    .size(px(18.))
+                    .rounded(px(5.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(if live { p.muted } else { transparent_black() })
+                    .group_hover(hover_group.clone(), |st| st.text_color(p.muted))
+                    .hover(|st| st.bg(p.faint))
+                    .tooltip(named("More options"))
+                    .child(icon("more", 12.))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        b.menu = Some((MenuFor::Tab(id), ev.position));
+                        cx.notify();
+                    })),
+            )
             .child(
                 div()
                     .id(("x", id))
@@ -2395,6 +2438,7 @@ pub fn icon(name: &str, size: f32) -> Icon {
         "reload" => r#"<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5V5h-2.5"/>"#,
         "split" => r#"<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M8 3v10"/>"#,
         "plus" => r#"<path d="M8 3v10M3 8h10"/>"#,
+        "more" => r#"<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.2"/>"#,
         "close" => r#"<path d="M4 4l8 8M12 4l-8 8"/>"#,
         "home" => r#"<path d="M2.5 7.5 8 3l5.5 4.5V13h-3.6V9.6H6.1V13H2.5z"/>"#,
         "bookmark" => r#"<path d="M4.5 2.5h7v11L8 11l-3.5 2.5z"/>"#,

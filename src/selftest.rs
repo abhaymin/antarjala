@@ -284,6 +284,7 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     let n = b.cur().split().map_or(0, |s| s.tabs.len());
                     (if want == "on" { n > 1 } else { n == want.parse().unwrap_or(0) }, n.to_string())
                 }
+                "menu" => (b.menu.is_some() == (want == "open"), if b.menu.is_some() { "open" } else { "closed" }.into()),
                 "inspector" => {
                     let on = tab.and_then(|t| t.handle.as_ref()).map_or(false, |h| h.raw().is_devtools_open());
                     (on == (want == "open"), if on { "open" } else { "closed" }.into())

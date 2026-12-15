@@ -327,5 +327,7 @@
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "{app}, Office Commun'un Mac tarayıcısı Search'ten (driceroland/Search) doğdu ve onu daha ileri taşıyor: başka sistemler, Chrome uzantıları, ajanlar, eşitleme.",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "{app}, Office Commun'un Mac tarayıcısı Search'ten (driceroland/Search) doğdu ve onu daha ileri taşıyor: Chrome uzantıları, pastel veya noir görünüm, hepsi yaklaşık 2 MB içinde, Linux'ta.",
  "“The door of knowledge”: a quiet web browser. GTK draws the browser; your system's web engine draws the pages.": "“Bilginin kapısı”: sakin bir web tarayıcısı. Tarayıcıyı GTK çizer; sayfaları sisteminizin web motoru çizer.",
- "this sign-in": "bu oturum açma"
+ "this sign-in": "bu oturum açma",
+ "More options": "Diğer seçenekler",
+ "Private tabs are never saved. They close when you close {app}.": "Gizli sekmeler asla kaydedilmez. {app} kapatıldığında kapanırlar."
 }

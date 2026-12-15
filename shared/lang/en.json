@@ -327,5 +327,7 @@
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.": "Search, Office Commun and driceroland/Search are names",
  "{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: Chrome extensions, a pastel-or-noir look, all in about 2 MB, on Linux.": "Search, Office Commun and driceroland/Search are names",
  "“The door of knowledge”: a quiet web browser. GTK draws the browser; your system's web engine draws the pages.": "the name Jñānadvāra means the door of knowledge",
- "this sign-in": "stands in for {who} in “Save the password for {who} on {site}?” when the sign-in has no user name"
+ "this sign-in": "stands in for {who} in “Save the password for {who} on {site}?” when the sign-in has no user name",
+ "More options": "More options",
+ "Private tabs are never saved. They close when you close {app}.": "Private tabs are never saved. They close when you close {app}."
 }
