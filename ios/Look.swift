@@ -13,7 +13,16 @@ enum Look {
 
     /// The bar, wherever there is one: its height, the margin at its sides, and what a finger needs.
     /// How much larger the reader's text is than the usual, up to twice: icons beside words grow with them.
-    static var grown: CGFloat { min(2, max(1, UIFontMetrics(forTextStyle: .body).scaledValue(for: 17) / 17)) }
+    static var grown: CGFloat { min(2, max(1, UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: sized) / 17)) }
+
+    /// The size of the reader's text: chosen in Settings (Easier reading), or else the phone's own.
+    static var chosen: UIContentSizeCategory?
+    static var size: UIContentSizeCategory { chosen ?? UIApplication.shared.preferredContentSizeCategory }
+    static var sized: UITraitCollection { UITraitCollection(preferredContentSizeCategory: size) }
+    static func font(_ style: UIFont.TextStyle) -> UIFont { .preferredFont(forTextStyle: style, compatibleWith: sized) }
+    /// Settings' text sizes: the app's text, and how much larger pages are drawn.
+    static let sizes: [String: (UIContentSizeCategory, CGFloat)] = [
+        "large": (.extraExtraLarge, 1.15), "larger": (.accessibilityLarge, 1.35), "largest": (.accessibilityExtraExtraExtraLarge, 1.6)]
 
     static let bar: CGFloat = 56, strip: CGFloat = 32, side: CGFloat = 8, touch: CGFloat = 44, corner: CGFloat = 16
 
@@ -41,6 +50,7 @@ enum Look {
     static let plus = icon(24, [[(8, 3), (8, 13)], [(3, 8), (13, 8)]])
     static let close = icon(16, [[(4, 4), (12, 12)], [(12, 4), (4, 12)]])
     static let chevron = icon(16, [[(6, 3.5), (10.5, 8), (6, 12.5)]]).imageFlippedForRightToLeftLayoutDirection()
+    static let down = icon(16, [[(3.5, 6), (8, 10.5), (12.5, 6)]])
     static let check = icon(24, [[(3.5, 8.5), (6.5, 11.5), (12.5, 4.5)]])
     static let forward = icon(24, [[(6, 3.5), (10.5, 8), (6, 12.5)]]).imageFlippedForRightToLeftLayoutDirection()
     static let share = icon(24, [[(8, 10), (8, 2.5)], [(4.8, 5.4), (8, 2.2), (11.2, 5.4)], [(3, 9.5), (3, 13.5), (13, 13.5), (13, 9.5)]])
@@ -75,8 +85,19 @@ enum Look {
         path.line([(5.5, 7.5), (5.5, 5.5)]); path.arc(8, 5.5, 2.5, 180, 360, join: true); path.addLine(to: CGPoint(x: 10.5, y: 7.5))
     }
 
+    /// A drawn icon as large as the reader's text has grown, up to twice; drawn again at that size, so it stays sharp.
+    static func grow(_ image: UIImage) -> UIImage {
+        let g = grown
+        guard g > 1 else { return image }
+        let size = CGSize(width: (image.size.width * g).rounded(), height: (image.size.height * g).rounded())
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.scale = 6
+        let big = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }.withRenderingMode(.alwaysTemplate)
+        return image.flipsForRightToLeftLayoutDirection ? big.imageFlippedForRightToLeftLayoutDirection() : big
+    }
+
     static func font(_ size: CGFloat, _ weight: UIFont.Weight = .regular, _ style: UIFont.TextStyle = .body) -> UIFont {
-        UIFontMetrics(forTextStyle: style).scaledFont(for: .systemFont(ofSize: size, weight: weight))
+        UIFontMetrics(forTextStyle: style).scaledFont(for: .systemFont(ofSize: size, weight: weight), compatibleWith: sized)
     }
 }
 

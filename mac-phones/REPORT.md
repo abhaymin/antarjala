@@ -1,3 +1,34 @@
+# Round 6: tab groups, themes for tabs, and easier reading (2026-12-15)
+
+- Tab groups on the iPhone, kept in the desktop's own session format (`groups`, and each tab's `group`), with the
+  desktop's six colours. A group is made from a tab's menu (Add to New Group, Add to Group, Remove from Group), and
+  its header in the tab grid has New Tab in Group, Rename, Colour, Collapse/Expand, Ungroup and Close Group. A
+  page opened from a tab in a group joins the group. Each card is tinted with its group's colour.
+- Private tabs have groups of their own, kept in memory only and never written. The desktop allows no private
+  group ("A pinned or private tab can't be in a group"); the phone differs here on purpose.
+- Themes for tabs: "Behind the tab grid too" (the desktop's `wall_behind`) puts your background behind the tab grid
+  and its groups; "Private tabs: Always dark / Like other tabs" (`private_look`, new) decides whether private tabs
+  and their groups keep the noir look.
+- Easier reading, first in Appearance (`text_size`, `easy_read`, `calm`, new in the core):
+  - Text size for older eyes: Like my phone, Large, Larger, Largest. The app's words, at once and on every screen,
+    and the pages' text (115, 135, 160%), wrapped again to fit, as Safari's own text size does;
+  - Easier to read pages, which can help with dyslexia: a plain font (Verdana, already on the phone), more room
+    between letters, words and lines, no justified or italic text. Code and icon fonts are left alone. No
+    dyslexia font is bundled: OpenDyslexic would be a download;
+  - Fewer distractions, for ADHD: nothing on a page animates, and nothing plays until it is tapped; the app's own
+    motion stops too.
+- From the experience review: switches sit under their label at the largest text; History's top grows with the
+  text and an address keeps to one line; recent pages wait above the keyboard before typing; the empty Private
+  screen has a New private tab button; "Clear History" is "Clear history". The sixth finding (a teal dot in place of
+  a letter) was wrong: the test page has that icon of its own.
+- 18 new phrases in all 25 languages.
+- New tests: phone-groups (42 steps) and phone-ease (34 steps). Two expected outputs changed on purpose: the
+  core's `tabs` answer now carries `"groups":[]`, and phone-menu and phone-settings choose "Clear history".
+- Tests, all passed: phone-groups 42, phone-ease 34, phone 36, phone-tabs 45 and again 9, phone-menu 57 (also at
+  the largest text), phone-settings 58 (light and dark), phone-place 14 (English, Urdu), phone-rtl, phone-look
+  (light, dark, Urdu, largest), phone-speed. Core 12 of 12; the desktop builds. Speed as before: switching pages
+  5 ms, a new tab 7 ms, the grid of 103 tabs 2.5 ms, scrolling it with none late, memory 29 MB.
+
 # Round 5: every screen measured, and the desktop's backgrounds on the iPhone (2026-12-15)
 
 - New in Appearance, as on the desktop: the background behind a blank tab is Off, A colour (the desktop's nine),

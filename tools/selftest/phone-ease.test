@@ -1,0 +1,74 @@
+# Easier reading: larger text for older eyes, pages easier to read with dyslexia, fewer distractions.
+# A page is open before each is turned on, so both the open page and the next one are checked.
+expect shield ready
+tap field
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+expect zoom 1.00
+expect textsize UICTContentSizeCategoryL
+expect animations on
+
+# Text size: the app's words and the page.
+set text_size largest
+expect pref text_size largest
+expect textsize UICTContentSizeCategoryAccessibilityXXXL
+expect zoom 1.60
+js parseFloat(getComputedStyle(document.querySelector('p')).fontSize) > 20 => true
+js document.documentElement.scrollWidth <= innerWidth + 1 => true
+expect place ok
+mark ease-largest
+set text_size large
+expect textsize UICTContentSizeCategoryXXL
+expect zoom 1.15
+mark ease-large
+
+# Dyslexia: a plain font, more room; the page open now, and the next.
+set easy_read on
+expect pref easy_read true
+js getComputedStyle(document.querySelector('p')).fontFamily => Verdana
+js getComputedStyle(document.querySelector('p')).lineHeight => px
+js document.documentElement.scrollWidth <= innerWidth + 1 => true
+mark ease-easy
+tap field
+type 127.0.0.1:8765/phone.html?next
+press enter
+expect title Proof
+js document.documentElement.className => aj-easy
+js getComputedStyle(document.querySelector('p')).letterSpacing => px
+
+# ADHD: nothing moves or plays by itself, and the app keeps still.
+set calm on
+expect pref calm true
+expect animations off
+js document.documentElement.className => aj-calm
+js (document.body.insertAdjacentHTML('beforeend', '<div id=spin style="animation: s 1s infinite">x</div><style>@keyframes s{to{opacity:0}}</style>'), getComputedStyle(spin).animationName) => none
+tap menu
+expect place ok
+mark ease-calm-menu
+tap away
+
+# Chosen as a reader would: in Settings, Appearance, where Easier reading comes first.
+tap menu
+choose Settings
+choose Appearance
+expect screen Appearance
+choose Largest
+expect pref text_size largest
+expect textsize UICTContentSizeCategoryAccessibilityXXXL
+expect room ok
+mark ease-settings-largest
+choose Like my phone
+expect pref text_size phone
+choose Back
+choose Back
+tap away
+
+# All off: back as the phone has it.
+set calm off
+set easy_read off
+set text_size phone
+expect animations on
+expect zoom 1.00
+expect textsize UICTContentSizeCategoryL
+js document.documentElement.className.includes('aj-easy') => false

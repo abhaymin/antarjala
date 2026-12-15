@@ -8,13 +8,11 @@ final class NewTab: UIView, UICollectionViewDelegate {
     /// Said at the top: at night a private one looks like any other.
     var secret = false { didSet { heading.isHidden = !secret; hint.isHidden = !secret } }
     private let heading = UILabel(), hint = UILabel()
-    private let wall = CAGradientLayer(), photo = UIImageView(), veil = UIView()
+    let backdrop = Backdrop()
     /// Whether light words are read on it.
-    private(set) var dark = false
-    private(set) var picture: UIImage?
-    private var worn = ""
-    /// What the background is now, in words, for the tests: its kind, value, strength, and how much of it is veiled.
-    var wearing: String { worn.split(separator: " ").prefix(3).joined(separator: " ") + " veil \(veil.isHidden ? 0 : Int(((veil.backgroundColor?.cgColor.alpha ?? 0) * 100).rounded()))" }
+    var dark: Bool { backdrop.dark }
+    var picture: UIImage? { backdrop.picture }
+    var wearing: String { backdrop.wearing }
     private var low: [NSLayoutConstraint] = [], up: [NSLayoutConstraint] = []
     var top = false { didSet { NSLayoutConstraint.deactivate(top ? low : up); NSLayoutConstraint.activate(top ? up : low) } }
     private var sites: [(url: String, title: String)] = []
@@ -24,18 +22,10 @@ final class NewTab: UIView, UICollectionViewDelegate {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.addSublayer(wall)
-        wall.startPoint = CGPoint(x: 0.33, y: 0.03)   // the desktop's 160 degrees
-        wall.endPoint = CGPoint(x: 0.67, y: 0.97)
-        photo.contentMode = .scaleAspectFill
-        photo.clipsToBounds = true
-        for part in [photo, veil] {
-            part.frame = bounds
-            part.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            part.isHidden = true
-            addSubview(part)
-        }
-        hint.font = .preferredFont(forTextStyle: .subheadline)
+        backdrop.frame = bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(backdrop)
+        hint.font = Look.font(.subheadline)
         hint.adjustsFontForContentSizeCategory = true
         hint.textColor = Look.quiet
         hint.numberOfLines = 0
@@ -96,52 +86,9 @@ final class NewTab: UIView, UICollectionViewDelegate {
         fill()
     }
 
-    /// The background chosen, as the desktop draws it: none, a colour, a gradient or a picture, under a veil of the
-    /// plain ground as strong as the strength leaves it. By night a light colour is only a tint. A private tab has noir.
+    /// The background chosen. A private tab has noir unless private tabs are to look like the others.
     func dress(_ prefs: [String: Any], night: Bool) {
-        let kind = secret ? "gradient" : prefs["wall"] as? String ?? "gradient", value = secret ? "noir" : prefs["wall_value"] as? String ?? ""
-        let strength = secret ? 1 : CGFloat(prefs["wall_strength"] as? Double ?? 1)
-        let stamp = kind == "picture" ? (try? FileManager.default.attributesOfItem(atPath: Core.dir.appendingPathComponent(Wall.file).path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0 : 0
-        let what = "\(kind) \(value) \(strength) \(night) \(secret) \(stamp)"
-        guard what != worn else { return }
-        worn = what
-        let ground: UInt32 = night ? 0x1c1c1c : 0xffffff
-        var top = ground, end = ground, light = Wall.light(ground)
-        picture = nil
-        switch kind {
-        case "colour":
-            let c = Wall.hex(value) ?? ground
-            (top, end, light) = (c, c, Wall.light(c))
-        case "gradient":
-            let one = Wall.all.first { $0.id == value } ?? Wall.all[0]
-            (top, end, light) = (one.top, one.end, one.dark ? 0.2 : 0.8)
-        case "picture":
-            picture = UIImage(contentsOfFile: Core.dir.appendingPathComponent(Wall.file).path)?.preparingForDisplay()
-            light = picture.map { Self.isDark($0) ? 0.2 : 0.8 } ?? light
-        default: break
-        }
-        let dim: CGFloat = night && light >= 0.5 && kind != "none" ? 0.16 : 1
-        if dim < 1 { light *= 0.16 }
-        light = light * strength + Wall.light(ground) * (1 - strength)
-        dark = secret || light < 0.5
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        wall.colors = [Wall.colour(top, dim: dim).cgColor, Wall.colour(end, dim: dim).cgColor]
-        CATransaction.commit()
-        photo.image = picture
-        photo.isHidden = picture == nil
-        // Over a picture, a little of the ground so that the sites' names are read; and what the strength leaves.
-        let over = picture == nil ? 1 - strength : 1 - strength * (night ? 0.5 : 0.75)
-        veil.isHidden = over < 0.01
-        veil.backgroundColor = picture == nil ? Wall.colour(ground).withAlphaComponent(over) : UIColor(white: dark ? 0 : 1, alpha: over)
-    }
-
-    private static func isDark(_ image: UIImage) -> Bool {
-        var one = [UInt8](repeating: 0, count: 4)
-        guard let small = image.cgImage, let at = CGContext(data: &one, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-        at.interpolationQuality = .medium
-        at.draw(small, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return 0.2126 * Double(one[0]) + 0.7152 * Double(one[1]) + 0.0722 * Double(one[2]) < 128
+        backdrop.dress(prefs, night: night, noir: secret && prefs["private_look"] as? String != "own")
     }
 
     var names: String { sites.map(\.title).joined(separator: ",") }
@@ -155,14 +102,6 @@ final class NewTab: UIView, UICollectionViewDelegate {
         let old = Set(rows.snapshot().itemIdentifiers)
         now.reconfigureItems(now.itemIdentifiers.filter(old.contains))   // a picture or a word may be new
         rows.apply(now, animatingDifferences: false)
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        wall.frame = bounds
-        CATransaction.commit()
     }
 
     func collectionView(_ view: UICollectionView, didSelectItemAt at: IndexPath) {
@@ -237,4 +176,89 @@ final class NewTab: UIView, UICollectionViewDelegate {
             if let site { badge.show(site.url, site.title) }
         }
     }
+}
+
+/// The background of a new tab, and of the tab grid when it is asked to be behind that too.
+final class Backdrop: UIView {
+    private let wall = CAGradientLayer(), photo = UIImageView(), veil = UIView()
+    /// Whether light words are read on it.
+    private(set) var dark = false
+    private(set) var picture: UIImage?
+    private var worn = ""
+    /// What the background is now, in words, for the tests: its kind, value, strength, and how much of it is veiled.
+    var wearing: String { worn.split(separator: " ").prefix(3).joined(separator: " ") + " veil \(veil.isHidden ? 0 : Int(((veil.backgroundColor?.cgColor.alpha ?? 0) * 100).rounded()))" }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        layer.addSublayer(wall)
+        wall.startPoint = CGPoint(x: 0.33, y: 0.03)   // the desktop's 160 degrees
+        wall.endPoint = CGPoint(x: 0.67, y: 0.97)
+        photo.contentMode = .scaleAspectFill
+        photo.clipsToBounds = true
+        for part in [photo, veil] {
+            part.frame = bounds
+            part.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            part.isHidden = true
+            addSubview(part)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wall.frame = bounds
+        CATransaction.commit()
+    }
+
+    /// The background chosen, as the desktop draws it: none, a colour, a gradient or a picture, under a veil of the
+    /// plain ground as strong as the strength leaves it. By night a light colour is only a tint. `noir`: private's own.
+    func dress(_ prefs: [String: Any], night: Bool, noir secret: Bool) {
+        let kind = secret ? "gradient" : prefs["wall"] as? String ?? "gradient", value = secret ? "noir" : prefs["wall_value"] as? String ?? ""
+        let strength = secret ? 1 : CGFloat(prefs["wall_strength"] as? Double ?? 1)
+        let stamp = kind == "picture" ? (try? FileManager.default.attributesOfItem(atPath: Core.dir.appendingPathComponent(Wall.file).path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0 : 0
+        let what = "\(kind) \(value) \(strength) \(night) \(secret) \(stamp)"
+        guard what != worn else { return }
+        worn = what
+        let ground: UInt32 = night ? 0x1c1c1c : 0xffffff
+        var top = ground, end = ground, light = Wall.light(ground)
+        picture = nil
+        switch kind {
+        case "colour":
+            let c = Wall.hex(value) ?? ground
+            (top, end, light) = (c, c, Wall.light(c))
+        case "gradient":
+            let one = Wall.all.first { $0.id == value } ?? Wall.all[0]
+            (top, end, light) = (one.top, one.end, one.dark ? 0.2 : 0.8)
+        case "picture":
+            picture = UIImage(contentsOfFile: Core.dir.appendingPathComponent(Wall.file).path)?.preparingForDisplay()
+            light = picture.map { Self.isDark($0) ? 0.2 : 0.8 } ?? light
+        default: break
+        }
+        let dim: CGFloat = night && light >= 0.5 && kind != "none" ? 0.16 : 1
+        if dim < 1 { light *= 0.16 }
+        light = light * strength + Wall.light(ground) * (1 - strength)
+        dark = secret || light < 0.5
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wall.colors = [Wall.colour(top, dim: dim).cgColor, Wall.colour(end, dim: dim).cgColor]
+        CATransaction.commit()
+        photo.image = picture
+        photo.isHidden = picture == nil
+        // Over a picture, a little of the ground so that the sites' names are read; and what the strength leaves.
+        let over = picture == nil ? 1 - strength : 1 - strength * (night ? 0.5 : 0.75)
+        veil.isHidden = over < 0.01
+        veil.backgroundColor = picture == nil ? Wall.colour(ground).withAlphaComponent(over) : UIColor(white: dark ? 0 : 1, alpha: over)
+    }
+
+    private static func isDark(_ image: UIImage) -> Bool {
+        var one = [UInt8](repeating: 0, count: 4)
+        guard let small = image.cgImage, let at = CGContext(data: &one, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        at.interpolationQuality = .medium
+        at.draw(small, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return 0.2126 * Double(one[0]) + 0.7152 * Double(one[1]) + 0.0722 * Double(one[2]) < 128
+    }
+
 }

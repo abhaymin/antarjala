@@ -1,0 +1,102 @@
+# Tab groups on a phone: made, named, coloured, folded, kept with their tabs; a private group never kept.
+# The tab grid on your background, and private tabs that look like the others.
+# groups: name:colour:tabs of the side shown. sections: the grid's, a group's by name, "-" for tabs in none.
+expect shield ready
+tap field
+type 127.0.0.1:8765/phone.html#a
+press enter
+expect title Proof
+tap tabs
+tap new
+tap field
+type 127.0.0.1:8765/phone.html#b
+press enter
+expect title Proof
+tap tabs
+tap new
+tap field
+type 127.0.0.1:8765/phone.html#c
+press enter
+expect title Proof
+tap tabs
+expect tabs 3,0
+expect sections - 3
+
+# A group, and a tab brought beside the other in it.
+group new 1
+expect groups Group 1:Blue:1
+group join 3 1
+expect groups Group 1:Blue:2
+expect sections Group 1 2|- 1
+expect saved a,c,b
+group name 1 Trip
+group paint 1 2
+expect groups Trip:Green:2
+expect saved-groups Trip:2
+shot groups
+group fold 1
+expect sections Trip 0|- 1
+expect groups Trip:Green:2:folded
+shot folded
+group fold 1
+expect sections Trip 2|- 1
+
+# A page opened from a tab in a group joins it.
+open 1
+expect url phone.html#a
+js (document.body.insertAdjacentHTML('beforeend', '<a id=w target=_blank href="/phone.html#d">w</a>'), w.click(), 1) => 1
+expect tabs 4,0
+tap tabs
+expect groups Trip:Green:3
+expect saved a,d,c,b
+group leave 2
+expect groups Trip:Green:2
+# A new tab in the group, then the group taken apart.
+group open 1
+expect grid off
+tap tabs
+expect groups Trip:Green:3
+group ungroup 1
+expect groups
+expect saved-groups
+expect sections - 5
+
+# Private: a button to begin, groups of their own, never kept.
+tap private
+expect fresh on
+shot private-empty
+choose New private tab
+expect secret on
+expect grid off
+tap field
+type 127.0.0.1:8765/phone.html#p
+press enter
+expect title Proof
+tap tabs
+expect fresh off
+expect tabs 5,1
+group new 1
+expect groups Group 1:Blue:1
+expect saved-groups
+expect style dark
+shot private-group
+
+# The background behind the grid: private's noir while private is always dark, your own when it looks like the others.
+set wall_behind on
+expect backdrop gradient noir
+set private_look own
+expect backdrop gradient wheat
+expect style light
+shot private-own
+tap regular
+expect backdrop gradient wheat
+shot grid-behind
+set wall_behind off
+expect backdrop off
+set private_look dark
+
+# Closing a group closes its tabs.
+tap private
+group close 1
+expect tabs 5,0
+expect fresh on

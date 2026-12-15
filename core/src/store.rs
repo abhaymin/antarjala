@@ -120,6 +120,14 @@ pub struct Settings {
     pub password_app: String,
     /// On a phone: the bar at the "bottom" of the screen, or the "top".
     pub bar: String,
+    /// A phone's private tabs: "dark", always, or "own", the look of the other tabs.
+    pub private_look: String,
+    /// A phone's text: "phone", as the phone has it, or "large", "larger", "largest", the app's words and the pages.
+    pub text_size: String,
+    /// Pages in a plain font, with room between letters, words and lines: easier to read with dyslexia.
+    pub easy_read: bool,
+    /// Pages that keep still and play nothing by themselves, and an app that does not move: fewer distractions.
+    pub calm: bool,
 }
 
 /// "yt cats" goes to `template` with %s as the words (Keyword.swift).
@@ -165,6 +173,10 @@ impl Default for Settings {
             passwords: "browser".into(),
             password_app: "rbw".into(),
             bar: "bottom".into(),
+            private_look: "dark".into(),
+            text_size: "phone".into(),
+            easy_read: false,
+            calm: false,
         }
     }
 }

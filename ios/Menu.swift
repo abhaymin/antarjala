@@ -108,7 +108,7 @@ final class Menu: UIViewController {
         name.textAlignment = effective == .rightToLeft ? .right : .left
         let closed = url.scheme == "https" && app.page?.hasOnlySecureContent ?? false
         way.text = closed ? Core.word("Secure connection") : Core.word("Not secure")
-        way.font = .preferredFont(forTextStyle: .footnote)
+        way.font = Look.font(.footnote)
         way.adjustsFontForContentSizeCategory = true
         way.numberOfLines = 0
         way.textColor = Look.quiet
@@ -131,7 +131,7 @@ final class Menu: UIViewController {
 
     /// "notes." quiet, "fieldnotes.example" bold: the end of a name says whose it is.
     static func named(_ host: String, _ style: UIFont.TextStyle, _ size: UIContentSizeCategory? = nil) -> NSAttributedString {
-        let fit = size.map { UITraitCollection(preferredContentSizeCategory: $0) }
+        let fit = UITraitCollection(preferredContentSizeCategory: size ?? Look.size)
         let plain = UIFont.preferredFont(forTextStyle: style, compatibleWith: fit)
         let bold = UIFont.systemFont(ofSize: plain.pointSize, weight: .semibold)
         let parts = host.split(separator: "."), n = parts.count
@@ -157,7 +157,7 @@ final class Menu: UIViewController {
             super.init(frame: .zero)
             let picture = Row.image(icon, Look.ink), name = UILabel()
             name.text = word
-            name.font = .preferredFont(forTextStyle: .caption1)
+            name.font = Look.font(.caption1)
             name.adjustsFontForContentSizeCategory = true
             name.adjustsFontSizeToFitWidth = true
             name.minimumScaleFactor = 0.7

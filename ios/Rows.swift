@@ -8,19 +8,23 @@ final class Switch: UIView {
     init(_ on: Bool) {
         self.on = on
         super.init(frame: .zero)
-        layer.cornerRadius = 12
-        knob.layer.cornerRadius = 8
+        let g = Look.grown   // as large as the words beside it have grown, up to twice
+        layer.cornerRadius = (12 * g).rounded()
+        knob.layer.cornerRadius = (8 * g).rounded()
         knob.backgroundColor = Look.ground
         addSubview(knob)
         isUserInteractionEnabled = false
-        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 40), heightAnchor.constraint(equalToConstant: 24)])
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: (40 * g).rounded()), heightAnchor.constraint(equalToConstant: (24 * g).rounded())])
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let end = on != (effectiveUserInterfaceLayoutDirection == .rightToLeft)
-        knob.frame = CGRect(x: end ? 20 : 4, y: 4, width: 16, height: 16)
+        let end = on != (effectiveUserInterfaceLayoutDirection == .rightToLeft), u = bounds.height / 24
+        knob.frame = CGRect(x: (end ? 20 : 4) * u, y: 4 * u, width: 16 * u, height: 16 * u)
         backgroundColor = on ? Look.ink : Look.grey(0x5c, 0x8a)
     }
 }
@@ -41,12 +45,12 @@ final class Row: UIControl {
         words.axis = .vertical
         words.spacing = 2
         name.text = title
-        name.font = .preferredFont(forTextStyle: .body)
+        name.font = Look.font(.body)
         name.textColor = destructive ? Look.alarm : Look.ink
         for label in [name, note] { label.adjustsFontForContentSizeCategory = true; label.numberOfLines = lines }
         if let said {
             note.text = said
-            note.font = .preferredFont(forTextStyle: setting ? .subheadline : .footnote)
+            note.font = Look.font(setting ? .subheadline : .footnote)
             note.textColor = Look.quiet
             words.addArrangedSubview(note)
         }
@@ -68,13 +72,18 @@ final class Row: UIControl {
         case .on(let on):
             let shown = Switch(on)
             toggle = shown
-            line.addArrangedSubview(shown)
+            // With the largest words the switch goes under them, so that they keep the line's whole width.
+            if Look.size.isAccessibilityCategory {
+                words.alignment = .leading
+                words.setCustomSpacing(8, after: words.arrangedSubviews.last!)
+                words.addArrangedSubview(shown)
+            } else { line.addArrangedSubview(shown) }
             accessibilityTraits = .toggleButton
             accessibilityValue = on ? "1" : "0"
         case .words(let text):
             let label = UILabel()
             label.text = text
-            label.font = .preferredFont(forTextStyle: .footnote)
+            label.font = Look.font(.footnote)
             label.adjustsFontForContentSizeCategory = true
             label.textColor = Look.quiet
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -154,7 +163,7 @@ class Page: UIViewController {
         look.baseForegroundColor = Look.ink
         look.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { was in
             var now = was
-            now.font = .preferredFont(forTextStyle: .body, compatibleWith: UITraitCollection(preferredContentSizeCategory: min(UIScreen.main.traitCollection.preferredContentSizeCategory, .extraExtraExtraLarge)))
+            now.font = .preferredFont(forTextStyle: .body, compatibleWith: UITraitCollection(preferredContentSizeCategory: min(Look.size, .accessibilityMedium)))
             return now
         }
         back.configuration = look
@@ -169,7 +178,7 @@ class Page: UIViewController {
         NSLayoutConstraint.activate([
             back.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             back.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Look.side),
-            back.heightAnchor.constraint(equalToConstant: Look.touch),
+            back.heightAnchor.constraint(greaterThanOrEqualToConstant: Look.touch),
             back.widthAnchor.constraint(greaterThanOrEqualToConstant: Look.touch),
         ])
         words()
@@ -179,7 +188,7 @@ class Page: UIViewController {
         heading.text = name()
         back.configuration?.title = behind()
         // A button's own picture is not turned for a language read from the right, so it is given the turned one.
-        let arrow = Look.back
+        let arrow = Look.grow(Look.back)
         back.configuration?.image = arrow.cgImage.map { UIImage(cgImage: $0, scale: arrow.scale, orientation: Speech.right ? .upMirrored : .up).withRenderingMode(.alwaysTemplate) } ?? arrow
         back.accessibilityLabel = Core.word("Back")
     }
