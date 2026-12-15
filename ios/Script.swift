@@ -60,6 +60,25 @@ final class Script {
                 let mine = app.tabs.filter { $0.secret == app.grid.secret }
                 if let n = Int(what), mine.indices.contains(n - 1) { cut[0] == "open" ? app.grid.onOpen(mine[n - 1]) : app.grid.onClose(mine[n - 1]) }
                 await rest(1000)
+            // `group new 1`, `group join 3 1`, `group paint 1 2`, `group name 1 Trip`…: tabs and groups by their place on the side shown.
+            case "group":
+                let w = what.split(separator: " ", maxSplits: 2).map(String.init)
+                let mine = app.tabs.filter { $0.secret == app.grid.secret }, sets = app.groups.filter { $0.secret == app.grid.secret }
+                func tab(_ i: Int) -> Tab? { w.count > i ? Int(w[i]).flatMap { mine[safe: $0 - 1] } : nil }
+                func set(_ i: Int) -> TabGroup? { w.count > i ? Int(w[i]).flatMap { sets[safe: $0 - 1] } : nil }
+                switch w.first ?? "" {
+                case "new": if let t = tab(1) { app.group(.new(t, ask: false)) }
+                case "join": if let t = tab(1), let g = set(2) { app.group(.join(t, g)) }
+                case "leave": if let t = tab(1) { app.group(.leave(t)) }
+                case "name": if let g = set(1) { app.group(.rename(g, w.count > 2 ? w[2] : "")) }
+                case "paint": if let g = set(1) { app.group(.paint(g, w.count > 2 ? Int(w[2]) ?? 0 : 0)) }
+                case "fold": if let g = set(1) { app.group(.fold(g)) }
+                case "ungroup": if let g = set(1) { app.group(.ungroup(g)) }
+                case "close": if let g = set(1) { app.group(.close(g)) }
+                case "open": if let g = set(1) { app.group(.open(g)) }
+                default: failed += 1; say("FAIL \(step) (no such group step)")
+                }
+                await rest(1000)
             case "measure": await Measure.run(what, app)
             case "many": Measure.many(Int(what) ?? 0, app)
             case "site": _ = Core.ask("add tile", ["text": what]); app.newTab.fill()
@@ -190,6 +209,20 @@ final class Script {
             return "\(name) \(value)"
         case "page": return app.card.layer.cornerRadius > 0 && app.card.line == nil ? "card" : app.card.layer.cornerRadius == 0 && app.card.line == 0 ? "edge" : "between"
         case "wall": let has = app.newTab.wearing; return has.hasPrefix(want) ? want : has
+        // The groups of the side shown: name, colour and how many tabs, ":folded" when folded.
+        case "groups":
+            return app.groups.filter { $0.secret == app.grid.secret }.map { g in
+                "\(g.name):\(TabGroup.colours[g.colour].1):\(app.tabs.filter { $0.group == g.id && $0.secret == g.secret }.count)" + (g.folded ? ":folded" : "")
+            }.joined(separator: ",")
+        case "saved-groups": return (Core.ask("tabs")["groups"] as? [[String: Any]] ?? []).map { "\($0["name"] ?? ""):\($0["colour"] ?? "")" }.joined(separator: ",")
+        case "sections": return app.grid.shape
+        case "fresh": return app.grid.fresh.superview?.isHidden == false && app.grid.fresh.window != nil ? "on" : "off"
+        case "backdrop": let has = app.grid.backdrop.isHidden ? "off" : app.grid.backdrop.wearing; return has.hasPrefix(want) ? want : has
+        // Easier reading: the app's text size as the window has it, and how much larger the page is drawn.
+        case "textsize": return (app.view.window ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first)?.traitCollection.preferredContentSizeCategory.rawValue ?? "none"
+        case "zoom": return String(format: "%.2f", Ease.zoom)
+        case "animations": return UIView.areAnimationsEnabled ? "on" : "off"
+        case "style": return [.dark: "dark", .light: "light"][app.overrideUserInterfaceStyle] ?? "system"
         default: return "no such check"
         }
     }

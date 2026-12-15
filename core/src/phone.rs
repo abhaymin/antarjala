@@ -36,7 +36,9 @@ fn answer(request: &str) -> Result<Value, String> {
             let keywords: Vec<Value> = s.keywords.iter().map(|k| json!({ "keyword": k.keyword, "template": k.template, "site": address::keyword_name(&k.template) })).collect();
             json!({ "engine": s.engine, "custom_engine": s.custom_engine, "theme": s.theme, "dusk": s.dusk, "shield": s.shield, "shield_paused": s.shield_paused,
                 "dusk_off": s.dusk_off, "wall": s.wall, "wall_value": s.wall_value,
-                "wall_strength": (s.wall_strength as f64 * 100.).round() / 100., "page_card": s.page_card, "bar": s.bar, "engines": engines, "keywords": keywords })
+                "wall_strength": (s.wall_strength as f64 * 100.).round() / 100., "page_card": s.page_card, "bar": s.bar,
+                "wall_behind": s.wall_behind, "private_look": s.private_look,
+                "text_size": s.text_size, "easy_read": s.easy_read, "calm": s.calm, "engines": engines, "keywords": keywords })
         }
         "set" => {
             let name = arg("name")?;
@@ -52,6 +54,11 @@ fn answer(request: &str) -> Result<Value, String> {
                 // The desktop's three: 100, 70 and 40 percent.
                 "wall_strength" => s.wall_strength = r["value"].as_f64().filter(|v| (0.0..=1.0).contains(v)).ok_or("not from 0 to 1")? as f32,
                 "page_card" => s.page_card = yes()?,
+                "wall_behind" => s.wall_behind = yes()?,
+                "private_look" => s.private_look = one_of(&["dark", "own"])?,
+                "text_size" => s.text_size = one_of(&["phone", "large", "larger", "largest"])?,
+                "easy_read" => s.easy_read = yes()?,
+                "calm" => s.calm = yes()?,
                 "wall_value" => s.wall_value = arg("value")?.into(),
                 "engine" => s.engine = one_of(&address::ENGINES.map(|e| e.0))?,
                 // Taken only as the desktop would use it: an address with the words in it.
@@ -126,6 +133,15 @@ fn answer(request: &str) -> Result<Value, String> {
         // While an address is typed: the tabs given, the bookmarks and the history, best first, and the rest of an address begun.
         "suggest" => {
             let text = arg("text")?;
+            // Before a letter is typed: the pages last seen, but the one in front.
+            if text.trim().is_empty() {
+                let past: Vec<store::Visit> = store::load(HISTORY);
+                let here = r["here"].as_str().unwrap_or("");
+                let mut recent: Vec<&store::Visit> = past.iter().filter(|v| !v.url.is_empty() && v.url != here).collect();
+                recent.sort_by(|a, b| b.last.cmp(&a.last));
+                let rows: Vec<Value> = recent.iter().take(6).map(|v| json!({ "kind": "history", "tab": null, "title": v.title, "url": v.url, "bare": address::bare(&v.url) })).collect();
+                return Ok(json!({ "hits": rows, "whole": null, "search": null }));
+            }
             let tabs: Vec<(u64, &str, &str)> = r["tabs"].as_array().map(|t| t.iter().filter_map(|t| Some((t["id"].as_u64()?, t["url"].as_str()?, t["title"].as_str()?))).collect()).unwrap_or_default();
             let marks: Vec<store::Bookmark> = store::load(MARKS);
             let past: Vec<store::Visit> = store::load(HISTORY);
@@ -216,7 +232,7 @@ fn answer(request: &str) -> Result<Value, String> {
         "tabs" => {
             let s: store::Session = store::load("session.json");
             let here = s.spaces.get(s.space).cloned().unwrap_or_default();
-            json!({ "active": here.active, "tabs": here.tabs })
+            json!({ "active": here.active, "tabs": here.tabs, "groups": here.groups })
         }
         // What to find again at the next start. Private tabs are not to be given; one that says it is, is dropped.
         "keep" => {
@@ -240,6 +256,20 @@ fn answer(request: &str) -> Result<Value, String> {
             if here.tabs.len() != tabs.len() || here.tabs.iter().zip(&tabs).any(|(a, b)| a.url != b.url) {
                 here.splits.clear();
             }
+            // The groups, when they are given: a private one never is kept, nor one no kept tab is in.
+            if let Some(given) = r["groups"].as_array() {
+                let mut groups: Vec<store::SavedGroup> = vec![];
+                for g in given.iter().filter(|g| g["private"] != true) {
+                    let g: store::SavedGroup = serde_json::from_value(g.clone()).map_err(|e| e.to_string())?;
+                    if g.id != 0 && tabs.iter().any(|t| t.group == g.id) && !groups.iter().any(|h| h.id == g.id) {
+                        groups.push(g);
+                    }
+                }
+                for t in tabs.iter_mut().filter(|t| t.group != 0 && !groups.iter().any(|g| g.id == t.group)) {
+                    t.group = 0;
+                }
+                here.groups = groups;
+            }
             (here.tabs, here.active) = (tabs, active);
             store::save("session.json", &s);
             json!({ "ok": true })
@@ -255,7 +285,7 @@ fn answer(request: &str) -> Result<Value, String> {
             match address::address(arg("text")?).filter(|u| u.starts_with("http")) {
                 None => json!({ "no": lang::tr("That isn't a website's address.") }),
                 Some(url) if tiles.clone().any(|b| b.url == url) => json!({ "no": lang::tr("That site is a tile already.") }),
-                Some(_) if tiles.count() >= TILES => json!({ "no": lang::fill("There's room for {n} tiles.", &[("n", "12")]) }),
+                Some(_) if tiles.count() >= TILES => json!({ "no": lang::fill("There's room for {n} tiles.", &[("n", &TILES.to_string())]) }),
                 Some(url) => {
                     let title = r["title"].as_str().filter(|t| !t.is_empty()).map_or_else(|| address::bare(&url), str::to_string);
                     marks.push(store::Bookmark { url, title, folder: "Home".into() });
@@ -365,12 +395,31 @@ mod tests {
 
         // Tabs come back as they were; a private one never does, and the one in front stays in front.
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(ask(json!({"op":"tabs"})), json!({"active":0,"tabs":[]}));
+        assert_eq!(ask(json!({"op":"tabs"})), json!({"active":0,"tabs":[],"groups":[]}));
         let tab = |url: &str| json!({"url":url,"title":"T","pinned":false,"group":0});
         let mut secret = tab("https://secret.example/");
         secret["private"] = json!(true);
         assert_eq!(ask(json!({"op":"keep","active":2,"tabs":[tab("https://a.org/"),secret,tab("https://b.org/")]})), json!({"ok":true}));
-        assert_eq!(ask(json!({"op":"tabs"})), json!({"active":1,"tabs":[tab("https://a.org/"),tab("https://b.org/")]}));
+        assert_eq!(ask(json!({"op":"tabs"})), json!({"active":1,"tabs":[tab("https://a.org/"),tab("https://b.org/")],"groups":[]}));
+        // A private tab in front: the next one is.
+        ask(json!({"op":"keep","active":0,"tabs":[secret,tab("https://a.org/"),tab("https://b.org/")]}));
+        assert_eq!(ask(json!({"op":"tabs"}))["active"], 0);
+        // Groups are kept with their tabs; a private group, or one no kept tab is in, is not.
+        let mut grouped = tab("https://g.org/");
+        grouped["group"] = json!(5);
+        let mut lost = tab("https://h.org/");
+        lost["group"] = json!(9);
+        let groups = json!([{"id":5,"name":"Trip","collapsed":false,"colour":2},{"id":7,"name":"Empty","collapsed":false,"colour":1},
+                            {"id":9,"name":"Hidden","collapsed":false,"colour":3,"private":true}]);
+        ask(json!({"op":"keep","active":0,"tabs":[grouped,lost,secret],"groups":groups}));
+        let back = ask(json!({"op":"tabs"}));
+        assert_eq!(back["groups"], json!([{"id":5,"name":"Trip","collapsed":false,"colour":2}]));
+        assert_eq!((&back["tabs"][0]["group"], &back["tabs"][1]["group"]), (&json!(5), &json!(0)));
+        assert!(!std::fs::read_to_string(dir.join("session.json")).unwrap().contains("Hidden"));
+        // Without groups given, those there are left as they are.
+        ask(json!({"op":"keep","active":0,"tabs":[back["tabs"][0].clone()]}));
+        assert_eq!(ask(json!({"op":"tabs"}))["groups"][0]["name"], "Trip");
+        ask(json!({"op":"keep","active":0,"tabs":[tab("https://a.org/"),tab("https://b.org/")],"groups":[]}));
         assert!(!std::fs::read_to_string(dir.join("session.json")).unwrap().contains("secret"));
         // A desktop's other space is not lost.
         let mut s: store::Session = store::load("session.json");
@@ -396,7 +445,14 @@ mod tests {
         for (name, value) in [("theme", json!("pink")), ("dusk", json!("yes")), ("password_app", json!("/bin/sh")), ("engine", json!("custom")), ("wall", json!("sky")), ("wall_strength", json!(1.5)), ("page_card", json!(1))] {
             assert!(ask(json!({"op":"set","name":name,"value":value}))["error"].is_string(), "{name}");
         }
-        for (name, value) in [("wall", json!("colour")), ("wall_value", json!("#FEF2DC")), ("wall_strength", json!(0.4)), ("page_card", json!(false))] {
+        assert_eq!((&ask(json!({"op":"settings"}))["private_look"], &ask(json!({"op":"settings"}))["wall_behind"]), (&json!("dark"), &json!(false)));
+        assert!(ask(json!({"op":"set","name":"private_look","value":"pink"}))["error"].is_string());
+        // Easier reading: nothing changes until it is asked for.
+        let now = ask(json!({"op":"settings"}));
+        assert_eq!((&now["text_size"], &now["easy_read"], &now["calm"]), (&json!("phone"), &json!(false), &json!(false)));
+        assert!(ask(json!({"op":"set","name":"text_size","value":"huge"}))["error"].is_string());
+        assert!(ask(json!({"op":"set","name":"calm","value":"yes"}))["error"].is_string());
+        for (name, value) in [("wall", json!("colour")), ("wall_value", json!("#FEF2DC")), ("wall_strength", json!(0.4)), ("page_card", json!(false)), ("wall_behind", json!(true)), ("private_look", json!("own")), ("text_size", json!("largest")), ("easy_read", json!(true)), ("calm", json!(true))] {
             assert_eq!(ask(json!({"op":"set","name":name,"value":value})), json!({"ok":true}), "{name}");
         }
         let now = ask(json!({"op":"settings"}));
@@ -437,6 +493,10 @@ mod tests {
         ask(json!({"op":"bookmark","url":"https://b.org/","title":"Babbage","on":true}));
         assert_eq!(ask(json!({"op":"site","url":"https://b.org/"}))["marked"], true);
         assert_eq!(pages("bookmarks", "babb"), ["b.org"]);
+        // Before a letter: the pages last seen, without the one in front, and nothing to search for.
+        let said = ask(json!({"op":"suggest","text":" ","here":"https://b.org/"}));
+        assert_eq!(said["hits"].as_array().unwrap().iter().map(|h| h["bare"].as_str().unwrap()).collect::<Vec<_>>(), ["a.org/ada"]);
+        assert_eq!((&said["search"], &said["whole"]), (&Value::Null, &Value::Null));
         let said = ask(json!({"op":"suggest","text":"a","tabs":[{"id":7,"url":"https://c.org/ada","title":"C"}]}));
         assert_eq!(said["hits"].as_array().unwrap().iter().map(|h| h["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["tab", "history", "bookmark"]);
         assert_eq!(said["search"], json!({"label":"Search","url":"https://www.google.com/search?q=a"}));

@@ -72,6 +72,16 @@ expect room ok
 mark appearance-edge
 choose As a card
 expect page card
+choose Behind the tab grid too
+expect pref wall_behind true
+choose Like other tabs
+expect pref private_look own
+expect room ok
+mark appearance-tabs
+choose Always dark
+expect pref private_look dark
+choose Behind the tab grid too
+expect pref wall_behind false
 choose Back
 choose Back
 expect place ok
@@ -137,7 +147,7 @@ expect on
 expect shield none
 choose Block ads and trackers
 expect shield ready
-choose Clear History
+choose Clear history
 mark clear-history
 choose Delete
 expect note History cleared

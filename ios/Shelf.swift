@@ -27,9 +27,9 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         field.placeholder = kind == .bookmarks ? Core.word("Search bookmarks") : kind == .history ? Core.word("Search history") : Core.word("Search downloads")
         field.attributedPlaceholder = NSAttributedString(string: field.placeholder ?? "", attributes: [.foregroundColor: Look.quiet])
         field.accessibilityLabel = field.placeholder
-        field.font = .preferredFont(forTextStyle: .body)
+        field.font = Look.font(.body)
         field.adjustsFontForContentSizeCategory = true
-        field.maximumContentSizeCategory = .extraExtraExtraLarge
+        field.maximumContentSizeCategory = .accessibilityMedium
         field.textColor = Look.ink
         field.tintColor = Look.ink
         field.backgroundColor = Look.wash
@@ -42,7 +42,7 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         field.autocorrectionType = .no
         field.delegate = self
         field.addAction(UIAction { [weak self] _ in self?.fill() }, for: .editingChanged)
-        field.heightAnchor.constraint(equalToConstant: Look.touch).isActive = true
+        field.heightAnchor.constraint(greaterThanOrEqualToConstant: Look.touch).isActive = true
 
         top.axis = .vertical
         top.spacing = 16
@@ -51,12 +51,12 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         top.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
         for part in [heading, field] { top.addArrangedSubview(part) }
         if kind == .history {
-            clear.setTitle(Core.word("Clear History"), for: .normal)
+            clear.setTitle(Core.word("Clear history"), for: .normal)
             clear.setTitleColor(Look.ink, for: .normal)
             clear.setTitleColor(Look.quiet, for: .disabled)
-            clear.titleLabel?.font = .preferredFont(forTextStyle: .body)
+            clear.titleLabel?.font = Look.font(.body)
             clear.titleLabel?.adjustsFontForContentSizeCategory = true
-            clear.titleLabel?.maximumContentSizeCategory = .extraExtraExtraLarge
+            clear.titleLabel?.maximumContentSizeCategory = .accessibilityMedium
             clear.addAction(UIAction { [weak self] _ in self?.clearAll() }, for: .touchUpInside)
             clear.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(clear)
@@ -64,7 +64,7 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
                 clear.centerYAnchor.constraint(equalTo: back.centerYAnchor),
                 clear.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
                 clear.leadingAnchor.constraint(greaterThanOrEqualTo: back.trailingAnchor, constant: 8),
-                clear.heightAnchor.constraint(equalToConstant: Look.touch),
+                clear.heightAnchor.constraint(greaterThanOrEqualToConstant: Look.touch),
             ])
         }
 
@@ -78,7 +78,7 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         list.rowHeight = UITableView.automaticDimension
         list.estimatedRowHeight = 60
         list.register(Cell.self, forCellReuseIdentifier: "cell")
-        empty.font = .preferredFont(forTextStyle: .callout)
+        empty.font = Look.font(.callout)
         empty.adjustsFontForContentSizeCategory = true
         empty.textColor = Look.quiet
         empty.textAlignment = .center
@@ -166,7 +166,7 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
     // MARK: Taking away
 
     private func clearAll() {
-        ask(Core.word("Clear History"), yes: Core.word("Delete"), destructive: true) { [weak self] _ in self?.forget(["from": 0]) }
+        ask(Core.word("Clear history"), yes: Core.word("Delete"), destructive: true) { [weak self] _ in self?.forget(["from": 0]) }
     }
 
     func forget(_ what: [String: Any]) {
@@ -226,7 +226,7 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         name.numberOfLines = 0
         name.textColor = Look.ink
         name.accessibilityTraits = .header
-        shut.setImage(Look.close, for: .normal)
+        shut.setImage(Look.grow(Look.close), for: .normal)
         shut.tintColor = Look.quiet
         shut.accessibilityLabel = Core.word("Delete") + ", " + day.name
         shut.addAction(UIAction { [weak self] _ in
@@ -300,7 +300,7 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
             press.backgroundColor = Look.wash
             selectedBackgroundView = press
             for (label, style) in [(name, UIFont.TextStyle.body), (note, .footnote), (time, .footnote)] {
-                label.font = .preferredFont(forTextStyle: style)
+                label.font = Look.font(style)
                 label.adjustsFontForContentSizeCategory = true
                 label.textColor = label === name ? Look.ink : Look.quiet
             }
@@ -312,7 +312,7 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
             head.spacing = 8
             head.alignment = .firstBaseline
             // With the largest words there is no room beside the title: the time goes under it.
-            if UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory { head.axis = .vertical; head.alignment = .leading; head.spacing = 2 }
+            if Look.size.isAccessibilityCategory { head.axis = .vertical; head.alignment = .leading; head.spacing = 2 }
             let words = UIStackView(arrangedSubviews: [head, note]), line = UIStackView(arrangedSubviews: [badge, file, words])
             words.axis = .vertical
             words.spacing = 2
@@ -339,7 +339,7 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
             file.isHidden = url != nil
             let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             name.numberOfLines = big ? 3 : 1
-            note.numberOfLines = big ? 2 : 1
+            note.numberOfLines = 1   // an address on one line, its middle left out
             // An address keeps its beginning at the left in every language; the line itself starts where the language does.
             let right = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.effectiveUserInterfaceLayoutDirection == .rightToLeft
             for label in [name, note] { label.textAlignment = right ? .right : .left }

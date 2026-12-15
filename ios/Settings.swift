@@ -133,10 +133,10 @@ final class Sheet: Page {
     static func block(_ title: String, _ said: String? = nil, _ body: UIView? = nil) -> UIView {
         let name = UILabel(), note = UILabel(), stack = UIStackView(arrangedSubviews: [name])
         name.text = title
-        name.font = .preferredFont(forTextStyle: .body)
+        name.font = Look.font(.body)
         name.textColor = Look.ink
         note.text = said
-        note.font = .preferredFont(forTextStyle: .subheadline)
+        note.font = Look.font(.subheadline)
         note.textColor = Look.quiet
         for label in [name, note] { label.adjustsFontForContentSizeCategory = true; label.numberOfLines = 0 }
         if said != nil { stack.addArrangedSubview(note) }
@@ -161,7 +161,7 @@ final class Sheet: Page {
             look.cornerStyle = .fixed
             look.contentInsets = .init(top: 10, leading: 16, bottom: 10, trailing: 16)
             look.titleLineBreakMode = .byWordWrapping
-            look.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { was in var now = was; now.font = .preferredFont(forTextStyle: .subheadline); return now }
+            look.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { was in var now = was; now.font = Look.font(.subheadline); return now }
             button.configuration = look
             button.accessibilityTraits = on ? [.button, .selected] : .button
             button.addAction(UIAction { _ in then(id) }, for: .touchUpInside)
@@ -247,7 +247,7 @@ private final class Swatch: UIControl {
         image.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         box.addSubview(image)
         name.text = word
-        name.font = .preferredFont(forTextStyle: .footnote)
+        name.font = Look.font(.footnote)
         name.adjustsFontForContentSizeCategory = true
         name.textColor = Look.ink
         name.textAlignment = .center
@@ -379,8 +379,17 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                 let at = strength >= 0.85 ? "1" : strength >= 0.55 ? "0.7" : "0.4"
                 background.append(Sheet.block(Core.word("Strength"), Core.word("How strongly the background shows"),
                     Sheet.choices([("1", Self.percent(1)), ("0.7", Self.percent(0.7)), ("0.4", Self.percent(0.4))], at) { [weak sheet] in self.set("wall_strength", Double($0) ?? 1, sheet) }))
+                background.append(toggle(Core.word("Behind the tab grid too"), Core.word("Your tabs and their groups lie on it"), "wall_behind", sheet))
             }
             return [
+                // For older eyes, for dyslexia, and for fewer distractions: first, where it is found.
+                Sheet.card([
+                    Sheet.block(Core.word("Text size"), Core.word("The app's words and the pages, larger for easier reading"),
+                                Sheet.choices([("phone", Core.word("Like my phone")), ("large", Core.word("Large")), ("larger", Core.word("Larger")), ("largest", Core.word("Largest"))],
+                                              now["text_size"] as? String ?? "phone") { [weak sheet] in self.set("text_size", $0, sheet) }),
+                    toggle(Core.word("Easier to read pages"), Core.word("A plain font, with more room between letters, words and lines. It can help with dyslexia"), "easy_read", sheet),
+                    toggle(Core.word("Fewer distractions"), Core.word("Nothing on a page moves or plays until you tap it, and the app keeps still"), "calm", sheet),
+                ]),
                 Sheet.card([
                     Sheet.block(Core.word("Light or dark"), Core.word("System follows your phone"),
                                 Sheet.choices([("system", Core.word("System")), ("light", Core.word("Light")), ("dark", Core.word("Dark"))], now["theme"] as? String ?? "system") { [weak sheet] in self.set("theme", $0, sheet) }),
@@ -393,6 +402,10 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                                 Sheet.choices([("card", Core.word("As a card")), ("edge", Core.word("Edge to edge"))], now["page_card"] as? Bool == false ? "edge" : "card") { [weak sheet] in self.set("page_card", $0 == "card", sheet) }),
                 ]),
                 Sheet.card(background),
+                Sheet.card([
+                    Sheet.block(Core.word("Private tabs"), Core.word("How private tabs and their groups look"),
+                                Sheet.choices([("dark", Core.word("Always dark")), ("own", Core.word("Like other tabs"))], now["private_look"] as? String ?? "dark") { [weak sheet] in self.set("private_look", $0, sheet) }),
+                ]),
             ]
         }
         appearance = sheet
@@ -414,7 +427,7 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
         grid.axis = .vertical
         grid.spacing = 8
         // Two to a line when the words are at their largest, so that no name is broken.
-        let across = UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory ? 2 : 3
+        let across = Look.size.isAccessibilityCategory ? 2 : 3
         for from in stride(from: 0, to: swatches.count, by: across) {
             let line = UIStackView(arrangedSubviews: (from..<from + across).map { $0 < swatches.count ? swatches[$0] : UIView() })
             line.distribution = .fillEqually
@@ -535,8 +548,8 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
             [
                 Sheet.card([toggle(Core.word("Block ads and trackers"), nil, "shield", sheet)]),
                 Sheet.card([
-                    Row(Look.history, Core.word("Clear History")) { [weak sheet] in
-                        sheet?.ask(Core.word("Clear History"), yes: Core.word("Delete"), destructive: true) { _ in self.app.forget(["from": 0]) { self.say(Core.word("History cleared"), sheet) } }
+                    Row(Look.history, Core.word("Clear history")) { [weak sheet] in
+                        sheet?.ask(Core.word("Clear history"), yes: Core.word("Delete"), destructive: true) { _ in self.app.forget(["from": 0]) { self.say(Core.word("History cleared"), sheet) } }
                     },
                     Row(Look.globe, Core.word("Cookies and site data"), note: Core.word("Clearing signs you out of sites"), setting: true) { [weak sheet] in
                         sheet?.ask(Core.word("Cookies and site data"), Core.word("Clearing signs you out of sites"), yes: Core.word("Clear data"), destructive: true) { _ in
@@ -581,7 +594,7 @@ enum Note {
         last?.removeFromSuperview()
         let note = UIView(), words = UILabel()
         words.text = text
-        words.font = .preferredFont(forTextStyle: .subheadline)
+        words.font = Look.font(.subheadline)
         words.adjustsFontForContentSizeCategory = true
         words.textColor = Look.ground
         words.textAlignment = .center

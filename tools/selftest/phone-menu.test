@@ -131,7 +131,7 @@ expect title The river at noon
 # Nothing of a private tab is kept.
 tap menu
 choose History
-choose Clear History
+choose Clear history
 choose Delete
 expect entries 
 mark history-empty

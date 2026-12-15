@@ -91,6 +91,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private var high: NSLayoutConstraint!, deep: NSLayoutConstraint!   // the bar, and the page above it
     private var low: [NSLayoutConstraint] = [], up: [NSLayoutConstraint] = []   // the bar at the bottom, and at the top
     private(set) var prefs: [String: Any] = [:]
+    private(set) var groups: [TabGroup] = []
     private(set) var small = false                     // the bar is a strip, while one reads
     private var turned: CGFloat = 0, seen: CGFloat = 0 // where the scrolling turned, and where it is
     private var typed = "", asked = 0                  // in the field, without the rest that was offered
@@ -104,6 +105,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private var clock = 0
     private var due = false, written = Data()
     private let scripts = WKUserContentController()
+    private var pageScripts: [WKUserScript] = []
     private var apart: WKWebsiteDataStore?   // the private tabs', in memory, for as long as there is one
 
     /// Pages kept live: the one in front and the two used before it.
@@ -113,18 +115,24 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         super.viewDidLoad()
         Core.open(Locale.preferredLanguages.first ?? "en")
         prefs = Core.ask("settings")
+        Ease.read(prefs)
 
         let words = Core.ask("page")
         for name in ["proof", "searchPage", "ready"] { scripts.add(self, name: name) }
         for (name, topOnly) in [("bridge", false), ("page", true)] {
-            scripts.addUserScript(WKUserScript(source: words[name] as? String ?? "", injectionTime: .atDocumentStart, forMainFrameOnly: topOnly))
+            pageScripts.append(WKUserScript(source: words[name] as? String ?? "", injectionTime: .atDocumentStart, forMainFrameOnly: topOnly))
         }
         // As soon as there is a page to see whether it is light, and before it is whole.
-        scripts.addUserScript(WKUserScript(source: "window.webkit.messageHandlers.ready.postMessage('')", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        pageScripts.append(WKUserScript(source: "window.webkit.messageHandlers.ready.postMessage('')", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        pageScripts.append(Ease.script)
+        eased()
+        home.map(wear)   // the window was dressed before its settings were read
         Downloads.shared.say = { [weak self] in self?.note($0) }
 
         let last = Core.ask("tabs")
         tabs = (last["tabs"] as? [[String: Any]] ?? []).map { Tab(kept: $0) }
+        groups = (last["groups"] as? [[String: Any]] ?? []).compactMap(TabGroup.init(kept:))
+        for tab in tabs where !groups.contains(where: { $0.id == tab.group }) { tab.group = 0 }
         if tabs.isEmpty { tabs = [Tab()] }
         front = tabs[min(max(0, last["active"] as? Int ?? 0), tabs.count - 1)]
         touch(front)
@@ -175,6 +183,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         let setup = given ?? WKWebViewConfiguration()
         if given == nil {
             setup.allowsInlineMediaPlayback = true
+            Ease.setUp(setup)
             setup.userContentController = scripts
             if tab.secret {
                 apart = apart ?? .nonPersistent()
@@ -300,6 +309,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func open(_ url: URL, secret: Bool) {
         let tab = Tab(secret: secret)
         tabs.insert(tab, at: secret == front.secret ? tabs.firstIndex { $0 === front }! + 1 : tabs.count)
+        if secret == front.secret { tab.group = front.group }   // opened from a tab in a group, it joins it
         bring(tab)
         load(url)
     }
@@ -315,6 +325,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             if next == nil { tabs = [Tab()] }
             bring(next ?? tabs[0])
         }
+        groups.removeAll { group in !tabs.contains { $0.group == group.id && $0.secret == group.secret } }
         keep()
         if !tab.secret { Tab.tidy(tabs) }
         showCount()
@@ -352,7 +363,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         due = false
         let mine = tabs.filter { !$0.secret }
         let now = mine.enumerated().max { $0.element.used < $1.element.used }?.offset ?? 0
-        let what: [String: Any] = ["tabs": mine.map(\.saved), "active": now]
+        let what: [String: Any] = ["tabs": mine.map(\.saved), "active": now, "groups": groups.filter { !$0.secret }.map(\.saved)]
         guard let data = try? JSONSerialization.data(withJSONObject: what, options: .sortedKeys), data != written else { return }
         if Core.ask("keep", what)["ok"] != nil { written = data }
     }
@@ -399,7 +410,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
         field.delegate = self
         field.textColor = Look.ink
-        field.font = .preferredFont(forTextStyle: .body)
+        field.font = Look.font(.body)
         field.adjustsFontForContentSizeCategory = true
         field.maximumContentSizeCategory = .extraExtraExtraLarge   // 23, about 1.3 times: the bar has one line
         field.textAlignment = .center
@@ -432,7 +443,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         reload.isHidden = true
         reload.addAction(UIAction { [weak self] _ in self?.again() }, for: .touchUpInside)
 
-        said.font = .preferredFont(forTextStyle: .callout)
+        said.font = Look.font(.callout)
         said.adjustsFontForContentSizeCategory = true
         said.textColor = Look.quiet
         said.textAlignment = .center
@@ -470,6 +481,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         grid.onNew = { [weak self] in self?.open(secret: $0) }
         grid.onDone = { [weak self] in self?.showGrid(false) }
         grid.onSide = { [weak self] in self?.style(grid: true) }
+        grid.groups = { [weak self] in self?.groups ?? [] }
+        grid.act = { [weak self] in self?.group($0) }
         grid.isHidden = true
         cover.backgroundColor = Look.frame
         cover.isHidden = true
@@ -666,8 +679,18 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         window.overrideUserInterfaceStyle = ["light": .light, "dark": .dark][prefs["theme"] as? String ?? ""] ?? .unspecified
         let way: UITraitEnvironmentLayoutDirection = Speech.right ? .rightToLeft : .leftToRight
         window.traitOverrides.layoutDirection = way
+        // The text size chosen in Settings, for every screen; without one, the phone's.
+        if let size = Look.chosen { window.traitOverrides.preferredContentSizeCategory = size }
+        else if window.traitOverrides.contains(UITraitPreferredContentSizeCategory.self) { window.traitOverrides.remove(UITraitPreferredContentSizeCategory.self) }
         // Without a new start iOS aligns words as the language it started in is read; every view made from now on is told.
         UIView.appearance().semanticContentAttribute = way == .rightToLeft ? .forceRightToLeft : .forceLeftToRight
+    }
+
+    /// The scripts every page starts with, easier reading as Settings has it among them; pages already open are dressed apart.
+    private func eased() {
+        scripts.removeAllUserScripts()
+        pageScripts.forEach(scripts.addUserScript)
+        scripts.addUserScript(WKUserScript(source: Ease.call, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
 
     private func lit(_ window: UIWindow) {
@@ -690,7 +713,12 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         guard let window = home else { return }
         switch name {
         case "theme": wear(window); lit(window)
-        case "dusk", "wall", "wall_value", "wall_strength": lit(window)
+        case "text_size", "easy_read", "calm":
+            Ease.read(prefs)
+            eased()
+            wear(window)
+            for tab in tabs { tab.view.map(Ease.dress) }
+        case "dusk", "wall", "wall_value", "wall_strength", "wall_behind", "private_look": lit(window)
         case "page_card": place()
         case "bar": shrink(false, moving: false); place(); if front.url != nil, front.view == nil, front.lost == nil { start(front) }; render()
         case "shield": block(Core.ask("page")["shield"] as? String ?? "") { [weak self] in self?.page?.reload() }
@@ -734,11 +762,16 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         count.accessibilityValue = "\(n)"
     }
 
-    /// Private is dark, whatever the phone is, so that it is never in doubt. On the new tab the bar lies on the background.
+    /// Private is dark, whatever the phone is, so that it is never in doubt, unless it is to look like the other tabs.
+    /// On the new tab the bar lies on the background, and on the grid when the background is behind it too.
     private func style(grid up: Bool = false) {
         newTab.dress(prefs, night: dark)
-        let shut = up ? grid.secret : front.secret, over = !up && front.blank && newTab.dark   // words on the background are light on a dark one
-        overrideUserInterfaceStyle = shut || over ? .dark : front.blank && !up && !dark ? .light : .unspecified
+        grid.dress(prefs, night: dark)
+        let noir = prefs["private_look"] as? String != "own"
+        let shut = noir && (up ? grid.secret : front.secret)
+        let over = up ? grid.dark : front.blank && newTab.dark   // words on the background are light on a dark one
+        let pale = (up ? !grid.backdrop.isHidden : front.blank) && !dark
+        overrideUserInterfaceStyle = shut || over ? .dark : pale ? .light : .unspecified
         let editing = field.isFirstResponder, clear = front.blank && !editing
         view.backgroundColor = Look.frame
         shade.isHidden = !editing || front.blank
@@ -886,6 +919,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         name()
         typed = ""
         lift(true)
+        offer()
         // Once the touch that began the editing is over, or it would put the caret where it landed.
         DispatchQueue.main.async { field.selectAll(nil) }
     }
@@ -910,13 +944,16 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         asked += 1
         let now = asked, text = field.text ?? "", before = typed
         typed = text
-        guard field.markedTextRange == nil, !text.trimmingCharacters(in: .whitespaces).isEmpty else { offers.isHidden = true; return }
+        guard field.markedTextRange == nil else { offers.isHidden = true; return }
+        // Before a letter, or with the address as it was: the pages last seen.
+        let fresh = text.trimmingCharacters(in: .whitespaces).isEmpty || (text == url?.absoluteString && before.isEmpty)
         // The rest of an address is put after one more letter at the end; not after a paste, or a letter taken back.
-        let grown = text.count == before.count + 1 && text.hasPrefix(before) && field.selectedTextRange?.end == field.endOfDocument
+        let grown = !fresh && text.count == before.count + 1 && text.hasPrefix(before) && field.selectedTextRange?.end == field.endOfDocument
         let open = tabs.enumerated().filter { $0.element !== front && $0.element.secret == front.secret && $0.element.url != nil }
         let known = open.map { ["id": $0.offset, "url": $0.element.url!.absoluteString, "title": $0.element.name] as [String: Any] }
         let tabs = tabs
-        Core.later("suggest", ["text": text, "tabs": known]) { $0 } then: { [weak self] said in
+        if fresh { typed = "" }
+        Core.later("suggest", ["text": fresh ? "" : text, "tabs": known, "here": url?.absoluteString ?? ""]) { $0 } then: { [weak self] said in
             guard let self, self.asked == now, self.field.isFirstResponder else { return }
             var whole: String?
             if grown, let rest = said["whole"] as? String, rest.count > text.count { self.finish(text, rest); whole = rest }
@@ -1046,7 +1083,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         switch message.name {
         case "proof": heard.append("\(message.body)")
-        case "ready": if let view = message.webView, let tab = tab(view) { dusk(tab) }
+        case "ready": if let view = message.webView, let tab = tab(view) { dusk(tab); Ease.dress(view) }
         default:
             guard message.frameInfo.isMainFrame, let view = message.webView, let tab = tab(view), !tab.secret,
                   let said = (message.body as? String).flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) }) as? [String: Any],
@@ -1163,6 +1200,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         guard let from = tab(view), let at = tabs.firstIndex(where: { $0 === from }) else { return nil }
         let tab = Tab(secret: from.secret)
         tab.child = true
+        tab.group = from.group   // beside the page that opened it, and in its group
         tab.url = action.request.url.flatMap { $0.absoluteString.isEmpty ? nil : $0 }
         let made = make(tab, setup)
         tabs.insert(tab, at: at + 1)
@@ -1172,5 +1210,58 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     func webViewDidClose(_ view: WKWebView) {
         if let tab = tab(view) { close(tab) }
+    }
+}
+
+// MARK: Groups of tabs
+
+extension Screen {
+    /// What a card's menu or a group's heading asked. Every change is written a moment later, as tabs are.
+    func group(_ act: GroupAct) {
+        switch act {
+        case .new(let tab, let asking):
+            let mine = groups.filter { $0.secret == tab.secret }
+            let used = Set(mine.map(\.colour))
+            let colour = (1..<TabGroup.colours.count).first { !used.contains($0) } ?? 1 + mine.count % (TabGroup.colours.count - 1)
+            let id = (groups.map(\.id) + tabs.map(\.group)).max().map { $0 + 1 } ?? 1
+            let group = TabGroup(id: id, secret: tab.secret, name: Core.fill("Group {n}", ["n": "\(mine.count + 1)"]), colour: colour)
+            groups.append(group)
+            tab.group = id
+            if asking { self.group(.rename(group, nil)) }
+        case .join(let tab, let group):
+            tab.group = group.id
+            // Beside the others of its group, so that they stay together.
+            if let at = tabs.firstIndex(where: { $0 === tab }), let last = tabs.lastIndex(where: { $0 !== tab && $0.group == group.id && $0.secret == group.secret }) {
+                tabs.remove(at: at)
+                tabs.insert(tab, at: last < at ? last + 1 : last)
+            }
+            group.folded = false
+        case .leave(let tab): tab.group = 0
+        case .rename(let group, let name?):
+            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { group.name = name }
+        case .rename(let group, nil):
+            ask(Core.word("Rename Group"), fields: [{ field in
+                field.text = group.name
+                field.placeholder = Core.word("Group name")
+                field.clearButtonMode = .whileEditing
+                field.autocapitalizationType = .sentences
+            }], yes: Core.word("Save")) { [weak self] said in self?.group(.rename(group, said.first ?? "")) }
+        case .paint(let group, let n): group.colour = min(max(0, n), TabGroup.colours.count - 1)
+        case .fold(let group): group.folded.toggle()
+        case .ungroup(let group): for tab in tabs where tab.group == group.id && tab.secret == group.secret { tab.group = 0 }
+        case .close(let group):
+            for tab in tabs.filter({ $0.group == group.id && $0.secret == group.secret }) { close(tab) }
+        case .open(let group):
+            let tab = Tab(secret: group.secret)
+            tab.group = group.id
+            group.folded = false
+            tabs.insert(tab, at: (tabs.lastIndex { $0.group == group.id && $0.secret == group.secret } ?? tabs.count - 1) + 1)
+            bring(tab)
+            showGrid(false)
+        }
+        groups.removeAll { group in !tabs.contains { $0.group == group.id && $0.secret == group.secret } }
+        soon()
+        if !grid.isHidden { grid.fill(moving: true) }
     }
 }
