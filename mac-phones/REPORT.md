@@ -1,3 +1,53 @@
+# Round 8: the desktop's own download manager, in parts at once (2026-12-15)
+
+Downloads on the desktop now run in the browser itself (`src/fetch.rs`), as threads of the app: no
+helper program and no service. Files from blob: or data: addresses are still left to the engine.
+
+- **In parts at once.** The first request asks for the whole file from byte 0. If the server answers in
+  ranges, the file is split into up to 6 parts of at least 2 MB each, and each part is asked for on
+  its own connection. The first part reuses that first answer. A server without ranges sends the file
+  in one piece.
+- **Pause and resume** pick up each part where it stopped. What's needed to go on is kept beside the
+  file ("name.part.json", never for a private tab's), so a download also resumes after the app is
+  closed. Resuming sends If-Range, so a file that changed on the server isn't stitched together.
+- **Signed in.** The page's cookies go with the download, so files behind a sign-in still come.
+- **Certificates** are checked against the system's own trust store (rustls-platform-verifier), as
+  the pages are. TLS uses ring, which the project already had. aws-lc was avoided: it would have
+  needed a C library built on every system. rustls marks ring as lacking the newer post-quantum key
+  exchange; connections are otherwise as safe.
+- **Links that run out.** A refusal (401, 403, 404, 410, 412, 416), or a whole file sent where one part
+  was asked for, clears the file and its entry. The reason stays at the top of Downloads until closed.
+  A connection that drops is retried 4 times, then the file is paused.
+- **The panel:** "8.2 MB of 16.8 MB · 1.5 MB/s · 6 s left · 6 parts". A bar for each part, as wide as
+  its share of the file. Pause, Resume, Try again, Show in Folder, and Remove from list.
+- **New crates** (the owner approved the download): ureq 3.6, ureq-proto, utf8-zero,
+  rustls-platform-verifier, its Android part, jni, webpki-roots and two small ones. No existing crate
+  changed version.
+- **Words:** "{n} parts", in all 25 languages.
+
+## Tests
+- `src/fetch.rs`, 5 new unit tests against a small server inside the test:
+  - a 9 MB file arrives in 4 parts on 4 connections at once;
+  - paused, then resumed as if after a restart, it comes out whole and in order;
+  - a server without ranges sends it in one piece;
+  - an expiring link and a refused one are cleared;
+  - a private download keeps nothing on disk.
+- `tools/selftest/downloads.test` (new), in the real app: 9 passed. It downloads 16 MB from a page,
+  pauses and resumes it, checks the file's SHA-256, then checks that a refused link is cleared and its
+  reason kept. `serve.py` gains `/big.bin` for it.
+- Desktop unit tests 18/18. Self-tests: full 26, extensions 8, input 39, inspect 4, split 19.
+  - Split failed once (5 passed, 17 failed) while other test windows were on screen. The commit
+    before this round failed the same way (6 passed, 16 failed). Alone, it passes. Not caused by this
+    round.
+- Core 12/12.
+
+## Not done
+- No pictures of the desktop panel: on the Mac the self-test logs where a picture belongs but takes
+  none.
+- Sizes and times on the desktop ("3.1 MB", "8 s") are written the English way in every language.
+- A download sent by a form (POST) is asked for again as a plain GET, which some sites refuse; the
+  reason is then shown.
+
 # Round 7: Downloads as a download manager on the iPhone (2026-12-15)
 
 Merged main (c5f3580) first, as f534662: no conflicts, everything passed again.

@@ -180,9 +180,16 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
             });
             wry::NewWindowResponse::Deny
         })
-        .with_download_started_handler(move |_, path| {
+        .with_download_started_handler(move |url, path| {
             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or("download".into());
             *path = unique(&store::downloads(), &name);
+            // A file from the web comes through the browser's own downloads, in parts and resumable; the
+            // engine keeps only what it alone can fetch (a page's blob: or data: file).
+            if url.starts_with("https://") || url.starts_with("http://") {
+                let to = path.clone();
+                l5.send(move |b, _, cx| crate::fetch::start(b, id, url, to, private, cx));
+                return false;
+            }
             l5.send(move |b, _, cx| {
                 b.pill = Some(format!("↓ {name}"));
                 cx.notify();
@@ -228,7 +235,7 @@ fn unique(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     let mut n = 1;
-    while path.exists() {
+    while path.exists() || crate::fetch::part_file(&path).exists() {
         path = dir.join(format!("{stem} ({n}){ext}"));
         n += 1;
     }

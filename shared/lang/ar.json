@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "أُوقفت التنزيلات مؤقتًا أثناء غياب Antarjāla. تابِعها من التنزيلات.",
  "Download paused: {why}": "تم إيقاف التنزيل مؤقتًا: {why}",
  "The link has expired or is no longer allowed": "انتهت صلاحية الرابط أو لم يعد مسموحًا به",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "تعذّر إكمال {name}: {why}. أُزيل؛ نزّله مرة أخرى من صفحته."
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "تعذّر إكمال {name}: {why}. أُزيل؛ نزّله مرة أخرى من صفحته.",
+ "{n} parts": "{n} أجزاء"
 }

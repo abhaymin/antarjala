@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Unduhan dijeda saat Antarjāla tidak aktif. Lanjutkan di Unduhan.",
  "Download paused: {why}": "Unduhan dijeda: {why}",
  "The link has expired or is no longer allowed": "Tautan sudah kedaluwarsa atau tidak diizinkan lagi",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} tidak dapat diselesaikan: {why}. File dihapus; unduh lagi dari halamannya."
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} tidak dapat diselesaikan: {why}. File dihapus; unduh lagi dari halamannya.",
+ "{n} parts": "{n} bagian"
 }

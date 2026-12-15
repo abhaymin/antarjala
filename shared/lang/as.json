@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Antarjāla বন্ধ থকাৰ সময়ত ডাউনলোডবোৰ ৰখোৱা হৈছিল। ডাউনলোডত সেইবোৰ পুনৰ আৰম্ভ কৰক।",
  "Download paused: {why}": "ডাউনলোড ৰখোৱা হ'ল: {why}",
  "The link has expired or is no longer allowed": "লিংকটোৰ ম্যাদ উকলিছে বা আৰু অনুমতি নাই",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} সম্পূৰ্ণ হ'ব নোৱাৰিলে: {why}। ইয়াক আঁতৰোৱা হ'ল; ইয়াৰ পৃষ্ঠাৰ পৰা আকৌ ডাউনলোড কৰক।"
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} সম্পূৰ্ণ হ'ব নোৱাৰিলে: {why}। ইয়াক আঁতৰোৱা হ'ল; ইয়াৰ পৃষ্ঠাৰ পৰা আকৌ ডাউনলোড কৰক।",
+ "{n} parts": "{n}টা অংশ"
 }

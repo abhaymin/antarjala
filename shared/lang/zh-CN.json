@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Antarjāla 在后台时，下载已暂停。请在“下载”中继续。",
  "Download paused: {why}": "下载已暂停：{why}",
  "The link has expired or is no longer allowed": "链接已过期或不再允许访问",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "无法完成 {name}：{why}。已将其移除；请从原页面重新下载。"
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "无法完成 {name}：{why}。已将其移除；请从原页面重新下载。",
+ "{n} parts": "{n} 个分段"
 }

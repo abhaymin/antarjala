@@ -1,10 +1,13 @@
-"""The test pages, and one slow file to download: 3 MB at about 256 KB a second, sent from any byte asked for,
+"""The test pages, and slow files to download: 3 MB at about 256 KB a second, sent from any byte asked for,
 so a download can be paused, go on from where it stopped, and be checked whole. Run: serve.py <port> <folder>."""
 import http.server, os, re, sys, time
 from functools import partial
 
 SIZE = 3 * 1024 * 1024
 BODY = bytes(i % 251 for i in range(SIZE))
+# For the desktop, which asks for several parts at once: 16 MB, each connection at about 128 KB a second.
+BIG = 16 * 1024 * 1024
+BIG_BODY = bytes(i % 241 for i in range(BIG))
 
 
 class Pages(http.server.SimpleHTTPRequestHandler):
@@ -27,14 +30,15 @@ class Pages(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"forbidden")
             return
-        if path not in ("/slow.bin", "/expiring.bin"):
+        if path not in ("/slow.bin", "/expiring.bin", "/big.bin"):
             return super().do_GET()
-        start, end = 0, SIZE - 1
+        size, body = (BIG, BIG_BODY) if path == "/big.bin" else (SIZE, BODY)
+        start, end = 0, size - 1
         asked = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         if asked:
-            start, end = int(asked[1]), int(asked[2] or SIZE - 1)
+            start, end = int(asked[1]), min(int(asked[2] or size - 1), size - 1)
             self.send_response(206)
-            self.send_header("Content-Range", f"bytes {start}-{end}/{SIZE}")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         else:
             self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
@@ -46,11 +50,11 @@ class Pages(http.server.SimpleHTTPRequestHandler):
         at = start
         try:
             while at <= end:
-                piece = BODY[at:min(at + 16384, end + 1)]
+                piece = body[at:min(at + 16384, end + 1)]
                 self.wfile.write(piece)
                 self.wfile.flush()
                 at += len(piece)
-                time.sleep(0.0625)
+                time.sleep(0.125 if path == "/big.bin" else 0.0625)
         except (BrokenPipeError, ConnectionResetError):
             pass
 

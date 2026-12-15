@@ -299,6 +299,11 @@ pub struct Browser {
     pub bookmarks: Vec<Bookmark>,
     pub hidden: HiddenBySite,
     pub downloads: Vec<Download>,
+    /// Downloads coming now, in the app's own threads.
+    pub fetches: Vec<std::sync::Arc<crate::fetch::Job>>,
+    pub fetch_ticking: bool,
+    /// What could not be finished, and why, kept at the top of Downloads until closed.
+    pub told: Vec<String>,
     pub pill: Option<String>,
     pub system_dark: bool,
     pub saving: bool,
@@ -444,6 +449,9 @@ impl Browser {
             bookmarks: store::load("bookmarks.json"),
             hidden: store::load("hidden.json"),
             downloads: store::load("downloads.json"),
+            fetches: vec![],
+            fetch_ticking: false,
+            told: vec![],
             pill: None,
             system_dark,
             saving: false,

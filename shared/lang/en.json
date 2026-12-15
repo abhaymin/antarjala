@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "the phone was locked or another app was opened",
  "Download paused: {why}": "the connection went; it can be resumed",
  "The link has expired or is no longer allowed": "why a download could not go on",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": ""
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "",
+ "{n} parts": "a download coming in several pieces at once"
 }

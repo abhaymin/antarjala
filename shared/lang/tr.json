@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Antarjāla arka plandayken indirmeler duraklatıldı. İndirmeler'den sürdürün.",
  "Download paused: {why}": "İndirme duraklatıldı: {why}",
  "The link has expired or is no longer allowed": "Bağlantının süresi doldu veya artık izin verilmiyor",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} tamamlanamadı: {why}. Kaldırıldı; sayfasından yeniden indirin."
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} tamamlanamadı: {why}. Kaldırıldı; sayfasından yeniden indirin.",
+ "{n} parts": "{n} parça"
 }

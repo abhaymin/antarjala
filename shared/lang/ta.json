@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Antarjāla பின்னணியில் இருந்தபோது பதிவிறக்கங்கள் இடைநிறுத்தப்பட்டன. பதிவிறக்கங்களில் தொடரவும்.",
  "Download paused: {why}": "பதிவிறக்கம் இடைநிறுத்தப்பட்டது: {why}",
  "The link has expired or is no longer allowed": "இணைப்பு காலாவதியானது அல்லது இனி அனுமதி இல்லை",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} முடிக்க முடியவில்லை: {why}. அது நீக்கப்பட்டது; அதன் பக்கத்திலிருந்து மீண்டும் பதிவிறக்கவும்."
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} முடிக்க முடியவில்லை: {why}. அது நீக்கப்பட்டது; அதன் பக்கத்திலிருந்து மீண்டும் பதிவிறக்கவும்.",
+ "{n} parts": "{n} பகுதிகள்"
 }

@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Las descargas se pausaron mientras Antarjāla estaba en segundo plano. Reanúdalas en Descargas.",
  "Download paused: {why}": "Descarga en pausa: {why}",
  "The link has expired or is no longer allowed": "El enlace caducó o ya no está permitido",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "No se pudo terminar {name}: {why}. Se quitó; descárgalo de nuevo desde su página."
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "No se pudo terminar {name}: {why}. Se quitó; descárgalo de nuevo desde su página.",
+ "{n} parts": "{n} partes"
 }

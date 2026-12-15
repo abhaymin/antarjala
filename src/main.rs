@@ -12,6 +12,7 @@
 
 mod browser;
 mod ext;
+mod fetch;
 mod selftest;
 mod keys;
 mod native;

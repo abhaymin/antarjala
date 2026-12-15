@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Antarjāla ଦୂରରେ ଥିବା ବେଳେ ଡାଉନଲୋଡ ବିରତ ହୋଇଥିଲା। ଡାଉନଲୋଡରେ ପୁଣି ଆରମ୍ଭ କରନ୍ତୁ।",
  "Download paused: {why}": "ଡାଉନଲୋଡ ବିରତ: {why}",
  "The link has expired or is no longer allowed": "ଲିଙ୍କର ମିଆଦ ଶେଷ ହୋଇଛି ବା ଆଉ ଅନୁମତି ନାହିଁ",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} ସମ୍ପୂର୍ଣ୍ଣ ହୋଇପାରିଲା ନାହିଁ: {why}। ଏହାକୁ ହଟାଯାଇଛି; ଏହାର ପୃଷ୍ଠାରୁ ପୁଣି ଡାଉନଲୋଡ କରନ୍ତୁ।"
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} ସମ୍ପୂର୍ଣ୍ଣ ହୋଇପାରିଲା ନାହିଁ: {why}। ଏହାକୁ ହଟାଯାଇଛି; ଏହାର ପୃଷ୍ଠାରୁ ପୁଣି ଡାଉନଲୋଡ କରନ୍ତୁ।",
+ "{n} parts": "{n}ଟି ଭାଗ"
 }

@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Antarjāla దూరంగా ఉన్నప్పుడు డౌన్‌లోడ్‌లు పాజ్ అయ్యాయి. డౌన్‌లోడ్‌లలో కొనసాగించండి.",
  "Download paused: {why}": "డౌన్‌లోడ్ పాజ్ అయింది: {why}",
  "The link has expired or is no longer allowed": "లింక్ గడువు ముగిసింది లేదా ఇకపై అనుమతి లేదు",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} పూర్తి కాలేదు: {why}. అది తీసివేయబడింది; దాని పేజీ నుండి మళ్లీ డౌన్‌లోడ్ చేయండి."
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} పూర్తి కాలేదు: {why}. అది తీసివేయబడింది; దాని పేజీ నుండి మళ్లీ డౌన్‌లోడ్ చేయండి.",
+ "{n} parts": "{n} భాగాలు"
 }

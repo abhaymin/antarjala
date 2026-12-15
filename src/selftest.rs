@@ -327,6 +327,32 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     let (i, j) = (at(x), at(y));
                     (matches!((i, j), (Some(i), Some(j)) if i < j), format!("{i:?} {j:?}"))
                 }
+                // A download: "<name> going|paused|done|none", and for one coming, at least two parts at once.
+                "download" => {
+                    let (name, state) = want.rsplit_once(' ').unwrap_or((want, ""));
+                    let path = crate::store::downloads().join(name).to_string_lossy().to_string();
+                    let seen = crate::fetch::seen(b, &path);
+                    let listed = b.downloads.iter().find(|d| d.path == path);
+                    let now = match (&seen, listed) {
+                        (Some(s), _) if s.state == crate::fetch::State::Going => format!("going {}", s.parts.len()),
+                        (Some(_), _) => "paused".to_string(),
+                        (None, Some(d)) if d.done => "done".into(),
+                        (None, Some(_)) => "stopped".into(),
+                        (None, None) => "none".into(),
+                    };
+                    (now.split(' ').next() == Some(state), now)
+                }
+                // The file's SHA-256, to know it came whole and in order.
+                "sha" => {
+                    use sha2::Digest;
+                    let (name, hex) = want.rsplit_once(' ').unwrap_or((want, ""));
+                    let got = std::fs::read(crate::store::downloads().join(name)).map(|d| sha2::Sha256::digest(&d).iter().map(|x| format!("{x:02x}")).collect::<String>()).unwrap_or("none".into());
+                    (got == hex, got)
+                }
+                "told" => {
+                    let t = b.told.first().cloned().unwrap_or_default();
+                    (t.contains(want), t)
+                }
                 "nooffer" => (b.offer.is_none(), b.offer.as_ref().map(|o| o.text.clone()).unwrap_or_default()),
                 "offer" => {
                     let t = b.offer.as_ref().map(|o| o.text.clone()).unwrap_or_default();
@@ -378,6 +404,12 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                 step(b, w, cx);
             });
             return;
+        }
+        // A download by its file's name: paused, gone on with.
+        "dlpause" | "dlresume" => {
+            let path = crate::store::downloads().join(&rest).to_string_lossy().to_string();
+            if verb == "dlpause" { crate::fetch::pause(b, &path, cx) } else { crate::fetch::resume(b, &path, cx) }
+            pause = 800;
         }
         "quit" => return finish(b, cx),
         _ => judge(b, &line, false, "unknown step".into()),

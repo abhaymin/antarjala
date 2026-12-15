@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Antarjāla ದೂರವಿದ್ದಾಗ ಡೌನ್‌ಲೋಡ್‌ಗಳನ್ನು ವಿರಾಮಗೊಳಿಸಲಾಗಿತ್ತು. ಡೌನ್‌ಲೋಡ್‌ಗಳಲ್ಲಿ ಮುಂದುವರಿಸಿ.",
  "Download paused: {why}": "ಡೌನ್‌ಲೋಡ್ ವಿರಾಮಗೊಂಡಿದೆ: {why}",
  "The link has expired or is no longer allowed": "ಲಿಂಕ್ ಅವಧಿ ಮುಗಿದಿದೆ ಅಥವಾ ಇನ್ನು ಅನುಮತಿ ಇಲ್ಲ",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ: {why}. ಅದನ್ನು ತೆಗೆದುಹಾಕಲಾಗಿದೆ; ಅದರ ಪುಟದಿಂದ ಮತ್ತೆ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ."
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ: {why}. ಅದನ್ನು ತೆಗೆದುಹಾಕಲಾಗಿದೆ; ಅದರ ಪುಟದಿಂದ ಮತ್ತೆ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ.",
+ "{n} parts": "{n} ಭಾಗಗಳು"
 }

@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Antarjāla가 백그라운드에 있는 동안 다운로드가 일시 정지되었습니다. 다운로드에서 다시 시작하세요.",
  "Download paused: {why}": "다운로드 일시 정지됨: {why}",
  "The link has expired or is no longer allowed": "링크가 만료되었거나 더 이상 허용되지 않습니다",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name}을(를) 완료하지 못했습니다: {why}. 삭제되었으니 해당 페이지에서 다시 다운로드하세요."
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name}을(를) 완료하지 못했습니다: {why}. 삭제되었으니 해당 페이지에서 다시 다운로드하세요.",
+ "{n} parts": "{n}개 부분"
 }

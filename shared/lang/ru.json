@@ -394,5 +394,6 @@
  "Downloads were paused while Antarjāla was away. Resume them in Downloads.": "Загрузки были приостановлены, пока Antarjāla был в фоне. Продолжите их в разделе «Загрузки».",
  "Download paused: {why}": "Загрузка приостановлена: {why}",
  "The link has expired or is no longer allowed": "Ссылка устарела или больше не разрешена",
- "{name} couldn't finish: {why}. It was removed; download it again from its page.": "Не удалось завершить {name}: {why}. Файл удалён; скачайте его снова со страницы."
+ "{name} couldn't finish: {why}. It was removed; download it again from its page.": "Не удалось завершить {name}: {why}. Файл удалён; скачайте его снова со страницы.",
+ "{n} parts": "Частей: {n}"
 }
