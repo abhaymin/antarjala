@@ -257,7 +257,18 @@ pub struct Download {
     pub url: String,
     pub path: String,
     pub done: bool,
+    /// A phone's: the file's whole size in bytes, when it is known.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub size: u64,
+    /// A phone's: when it began, in seconds since 1970.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub when: u64,
+    /// A phone's: stopped by the reader, to go on from where it was.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
+
+fn is_zero(n: &u64) -> bool { *n == 0 }
 
 /// Whether a list of sites holds `host`, or the site it is under.
 pub fn holds(sites: &[String], host: &str) -> bool {

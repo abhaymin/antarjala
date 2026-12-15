@@ -1,4 +1,5 @@
 #if SELFTEST
+import CryptoKit
 import UIKit
 
 /// Plays tools/selftest/phone.test, as android's Script.kt does. The simulator lets nobody press its screen from
@@ -79,6 +80,15 @@ final class Script {
                 default: failed += 1; say("FAIL \(step) (no such group step)")
                 }
                 await rest(1000)
+            // Downloads by name: one from a link, paused, gone on with.
+            case "fetch": if let url = URL(string: what) { Downloads.shared.fetch(url) }; await rest(800)
+            case "pause": Downloads.shared.pause(what); await rest(800)
+            case "resume": Downloads.shared.resume(what); await rest(800)
+            // The app put away (the phone locked, another app) and back, as iOS tells it.
+            case "away": NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil); await rest(800)
+            case "back": NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil); await rest(800)
+            // Words in the field of a list (bookmarks, history, downloads), as typed.
+            case "find": if let shelf = front as? Shelf { shelf.field.text = what == "-" ? "" : what; shelf.field.sendActions(for: .editingChanged) }; await rest(500)
             case "measure": await Measure.run(what, app)
             case "many": Measure.many(Int(what) ?? 0, app)
             case "site": _ = Core.ask("add tile", ["text": what]); app.newTab.fill()
@@ -97,6 +107,9 @@ final class Script {
             case "look": (front as? Shelf).map { $0.field.text = what; $0.fill() }; await rest(500)
             case "entry": (front as? Shelf)?.open(Int(what) ?? 1); await rest(1200)
             case "remove": (front as? Shelf)?.remove(Int(what) ?? 1); await rest(800)
+            // Tap the nth row of a list, as a finger would.
+            case "row": if let shelf = front as? Shelf, let n = Int(what), shelf.list.numberOfSections > 0, n <= shelf.list.numberOfRows(inSection: 0) {
+                shelf.tableView(shelf.list, didSelectRowAt: IndexPath(row: n - 1, section: 0)) }; await rest(800)
             case "offer": if let n = Int(what), app.offers.rows.indices.contains(n - 1) { app.offers.rows[n - 1].sendActions(for: .touchUpInside) }; await rest(1000)
             case "letters": for one in what { app.field.insertText(String(one)); await rest(150) }
             case "scroll":   // as a finger would, so many points, up with a minus
@@ -222,6 +235,34 @@ final class Script {
         case "textsize": return (app.view.window ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first)?.traitCollection.preferredContentSizeCategory.rawValue ?? "none"
         case "zoom": return String(format: "%.2f", Ease.zoom)
         case "animations": return UIView.areAnimationsEnabled ? "on" : "off"
+        // A download: its name and how it stands, going, paused, stopped, done or gone.
+        case "load":
+            let name = want.split(separator: " ").dropLast().joined(separator: " ")   // a name may have spaces
+            let f = (Core.ask("downloads")["files"] as? [[String: Any]] ?? []).first { $0["path"] as? String == name }
+            guard let f else { return "\(name) none" }
+            let state = Downloads.shared.state(name, done: f["done"] as? Bool ?? false, url: f["url"] as? String ?? "", size: (f["size"] as? NSNumber)?.int64Value ?? 0, paused: f["paused"] as? Bool ?? false)
+            let word: String
+            switch state {
+            case .going: word = "going"
+            case .paused: word = "paused"
+            case .stopped: word = "stopped"
+            case .done: word = "done"
+            case .gone: word = "gone"
+            }
+            return "\(name) \(word)"
+        // How much of a download's file is here, in whole kilobytes, and its fingerprint once whole.
+        case "here":
+            let name = want.split(separator: " ").dropLast().joined(separator: " ")   // a name may have spaces
+            let size = (try? FileManager.default.attributesOfItem(atPath: Downloads.folder.appendingPathComponent(name).path)[.size] as? Int64) ?? nil
+            return name + " " + (size.map { "\($0 / 1024)" } ?? "none")
+        case "sha":
+            let name = want.split(separator: " ").dropLast().joined(separator: " ")   // a name may have spaces
+            guard let data = try? Data(contentsOf: Downloads.folder.appendingPathComponent(name)) else { return "\(name) none" }
+            return name + " " + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        // The line above the downloads, from its start: the speed after it changes from moment to moment.
+        // The newest of what could not be finished, from its start.
+        case "told": let has = Downloads.shared.told.first ?? ""; return !want.isEmpty && has.hasPrefix(want) ? want : has
+        case "summary": let has = (front as? Shelf)?.sumText ?? "no list"; return !want.isEmpty && has.hasPrefix(want) ? want : has
         case "style": return [.dark: "dark", .light: "light"][app.overrideUserInterfaceStyle] ?? "system"
         default: return "no such check"
         }

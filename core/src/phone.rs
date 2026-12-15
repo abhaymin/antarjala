@@ -216,13 +216,31 @@ fn answer(request: &str) -> Result<Value, String> {
         }
         "downloads" => json!({ "files": store::load::<Vec<store::Download>>(DOWNLOADS) }),
         // One entry per file, newest first. Its path is the file's name in the phone's folder for them.
+        // An entry there already keeps its place and when it began; without "done" it is taken away.
         "download" => {
             let mut all: Vec<store::Download> = store::load(DOWNLOADS);
             let path = arg("path")?;
-            all.retain(|d| d.path != path);
+            let at = all.iter().position(|d| d.path == path);
+            let was = at.map(|i| all.remove(i));
             if let Some(done) = r["done"].as_bool() {
-                all.insert(0, store::Download { url: arg("url")?.into(), path: path.into(), done });
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let one = store::Download {
+                    url: arg("url")?.into(),
+                    path: path.into(),
+                    done,
+                    size: r["size"].as_u64().unwrap_or(was.as_ref().map_or(0, |w| w.size)),
+                    when: was.as_ref().map_or(now, |w| w.when),
+                    paused: !done && r["paused"].as_bool().unwrap_or(false),
+                };
+                all.insert(at.unwrap_or(0), one);
             }
+            store::save(DOWNLOADS, &all);
+            json!({ "ok": true })
+        }
+        // The finished ones off the list; their files stay.
+        "downloads_tidy" => {
+            let mut all: Vec<store::Download> = store::load(DOWNLOADS);
+            all.retain(|d| !d.done);
             store::save(DOWNLOADS, &all);
             json!({ "ok": true })
         }
@@ -513,9 +531,23 @@ mod tests {
 
         ask(json!({"op":"download","path":"a.pdf","url":"https://a.org/a.pdf","done":false}));
         ask(json!({"op":"download","path":"a.pdf","url":"https://a.org/a.pdf","done":true}));
-        assert_eq!(ask(json!({"op":"downloads"}))["files"], json!([{"url":"https://a.org/a.pdf","path":"a.pdf","done":true}]));
+        let files = ask(json!({"op":"downloads"}))["files"].clone();
+        assert_eq!((files.as_array().unwrap().len(), &files[0]["url"], &files[0]["path"], &files[0]["done"]), (1, &json!("https://a.org/a.pdf"), &json!("a.pdf"), &json!(true)));
+        assert!(files[0]["when"].as_u64().unwrap() > 0);
         ask(json!({"op":"download","path":"a.pdf"}));
         assert_eq!(ask(json!({"op":"downloads"}))["files"], json!([]));
+        // Paused keeps its place and its size; going on, and done, keep both; tidying keeps what is not done.
+        ask(json!({"op":"download","path":"b.zip","url":"https://a.org/b.zip","done":false,"size":900}));
+        ask(json!({"op":"download","path":"c.pdf","url":"https://a.org/c.pdf","done":true}));
+        ask(json!({"op":"download","path":"b.zip","url":"https://a.org/b.zip","done":false,"paused":true}));
+        let files = ask(json!({"op":"downloads"}))["files"].clone();
+        assert_eq!((&files[0]["path"], &files[1]["path"], &files[1]["paused"], &files[1]["size"]), (&json!("c.pdf"), &json!("b.zip"), &json!(true), &json!(900)));
+        assert!(files[1]["when"].as_u64().unwrap() > 0);
+        ask(json!({"op":"download","path":"b.zip","url":"https://a.org/b.zip","done":true}));
+        assert_eq!(ask(json!({"op":"downloads"}))["files"][1]["paused"], json!(null));
+        ask(json!({"op":"download","path":"d.bin","url":"https://a.org/d.bin","done":false}));
+        ask(json!({"op":"downloads_tidy"}));
+        assert_eq!(ask(json!({"op":"downloads"}))["files"].as_array().unwrap().iter().map(|f| f["path"].clone()).collect::<Vec<_>>(), vec![json!("d.bin")]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

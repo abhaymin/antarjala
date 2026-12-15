@@ -1,3 +1,44 @@
+# Round 7: Downloads as a download manager on the iPhone (2026-12-15)
+
+Merged main (c5f3580) first, as f534662: no conflicts, everything passed again.
+
+- **Each row:** the file's type, its name, a progress bar, "950 KB of 3.1 MB · 265 KB/s · 8s left", and one
+  button: pause, resume or try again. Above the list: "1 downloading · 265 KB/s".
+- **Pause and resume** go on from where the file stopped (WebKit's resume data, kept on disk; private
+  downloads keep it in memory only). Without it, the file starts over from its link.
+- **Only on screen.** Nothing downloads behind other apps or a locked phone, and no time is asked of
+  iOS for it (the owner's call: Apple or Google may question it). Put away, every download is paused
+  where it is; back, a note says so. The screen locks as usual.
+- **Links that run out.** If the server refuses (403, 410), or a resumed file comes back empty or short,
+  the file and its entry are removed. The reason stays at the top of Downloads until closed, and is
+  also said in a note. When iOS resumes from saved data it never shows the app the server's reply, so
+  an empty or short file after resuming counts as refused. A dropped connection that can go on becomes
+  Paused instead.
+- **More ways in.** Paste a link in the field to download it. Long-press a link on a page for
+  "Download linked file". "Clear finished" takes finished entries off the list; their files stay.
+- **A row's menu:** Open, Share, Save to Files, Show in Files, Copy download link, Download again,
+  Remove from list, Delete file (asks first).
+- **Core:** `download` takes `size` and `paused`, and keeps an entry's place and `when`. New op
+  `downloads_tidy`. The core test that compared the exact JSON now checks fields, because each entry
+  now carries `when`. That is a stated change of expected output.
+- **Words:** 23 new, in all 25 languages.
+- **Test server:** `tools/selftest/serve.py` replaces `http.server`. It adds `/slow.bin` (3 MB at about
+  256 KB/s, with Range and ETag), `/expiring.bin` (410 on any resume) and `/refused.bin` (403).
+
+## Tests
+- phone-downloads.test (new): 32 passed. It covers a download from a page, pause and resume with the
+  file's SHA-256 checked, being put away mid-download, an expiring link, a refused one, a pasted link,
+  and Clear finished.
+- All 17 earlier runs pass (groups 42, ease 34, phone 44, tabs 45, menu 57 and at the largest text,
+  settings 58 light and dark, place in English and Urdu, look ×5, speed). Core 12/12. Desktop
+  `cargo check` passes.
+
+## Not done
+- Desktop: a download manager with parallel parts, inside the app. It needs a Rust HTTP library, and
+  that is a download waiting for the owner's yes.
+- Android: taken by the Linux session; it waits for this push for the core and the words.
+- Passwords saved by default: not started.
+
 # Round 6: tab groups, themes for tabs, and easier reading (2026-12-15)
 
 - Tab groups on the iPhone, kept in the desktop's own session format (`groups`, and each tab's `group`), with the
