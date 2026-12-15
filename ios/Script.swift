@@ -41,18 +41,30 @@ final class Script {
                 case "field": app.field.becomeFirstResponder()
                 case "reload": app.reload.sendActions(for: .touchUpInside)
                 case "back": app.back.sendActions(for: .touchUpInside)
+                case "tabs": app.count.sendActions(for: .touchUpInside)
+                case "done": app.grid.done.sendActions(for: .touchUpInside)
+                case "new": app.grid.plus.sendActions(for: .touchUpInside)
+                case "regular": app.grid.regular.sendActions(for: .touchUpInside)
+                case "private": app.grid.secretly.sendActions(for: .touchUpInside)
                 default: app.stopEditing()
                 }
                 await rest(1000)
             case "type": app.field.insertText(what); await rest(300)
             case "press": _ = app.textFieldShouldReturn(app.field); await rest(300)
             case "mark": say("MARK \(what)"); await rest(4000)
-            case "kill": app.page.perform(Selector(("_killWebContentProcess"))); await rest(1000)
+            case "open", "close":   // the nth picture of the grid
+                let mine = app.tabs.filter { $0.secret == app.grid.secret }
+                if let n = Int(what), mine.indices.contains(n - 1) { cut[0] == "open" ? app.grid.onOpen(mine[n - 1]) : app.grid.onClose(mine[n - 1]) }
+                await rest(1000)
+            case "measure": await Measure.run(what, app)
+            case "many": Measure.many(Int(what) ?? 0, app)
+            case "site": _ = Core.ask("add tile", ["text": what]); app.newTab.fill()
+            case "kill": app.page?.perform(Selector(("_killWebContentProcess"))); await rest(1000)
             case "shield": app.shield(what == "on"); await rest(1000)
             case "js":
                 let parts = what.components(separatedBy: " => ")
                 await check(step) {
-                    let said = try? await self.app.page.evaluateJavaScript("String(\(parts[0]))") as? String
+                    let said = try? await self.app.page?.evaluateJavaScript("String(\(parts[0]))") as? String
                     return (said ?? "no answer", (said ?? "").contains(parts[1]))
                 }
             case "expect":
@@ -77,6 +89,15 @@ final class Script {
         case "selected": return app.field.selectedTextRange.flatMap { app.field.text(in: $0) } ?? ""
         case "heard": return app.heard.joined(separator: ",")
         case "reload": return app.reload.isHidden ? "off" : "on"
+        case "grid": return app.grid.isHidden ? "off" : "on"
+        case "secret": return app.front.secret ? "on" : "off"
+        case "tabs": return "\(app.tabs.filter { !$0.secret }.count),\(app.tabs.filter(\.secret).count)"
+        case "count": return app.count.accessibilityValue ?? ""
+        case "tiles": return app.newTab.names
+        case "place": return Measure.place(app)
+        case "live": return "\(app.tabs.filter { $0.view != nil }.count)"
+        case "title": return app.front.name
+        case "saved": return (Core.ask("tabs")["tabs"] as? [[String: Any]] ?? []).compactMap { ($0["url"] as? String).flatMap(URL.init)?.fragment ?? "-" }.joined(separator: ",")
         case "back": return app.back.isEnabled ? "on" : "off"
         case "shield": return app.filter == nil ? "none" : "ready"
         case "core": return Core.word(want)

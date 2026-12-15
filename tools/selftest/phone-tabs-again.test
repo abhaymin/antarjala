@@ -1,0 +1,16 @@
+# After phone-tabs.test, on the same app (KEEP=1): the tabs are there again, and only the one in front is loaded.
+expect shield ready
+expect tabs 2,0
+expect tiles example.com
+expect live 1
+js document.title => Proof
+tap tabs
+mark again
+close 1
+close 1
+expect tabs 1,0
+expect title New tab
+expect saved -
+tap done
+expect grid off
+mark empty

@@ -1,0 +1,31 @@
+# How long things take, and what they hold: TIME and MEMORY lines. Read them beside an earlier run's, on the same phone.
+expect shield ready
+measure memory
+tap field
+type 127.0.0.1:8765/phone.html#a
+press enter
+expect title Proof
+tap tabs
+tap new
+tap field
+type 127.0.0.1:8765/phone.html#b
+press enter
+expect title Proof
+tap tabs
+tap new
+tap field
+type 127.0.0.1:8765/phone.html#c
+press enter
+expect title Proof
+expect live 3
+measure memory
+measure switch
+measure new
+measure grid
+many 100
+measure save
+measure grid
+tap tabs
+measure scroll
+measure memory
+expect live 3
