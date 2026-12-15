@@ -50,6 +50,7 @@ class Script(private val app: MainActivity, script: String) {
                     "heard" -> app.heard.joinToString(",")
                     "reload" -> if (app.reload.isShown) "on" else "off"
                     "back" -> if (app.back.isEnabled) "on" else "off"
+                    "line" -> if (app.line.alpha > 0f) "on" else "off"
                     "shield" -> if (app.filter != null) "ready" else "none"
                     "core" -> Core.word(want)
                     else -> "no such check"

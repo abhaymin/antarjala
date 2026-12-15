@@ -33,6 +33,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
@@ -44,6 +45,7 @@ import org.wpewebkit.WPEApplication
 import org.wpewebkit.wpeview.UserContent
 import org.wpewebkit.wpeview.WPEResourceError
 import org.wpewebkit.wpeview.WPEResourceRequest
+import org.wpewebkit.wpeview.WebChromeClient
 import org.wpewebkit.wpeview.WebContext
 import org.wpewebkit.wpeview.WebView
 import org.wpewebkit.wpeview.WebViewClient
@@ -68,6 +70,7 @@ class MainActivity : Activity() {
     private lateinit var said: TextView
     private lateinit var room: ScrollView   // over the page, so it is there only while it has something to say
     private lateinit var clear: ImageButton
+    lateinit var line: ProgressBar   // across the top of the page while it loads, as on the iPhone
     private lateinit var root: LinearLayout
     lateinit var bar: LinearLayout
     private lateinit var middle: FrameLayout
@@ -140,6 +143,14 @@ class MainActivity : Activity() {
         room.visibility = View.GONE
     }
 
+    /** Shown from the start of a load to its end; it fades in and out, and moves without easing when motion is off. */
+    private fun loading(progress: Int) {
+        val on = progress in 1..99
+        if (on && line.alpha == 0f) line.setProgress(0, false)
+        line.setProgress(progress, on && android.animation.ValueAnimator.areAnimatorsEnabled())
+        line.animate().alpha(if (on) 1f else 0f).setDuration(200)
+    }
+
     private fun dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
 
     private fun build() {
@@ -159,9 +170,14 @@ class MainActivity : Activity() {
                 said.text = Core.word("The page couldn't open: {why}").replace("{why}", "\u2068${error.description}\u2069")
                 said.visibility = View.VISIBLE
                 room.visibility = View.VISIBLE
+                loading(100)
                 at(to)
             }
         }
+        page.setWebChromeClient(object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, progress: Int) = loading(progress)
+        })
+        line = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { alpha = 0f; max = 100 }
         reload = Button(this).apply {
             text = Core.word("Reload")
             isAllCaps = false
@@ -205,6 +221,7 @@ class MainActivity : Activity() {
         edge = Edge()
         middle = FrameLayout(this)
         middle.addView(page, MATCH_PARENT, MATCH_PARENT)
+        middle.addView(line, FrameLayout.LayoutParams(MATCH_PARENT, dp(3), Gravity.TOP))
         middle.addView(edge, MATCH_PARENT, MATCH_PARENT)
         val notice = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -283,6 +300,8 @@ class MainActivity : Activity() {
         resting = look { setColor(wash) }
         edited = look { setColor(ground); setStroke(dp(2), ink) }
         clear.imageTintList = ColorStateList.valueOf(ink)
+        line.progressTintList = ColorStateList.valueOf(ink)
+        line.progressBackgroundTintList = ColorStateList.valueOf(0)
         editing()
         said.setTextColor(grey(0x5c, 0xa6))
         said.textSize = 16f
