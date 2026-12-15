@@ -1,3 +1,22 @@
+# Round 5: every screen measured, and the desktop's backgrounds on the iPhone (2026-12-15)
+
+- New in Appearance, as on the desktop: the background behind a blank tab is Off, A colour (the desktop's nine),
+  A gradient or A picture; Strength 100, 70 or 40% (the plain ground laid over it, as the desktop does); and the
+  page As a card or Edge to edge. The core keeps and checks them (`wall`, `wall_strength`, `page_card`).
+- `phone-look.test` pictures every screen and writes where each word, icon and box is (`shot`), run in light,
+  dark, Urdu and the largest text. Read side by side, it found and these were fixed:
+  - icons and site letters stayed 24 points beside text four times larger; they now grow with the text (up to
+    twice) and are drawn sharp enough for it. Tiles and tab cards keep their own size;
+  - Settings titles were medium weight and notes two sizes: one type now for every setting;
+  - four choices wrapped as three and one; they now share lines evenly (two and two);
+  - in History the time sat between two lines; it is now on the title's line, and under it at the largest text;
+  - swatch names were broken mid-word at the largest text; two to a line there, names kept whole;
+  - site tiles on a dark background had no edge; a fine line now.
+- The menu's slight scale (0.96) is iOS's own for a sheet that does not fill the screen; left as it is.
+- Tests, all passed: phone 36, phone-tabs 45, phone-menu 57 (also at the largest text), phone-settings 53 (light
+  and dark), phone-place 14 (English, Urdu), phone-rtl, phone-look, phone-speed. Core 12 of 12. Speed as before:
+  switching pages 5 ms, menu 4 ms, history 8 ms, memory 28 to 34 MB.
+
 # Round 4: the menu, bookmarks, history, downloads and Settings on the iPhone (2026-12-15)
 
 Same Mac and simulator (iPhone 17 Pro, iOS 26.5). New: `ios/Menu.swift`, `Shelf.swift` (bookmarks, history,

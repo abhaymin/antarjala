@@ -54,6 +54,8 @@ final class Script {
             case "type": app.field.insertText(what); await rest(300)
             case "press": _ = app.textFieldShouldReturn(app.field); await rest(300)
             case "mark": say("MARK \(what)"); await rest(4000)
+            // A picture, and where everything on it is.
+            case "shot": say("MARK \(what)"); await rest(1500); say(Measure.layout(what, presented)); await rest(2500)
             case "open", "close":   // the nth picture of the grid
                 let mine = app.tabs.filter { $0.secret == app.grid.secret }
                 if let n = Int(what), mine.indices.contains(n - 1) { cut[0] == "open" ? app.grid.onOpen(mine[n - 1]) : app.grid.onClose(mine[n - 1]) }
@@ -91,6 +93,10 @@ final class Script {
             case "picture": Settings(app).hang(UIGraphicsImageRenderer(size: CGSize(width: 900, height: 1600)).jpegData(withCompressionQuality: 0.8) { at in
                 for i in 0..<40 { UIColor(hue: 0.55 + CGFloat(i) / 200, saturation: 0.5, brightness: what == "dark" ? 0.3 : 0.95, alpha: 1).setFill(); at.fill(CGRect(x: 0, y: i * 40, width: 900, height: 40)) }
             }); await rest(500)
+            case "end":   // the screen in front scrolled to its end
+                func first(_ v: UIView) -> UIScrollView? { (v as? UIScrollView).flatMap { $0 is UITextView ? nil : $0 } ?? v.subviews.lazy.compactMap(first).first }
+                if let scroll = first(front.view) { scroll.setContentOffset(CGPoint(x: 0, y: max(-scroll.adjustedContentInset.top, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)), animated: false) }
+                await rest(500)
             case "speak": Speech.choose(what == "-" ? nil : what); app.speak(); Settings.shown?.reopen(); await rest(600); await rest(500)
             case "past": Measure.past(Int(what) ?? 0)
             case "shield": app.shield(what == "on"); await rest(1000)
@@ -111,6 +117,12 @@ final class Script {
             }
         }
         say("DONE \(passed) passed, \(failed) failed")
+    }
+
+    private var presented: UIView {
+        var at: UIViewController = app
+        while let over = at.presentedViewController, !over.isBeingDismissed { at = over }
+        return at.view
     }
 
     private var front: UIViewController {
@@ -168,6 +180,16 @@ final class Script {
         case "back": return app.back.isEnabled ? "on" : "off"
         case "shield": return app.filter == nil ? "none" : "ready"
         case "core": return Core.word(want)
+        // `expect pref wall colour`: what is kept for the setting named first.
+        case "pref":
+            let name = want.split(separator: " ").first.map(String.init) ?? ""
+            let value = app.prefs[name].map { v -> String in
+                if let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
+                return "\(v)"
+            } ?? "-"
+            return "\(name) \(value)"
+        case "page": return app.card.layer.cornerRadius > 0 && app.card.line == nil ? "card" : app.card.layer.cornerRadius == 0 && app.card.line == 0 ? "edge" : "between"
+        case "wall": let has = app.newTab.wearing; return has.hasPrefix(want) ? want : has
         default: return "no such check"
         }
     }

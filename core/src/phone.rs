@@ -35,7 +35,8 @@ fn answer(request: &str) -> Result<Value, String> {
             let engines: Vec<Value> = address::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1 })).collect();
             let keywords: Vec<Value> = s.keywords.iter().map(|k| json!({ "keyword": k.keyword, "template": k.template, "site": address::keyword_name(&k.template) })).collect();
             json!({ "engine": s.engine, "custom_engine": s.custom_engine, "theme": s.theme, "dusk": s.dusk, "shield": s.shield, "shield_paused": s.shield_paused,
-                "dusk_off": s.dusk_off, "wall": s.wall, "wall_value": s.wall_value, "bar": s.bar, "engines": engines, "keywords": keywords })
+                "dusk_off": s.dusk_off, "wall": s.wall, "wall_value": s.wall_value,
+                "wall_strength": (s.wall_strength as f64 * 100.).round() / 100., "page_card": s.page_card, "bar": s.bar, "engines": engines, "keywords": keywords })
         }
         "set" => {
             let name = arg("name")?;
@@ -47,7 +48,10 @@ fn answer(request: &str) -> Result<Value, String> {
                 "bar" => s.bar = one_of(&["bottom", "top"])?,
                 "dusk" => s.dusk = yes()?,
                 "shield" => s.shield = yes()?,
-                "wall" => s.wall = one_of(&["gradient", "picture"])?,
+                "wall" => s.wall = one_of(&["none", "colour", "gradient", "picture"])?,
+                // The desktop's three: 100, 70 and 40 percent.
+                "wall_strength" => s.wall_strength = r["value"].as_f64().filter(|v| (0.0..=1.0).contains(v)).ok_or("not from 0 to 1")? as f32,
+                "page_card" => s.page_card = yes()?,
                 "wall_value" => s.wall_value = arg("value")?.into(),
                 "engine" => s.engine = one_of(&address::ENGINES.map(|e| e.0))?,
                 // Taken only as the desktop would use it: an address with the words in it.
@@ -389,9 +393,14 @@ mod tests {
         assert_eq!(ask(json!({"op":"settings"}))["wall_value"], "wheat");
         assert_eq!(ask(json!({"op":"set","name":"theme","value":"dark"})), json!({"ok":true}));
         assert_eq!(ask(json!({"op":"settings"}))["theme"], "dark");
-        for (name, value) in [("theme", json!("pink")), ("dusk", json!("yes")), ("password_app", json!("/bin/sh")), ("engine", json!("custom"))] {
+        for (name, value) in [("theme", json!("pink")), ("dusk", json!("yes")), ("password_app", json!("/bin/sh")), ("engine", json!("custom")), ("wall", json!("sky")), ("wall_strength", json!(1.5)), ("page_card", json!(1))] {
             assert!(ask(json!({"op":"set","name":name,"value":value}))["error"].is_string(), "{name}");
         }
+        for (name, value) in [("wall", json!("colour")), ("wall_value", json!("#FEF2DC")), ("wall_strength", json!(0.4)), ("page_card", json!(false))] {
+            assert_eq!(ask(json!({"op":"set","name":name,"value":value})), json!({"ok":true}), "{name}");
+        }
+        let now = ask(json!({"op":"settings"}));
+        assert_eq!((&now["wall"], now["wall_strength"].as_f64(), &now["page_card"]), (&json!("colour"), Some(0.4), &json!(false)));
         assert!(ask(json!({"op":"set","name":"custom_engine","value":"https://%s.org/"}))["no"].is_string());
         ask(json!({"op":"set","name":"custom_engine","value":"find.example/?q={searchTerms}"}));
         assert_eq!(ask(json!({"op":"go","text":"two words"}))["url"], "https://find.example/?q=two%20words");

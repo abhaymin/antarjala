@@ -585,6 +585,10 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         NSLayoutConstraint.deactivate(top ? low : up)
         NSLayoutConstraint.activate(top ? up : low)
         card.layer.maskedCorners = top ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        // As a card: round where it meets the bar, with its fine line. Edge to edge: neither.
+        let asCard = prefs["page_card"] as? Bool ?? true
+        card.layer.cornerRadius = asCard ? Look.corner : 0
+        card.line = asCard ? nil : 0
         newTab.top = top
         grid.top = top
         offers.top = top
@@ -686,7 +690,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         guard let window = home else { return }
         switch name {
         case "theme": wear(window); lit(window)
-        case "dusk", "wall", "wall_value": lit(window)
+        case "dusk", "wall", "wall_value", "wall_strength": lit(window)
+        case "page_card": place()
         case "bar": shrink(false, moving: false); place(); if front.url != nil, front.view == nil, front.lost == nil { start(front) }; render()
         case "shield": block(Core.ask("page")["shield"] as? String ?? "") { [weak self] in self?.page?.reload() }
         default: break

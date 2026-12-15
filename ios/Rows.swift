@@ -33,7 +33,8 @@ final class Row: UIControl {
     private let name = UILabel(), note = UILabel()
     var resting: UIColor = .clear { didSet { backgroundColor = resting } }
 
-    init(_ lead: UIView?, _ title: String, note said: String? = nil, _ end: End = .none, destructive: Bool = false, lines: Int = 0, _ act: @escaping () -> Void) {
+    /// `setting`: on a card of Settings, where a note is read as the notes of the choices beside it are.
+    init(_ lead: UIView?, _ title: String, note said: String? = nil, _ end: End = .none, destructive: Bool = false, lines: Int = 0, setting: Bool = false, _ act: @escaping () -> Void) {
         self.title = title
         super.init(frame: .zero)
         let words = UIStackView(arrangedSubviews: [name]), line = UIStackView()
@@ -45,7 +46,7 @@ final class Row: UIControl {
         for label in [name, note] { label.adjustsFontForContentSizeCategory = true; label.numberOfLines = lines }
         if let said {
             note.text = said
-            note.font = .preferredFont(forTextStyle: .footnote)
+            note.font = .preferredFont(forTextStyle: setting ? .subheadline : .footnote)
             note.textColor = Look.quiet
             words.addArrangedSubview(note)
         }
@@ -95,14 +96,20 @@ final class Row: UIControl {
     required init?(coder: NSCoder) { fatalError() }
 
     static func image(_ image: UIImage, _ colour: UIColor) -> UIImageView {
-        let view = UIImageView(image: image)
+        let view = UIImageView(image: image), grown = Look.grown
         view.tintColor = colour
+        if grown > 1 {
+            view.contentMode = .scaleAspectFit
+            view.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([view.widthAnchor.constraint(equalToConstant: (image.size.width * grown).rounded()),
+                                         view.heightAnchor.constraint(equalToConstant: (image.size.height * grown).rounded())])
+        }
         view.setContentHuggingPriority(.required, for: .horizontal)
         view.setContentCompressionResistancePriority(.required, for: .horizontal)
         return view
     }
-    convenience init(_ icon: UIImage, _ title: String, note: String? = nil, _ end: End = .none, _ act: @escaping () -> Void) {
-        self.init(Self.image(icon, Look.ink), title, note: note, end, act)
+    convenience init(_ icon: UIImage, _ title: String, note: String? = nil, _ end: End = .none, setting: Bool = false, _ act: @escaping () -> Void) {
+        self.init(Self.image(icon, Look.ink), title, note: note, end, setting: setting, act)
     }
 
     override var isHighlighted: Bool { didSet { backgroundColor = isHighlighted ? Look.wash : resting } }

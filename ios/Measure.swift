@@ -60,6 +60,37 @@ enum Measure {
         return bad.isEmpty ? "ok" : bad.joined(separator: "; ")
     }
 
+    /// Every leaf that shows, in points on the screen: what it is, its words, where.
+    static func layout(_ name: String, _ root: UIView) -> String {
+        guard let window = root.window else { return "LAYOUT \(name) no window" }
+        window.layoutIfNeeded()
+        var out: [String] = []
+        func look(_ view: UIView, _ clip: CGRect) {
+            guard !view.isHidden, view.alpha > 0.01 else { return }
+            let f = view.convert(view.bounds, to: window)
+            let inside = view.clipsToBounds ? clip.intersection(f) : clip
+            guard f.intersects(clip) || !view.clipsToBounds else { return }
+            let kind: String? = view is UILabel ? "text" : view is UIImageView ? "image" : view is UITextField ? "field" : view is Switch ? "switch" : nil
+            let words = (view as? UILabel)?.text ?? (view as? UITextField).map { $0.text?.isEmpty == false ? $0.text! : $0.placeholder ?? "" } ?? view.accessibilityLabel ?? ""
+            if let kind, f.width > 0, f.height > 0, f.intersects(window.bounds) {
+                out.append(String(format: "%@ %.2f %.2f %.2f %.2f %@", kind, f.minX, f.minY, f.width, f.height, words.replacingOccurrences(of: "\n", with: " ")))
+            }
+            if view.layer.cornerRadius > 0 || view.layer.borderWidth > 0, f.width > 30, !(view is UILabel) {
+                out.append(String(format: "box %.2f %.2f %.2f %.2f r%.1f %@", f.minX, f.minY, f.width, f.height, view.layer.cornerRadius, String(describing: type(of: view))))
+            }
+            if view is UILabel || view is UITextField || view is Switch { return }
+            view.subviews.forEach { look($0, inside) }
+        }
+        look(window, window.bounds)
+        // Anything drawn larger or smaller than itself is drawn between pixels.
+        var up: UIView? = root
+        while let v = up {
+            if !v.transform.isIdentity || !CATransform3DIsIdentity(v.layer.transform) { out.append("scaled \(type(of: v)) \(v.transform) \(v.layer.transform.m11)") }
+            up = v.superview
+        }
+        return "LAYOUT \(name)\n" + out.joined(separator: "\n") + "\nEND"
+    }
+
     /// So many pages in the history, over the last months.
     static func past(_ n: Int) {
         for i in 0..<n { _ = Core.ask("visit", ["url": "https://site\(i % 400).example/page/\(i)", "title": "Page \(i) about tea and bread"]) }

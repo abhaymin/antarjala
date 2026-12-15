@@ -278,7 +278,7 @@ final class Grid: UIView, UICollectionViewDelegate {
 
     /// One tab: its letter, title and ×, over the top of its page.
     private final class Picture: UICollectionViewCell, UIGestureRecognizerDelegate {
-        private let card = Card(line: Look.line), badge = Badge(), name = UILabel(), shut = UIButton(type: .system)
+        private let card = Card(line: Look.line), badge = Badge(grows: false), name = UILabel(), shut = UIButton(type: .system)
         private let body = UIView(), image = UIImageView(), words = UILabel()
         private var onClose: () -> Void = {}
         private weak var tab: Tab?

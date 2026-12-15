@@ -307,7 +307,13 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
             note.lineBreakMode = .byTruncatingMiddle
             time.setContentCompressionResistancePriority(.required, for: .horizontal)
             time.setContentHuggingPriority(.required, for: .horizontal)
-            let words = UIStackView(arrangedSubviews: [name, note]), line = UIStackView(arrangedSubviews: [badge, file, words, time])
+            // The time stands on the title's line, its letters on the same base.
+            let head = UIStackView(arrangedSubviews: [name, time])
+            head.spacing = 8
+            head.alignment = .firstBaseline
+            // With the largest words there is no room beside the title: the time goes under it.
+            if UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory { head.axis = .vertical; head.alignment = .leading; head.spacing = 2 }
+            let words = UIStackView(arrangedSubviews: [head, note]), line = UIStackView(arrangedSubviews: [badge, file, words])
             words.axis = .vertical
             words.spacing = 2
             line.spacing = 16

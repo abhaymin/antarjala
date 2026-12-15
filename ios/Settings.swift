@@ -31,7 +31,20 @@ enum Wall {
         ("lagoon", { Core.word("Lagoon") }, 0xd5e3e3, 0x7799a5, false), ("tide", { Core.word("Tide") }, 0x82c0cc, 0x16697a, true),
         ("seaweed", { Core.word("Seaweed") }, 0x254a50, 0x0e1f22, true), ("noir", { Core.word("Noir") }, 0x1e1e1e, 0x0b0b0b, true),
     ]
+    /// The desktop's one-press colours (src/view.rs, SWATCHES).
+    static let swatches: [(value: String, name: () -> String)] = [
+        ("#D5E3E3", { Core.word("Silver lake") }), ("#7799A5", { Core.word("Lagoon") }), ("#254A50", { Core.word("Seaweed") }),
+        ("#FEF2DC", { Core.word("Wheat") }), ("#FEDAB8", { Core.word("Melon") }), ("#FFF8EE", { Core.word("Cream") }),
+        ("#EDE7E3", { Core.word("Stone") }), ("#FFA62B", { Core.word("Amber") }), ("#131313", { Core.word("Noir") }),
+    ]
     static let file = "wall.jpg"
+
+    static func hex(_ text: String) -> UInt32? {
+        let digits = text.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        return digits.count == 6 ? UInt32(digits, radix: 16) : nil
+    }
+
+    static func light(_ c: UInt32) -> Double { (0.2126 * Double(c >> 16) + 0.7152 * Double(c >> 8 & 255) + 0.0722 * Double(c & 255)) / 255 }
 
     static func colour(_ c: UInt32, dim: CGFloat = 1) -> UIColor {
         UIColor(red: CGFloat(c >> 16) / 255 * dim, green: CGFloat(c >> 8 & 255) / 255 * dim, blue: CGFloat(c & 255) / 255 * dim, alpha: 1)
@@ -120,7 +133,7 @@ final class Sheet: Page {
     static func block(_ title: String, _ said: String? = nil, _ body: UIView? = nil) -> UIView {
         let name = UILabel(), note = UILabel(), stack = UIStackView(arrangedSubviews: [name])
         name.text = title
-        name.font = Look.font(17, .medium)
+        name.font = .preferredFont(forTextStyle: .body)
         name.textColor = Look.ink
         note.text = said
         note.font = .preferredFont(forTextStyle: .subheadline)
@@ -136,14 +149,9 @@ final class Sheet: Page {
         return stack
     }
 
-    /// A few choices side by side, or one under the other when the words are large.
+    /// A few choices side by side, going on to a new line when the next does not fit.
     static func choices(_ all: [(String, String)], _ now: String, _ then: @escaping (String) -> Void) -> UIView {
-        let line = UIStackView()
-        line.spacing = 8
-        let big = UIScreen.main.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        line.axis = big ? .vertical : .horizontal
-        line.alignment = big ? .fill : .center
-        for (id, word) in all {
+        Flow(all.map { id, word in
             let on = id == now, button = UIButton(type: .custom)
             var look = UIButton.Configuration.filled()
             look.title = word
@@ -151,16 +159,70 @@ final class Sheet: Page {
             look.baseForegroundColor = on ? Look.ground : Look.ink
             look.background.cornerRadius = 8
             look.cornerStyle = .fixed
-            look.contentInsets = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
+            look.contentInsets = .init(top: 10, leading: 16, bottom: 10, trailing: 16)
+            look.titleLineBreakMode = .byWordWrapping
             look.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { was in var now = was; now.font = .preferredFont(forTextStyle: .subheadline); return now }
             button.configuration = look
             button.accessibilityTraits = on ? [.button, .selected] : .button
             button.addAction(UIAction { _ in then(id) }, for: .touchUpInside)
-            NSLayoutConstraint.activate([button.heightAnchor.constraint(greaterThanOrEqualToConstant: Look.touch), button.widthAnchor.constraint(greaterThanOrEqualToConstant: 64)])
-            line.addArrangedSubview(button)
+            return button
+        })
+    }
+}
+
+/// Its parts in lines, as words are: each as wide as it needs, the next line when the room runs out.
+final class Flow: UIView {
+    private let parts: [UIView]
+    private let gap: CGFloat = 8
+    private var high: CGFloat = 0
+
+    init(_ parts: [UIView]) {
+        self.parts = parts
+        super.init(frame: .zero)
+        parts.forEach(addSubview)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// On one line when they fit, each as wide as its words. Otherwise in equal columns, as many as the widest
+    /// allows, so that the lines stand under each other instead of ending raggedly.
+    private func place(_ width: CGFloat, _ put: Bool) -> CGFloat {
+        guard width > 0, !parts.isEmpty else { return 0 }
+        let right = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let wide = parts.map { min(width, max(64, ceil($0.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .fittingSizeLevel, verticalFittingPriority: .fittingSizeLevel).width))) }
+        let one = wide.reduce(0, +) + gap * CGFloat(parts.count - 1) <= width
+        // As few lines as the widest allows, with the choices shared evenly among them: four make two and two, not three and one.
+        let most = one ? parts.count : max(1, min(parts.count, Int((width + gap) / (wide.max()! + gap))))
+        let lines = (parts.count + most - 1) / most, columns = (parts.count + lines - 1) / lines
+        let column = (width - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        var y: CGFloat = 0, x: CGFloat = 0
+        for start in stride(from: 0, to: parts.count, by: columns) {
+            let line = Array(start..<min(parts.count, start + columns))
+            let sizes = line.map { i -> CGSize in
+                let w = one ? wide[i] : floor(column)
+                return CGSize(width: w, height: max(Look.touch, ceil(parts[i].systemLayoutSizeFitting(CGSize(width: w, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height)))
+            }
+            let tall = sizes.map(\.height).max() ?? Look.touch
+            x = 0
+            for (i, size) in zip(line, sizes) {
+                if put { parts[i].frame = CGRect(x: right ? width - x - size.width : x, y: y, width: size.width, height: tall) }
+                x += (one ? size.width : column) + gap
+            }
+            y += tall + gap
         }
-        if !big { line.addArrangedSubview(UIView()) }
-        return line
+        return y - gap
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let now = place(bounds.width, true)
+        if abs(now - high) > 0.5 { high = now; invalidateIntrinsicContentSize() }
+    }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: high > 0 ? high : Look.touch) }
+
+    override func traitCollectionDidChange(_ before: UITraitCollection?) {
+        super.traitCollectionDidChange(before)
+        setNeedsLayout()
     }
 }
 
@@ -189,7 +251,11 @@ private final class Swatch: UIControl {
         name.adjustsFontForContentSizeCategory = true
         name.textColor = Look.ink
         name.textAlignment = .center
-        name.numberOfLines = 0
+        // Words are kept whole: a name too wide for its line is drawn a little smaller instead of being broken.
+        name.numberOfLines = word.contains(" ") ? 2 : 1
+        name.lineBreakStrategy = []
+        name.adjustsFontSizeToFitWidth = true
+        name.minimumScaleFactor = 0.6
         for part in [box, name] { part.translatesAutoresizingMaskIntoConstraints = false; addSubview(part) }
         NSLayoutConstraint.activate([
             box.topAnchor.constraint(equalTo: topAnchor, constant: 4), box.heightAnchor.constraint(equalToConstant: 56),
@@ -274,24 +340,45 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
 
     private func looks() -> Sheet {
         let sheet = Sheet({ Core.word("Appearance") }, behind: behind) { [self] sheet in
-            let now = app.prefs
-            let wall = now["wall"] as? String == "picture" ? "picture" : now["wall_value"] as? String ?? "wheat"
-            var swatches = Wall.all.map { one in
-                Swatch(one.name(), [Wall.colour(one.top), Wall.colour(one.end)], nil, on: wall == one.id) { [weak sheet] in
-                    self.app.set("wall", "gradient")
-                    self.set("wall_value", one.id, sheet)
+            let now = app.prefs, kind = now["wall"] as? String ?? "gradient", value = now["wall_value"] as? String ?? ""
+            let strength = now["wall_strength"] as? Double ?? 1
+            // Choosing a kind shows its first choice at once; a picture is asked for when there is none yet.
+            let choose = { [weak sheet] (to: String) in
+                guard to != kind else { return }
+                switch to {
+                case "colour": self.app.set("wall_value", Wall.swatches[3].value)
+                case "gradient": self.app.set("wall_value", Wall.all[0].id)
+                case "picture":
+                    guard FileManager.default.fileExists(atPath: Core.dir.appendingPathComponent(Wall.file).path) else { return self.pick() }
+                    self.app.set("wall_value", Wall.file)
+                default: break
                 }
+                self.set("wall", to, sheet)
             }
-            swatches.append(Swatch(Core.word("A picture"), [], wall == "picture" ? app.newTab.picture : nil, on: wall == "picture") { self.pick() })
-            let grid = UIStackView()
-            grid.axis = .vertical
-            grid.spacing = 8
-            for from in stride(from: 0, to: swatches.count, by: 3) {
-                let line = UIStackView(arrangedSubviews: (from..<from + 3).map { $0 < swatches.count ? swatches[$0] : UIView() })
-                line.distribution = .fillEqually
-                line.spacing = 8
-                line.alignment = .fill
-                grid.addArrangedSubview(line)
+            var swatches: [UIView] = []
+            switch kind {
+            case "gradient":
+                swatches = Wall.all.map { one in
+                    Swatch(one.name(), [Wall.colour(one.top), Wall.colour(one.end)], nil, on: value == one.id) { [weak sheet] in self.set("wall_value", one.id, sheet) }
+                }
+            case "colour":
+                swatches = Wall.swatches.map { one in
+                    let c = Wall.colour(Wall.hex(one.value) ?? 0)
+                    return Swatch(one.name(), [c, c], nil, on: value.uppercased() == one.value) { [weak sheet] in self.set("wall_value", one.value, sheet) }
+                }
+            case "picture":
+                swatches = [Swatch(Core.word("A picture"), [], app.newTab.picture, on: true) { self.pick() }]
+            default: break
+            }
+            var background: [UIView] = [Sheet.block(Core.word("Behind a blank tab"), Core.word("Pastel, noir, or a picture of your own"),
+                Sheet.choices([("none", Core.word("Off")), ("colour", Core.word("A colour")), ("gradient", Core.word("A gradient")), ("picture", Core.word("A picture"))], kind, choose))]
+            if !swatches.isEmpty { background[0] = Sheet.block(Core.word("Behind a blank tab"), Core.word("Pastel, noir, or a picture of your own"), Self.stack([
+                Sheet.choices([("none", Core.word("Off")), ("colour", Core.word("A colour")), ("gradient", Core.word("A gradient")), ("picture", Core.word("A picture"))], kind, choose),
+                Self.grid(swatches)])) }
+            if kind != "none" {
+                let at = strength >= 0.85 ? "1" : strength >= 0.55 ? "0.7" : "0.4"
+                background.append(Sheet.block(Core.word("Strength"), Core.word("How strongly the background shows"),
+                    Sheet.choices([("1", Self.percent(1)), ("0.7", Self.percent(0.7)), ("0.4", Self.percent(0.4))], at) { [weak sheet] in self.set("wall_strength", Double($0) ?? 1, sheet) }))
             }
             return [
                 Sheet.card([
@@ -299,18 +386,48 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                                 Sheet.choices([("system", Core.word("System")), ("light", Core.word("Light")), ("dark", Core.word("Dark"))], now["theme"] as? String ?? "system") { [weak sheet] in self.set("theme", $0, sheet) }),
                     toggle(Core.word("Darken pages that stay light"), Core.word("In dark mode, pages with no dark look of their own are darkened"), "dusk", sheet),
                 ]),
-                Sheet.card([Sheet.block(Core.word("Address bar"), Core.word("Where the bar sits"),
-                                        Sheet.choices([("bottom", Core.word("Bottom")), ("top", Core.word("Top"))], now["bar"] as? String ?? "bottom") { [weak sheet] in self.set("bar", $0, sheet) })]),
-                Sheet.card([Sheet.block(Core.word("Behind a blank tab"), Core.word("Pastel, noir, or a picture of your own"), grid)]),
+                Sheet.card([
+                    Sheet.block(Core.word("Address bar"), Core.word("Where the bar sits"),
+                                Sheet.choices([("bottom", Core.word("Bottom")), ("top", Core.word("Top"))], now["bar"] as? String ?? "bottom") { [weak sheet] in self.set("bar", $0, sheet) }),
+                    Sheet.block(Core.word("The page"), Core.word("As a card leaves a little room around the page, with rounded corners"),
+                                Sheet.choices([("card", Core.word("As a card")), ("edge", Core.word("Edge to edge"))], now["page_card"] as? Bool == false ? "edge" : "card") { [weak sheet] in self.set("page_card", $0 == "card", sheet) }),
+                ]),
+                Sheet.card(background),
             ]
         }
         appearance = sheet
         return sheet
     }
 
+    private static func percent(_ v: Double) -> String { v.formatted(.percent.precision(.fractionLength(0)).locale(Locale(identifier: Speech.now))) }
+
+    private static func stack(_ parts: [UIView]) -> UIView {
+        let all = UIStackView(arrangedSubviews: parts)
+        all.axis = .vertical
+        all.spacing = 16
+        return all
+    }
+
+    /// Three to a line (two with the largest words), all the same width; the last line keeps the grid's columns.
+    private static func grid(_ swatches: [UIView]) -> UIView {
+        let grid = UIStackView()
+        grid.axis = .vertical
+        grid.spacing = 8
+        // Two to a line when the words are at their largest, so that no name is broken.
+        let across = UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory ? 2 : 3
+        for from in stride(from: 0, to: swatches.count, by: across) {
+            let line = UIStackView(arrangedSubviews: (from..<from + across).map { $0 < swatches.count ? swatches[$0] : UIView() })
+            line.distribution = .fillEqually
+            line.spacing = 8
+            line.alignment = .top
+            grid.addArrangedSubview(line)
+        }
+        return grid
+    }
+
     private func toggle(_ title: String, _ said: String?, _ name: String, _ sheet: Sheet) -> Row {
         let on = app.prefs[name] as? Bool ?? false
-        return Row(nil, title, note: said, .on(on)) { [weak sheet] in self.set(name, !on, sheet) }
+        return Row(nil, title, note: said, .on(on), setting: true) { [weak sheet] in self.set(name, !on, sheet) }
     }
 
     /// The system's own picker: the app is given the picture chosen, and nothing else.
@@ -373,10 +490,10 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
             var rows: [UIView] = (now["engines"] as? [[String: String]] ?? []).map { one in
                 Row(nil, one["name"] ?? "", .check(one["id"] == engine)) { [weak sheet] in self.set("engine", one["id"] ?? "google", sheet) }
             }
-            rows.append(Row(nil, Core.word("Custom"), note: engine == "custom" ? custom : nil, .check(engine == "custom")) { [weak sheet] in self.ownEngine(custom, sheet) })
+            rows.append(Row(nil, Core.word("Custom"), note: engine == "custom" ? custom : nil, .check(engine == "custom"), setting: true) { [weak sheet] in self.ownEngine(custom, sheet) })
             let words: [UIView] = (now["keywords"] as? [[String: String]] ?? []).map { one in
                 let word = one["keyword"] ?? ""
-                return Row(nil, word, note: one["site"], .mark(Look.close)) { [weak sheet] in
+                return Row(nil, word, note: one["site"], .mark(Look.close), setting: true) { [weak sheet] in
                     sheet?.ask("\(word) · \(one["site"] ?? "")", yes: Core.word("Remove"), destructive: true) { _ in
                         _ = Core.ask("remove keyword", ["keyword": word])
                         self.app.settled(nil)
@@ -421,7 +538,7 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                     Row(Look.history, Core.word("Clear History")) { [weak sheet] in
                         sheet?.ask(Core.word("Clear History"), yes: Core.word("Delete"), destructive: true) { _ in self.app.forget(["from": 0]) { self.say(Core.word("History cleared"), sheet) } }
                     },
-                    Row(Look.globe, Core.word("Cookies and site data"), note: Core.word("Clearing signs you out of sites")) { [weak sheet] in
+                    Row(Look.globe, Core.word("Cookies and site data"), note: Core.word("Clearing signs you out of sites"), setting: true) { [weak sheet] in
                         sheet?.ask(Core.word("Cookies and site data"), Core.word("Clearing signs you out of sites"), yes: Core.word("Clear data"), destructive: true) { _ in
                             self.app.clearData { self.say(Core.word("Cookies and site data cleared"), sheet) }
                         }

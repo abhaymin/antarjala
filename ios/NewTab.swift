@@ -13,6 +13,8 @@ final class NewTab: UIView, UICollectionViewDelegate {
     private(set) var dark = false
     private(set) var picture: UIImage?
     private var worn = ""
+    /// What the background is now, in words, for the tests: its kind, value, strength, and how much of it is veiled.
+    var wearing: String { worn.split(separator: " ").prefix(3).joined(separator: " ") + " veil \(veil.isHidden ? 0 : Int(((veil.backgroundColor?.cgColor.alpha ?? 0) * 100).rounded()))" }
     private var low: [NSLayoutConstraint] = [], up: [NSLayoutConstraint] = []
     var top = false { didSet { NSLayoutConstraint.deactivate(top ? low : up); NSLayoutConstraint.activate(top ? up : low) } }
     private var sites: [(url: String, title: String)] = []
@@ -94,25 +96,44 @@ final class NewTab: UIView, UICollectionViewDelegate {
         fill()
     }
 
-    /// The background chosen: as it is by day, and by night a pastel only as a tint. A private tab has the night's noir.
+    /// The background chosen, as the desktop draws it: none, a colour, a gradient or a picture, under a veil of the
+    /// plain ground as strong as the strength leaves it. By night a light colour is only a tint. A private tab has noir.
     func dress(_ prefs: [String: Any], night: Bool) {
-        let own = prefs["wall"] as? String == "picture", value = prefs["wall_value"] as? String ?? ""
-        let what = "\(own) \(value) \(night) \(secret)"
-        let stamp = own ? (try? FileManager.default.attributesOfItem(atPath: Core.dir.appendingPathComponent(Wall.file).path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0 : 0
-        guard what + "\(stamp)" != worn else { return }
-        worn = what + "\(stamp)"
-        let one = secret ? Wall.all.last! : Wall.all.first { $0.id == value } ?? Wall.all[0]
-        picture = own && !secret ? UIImage(contentsOfFile: Core.dir.appendingPathComponent(Wall.file).path)?.preparingForDisplay() : nil
-        dark = night || secret || (picture.map(Self.isDark) ?? one.dark)
+        let kind = secret ? "gradient" : prefs["wall"] as? String ?? "gradient", value = secret ? "noir" : prefs["wall_value"] as? String ?? ""
+        let strength = secret ? 1 : CGFloat(prefs["wall_strength"] as? Double ?? 1)
+        let stamp = kind == "picture" ? (try? FileManager.default.attributesOfItem(atPath: Core.dir.appendingPathComponent(Wall.file).path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0 : 0
+        let what = "\(kind) \(value) \(strength) \(night) \(secret) \(stamp)"
+        guard what != worn else { return }
+        worn = what
+        let ground: UInt32 = night ? 0x1c1c1c : 0xffffff
+        var top = ground, end = ground, light = Wall.light(ground)
+        picture = nil
+        switch kind {
+        case "colour":
+            let c = Wall.hex(value) ?? ground
+            (top, end, light) = (c, c, Wall.light(c))
+        case "gradient":
+            let one = Wall.all.first { $0.id == value } ?? Wall.all[0]
+            (top, end, light) = (one.top, one.end, one.dark ? 0.2 : 0.8)
+        case "picture":
+            picture = UIImage(contentsOfFile: Core.dir.appendingPathComponent(Wall.file).path)?.preparingForDisplay()
+            light = picture.map { Self.isDark($0) ? 0.2 : 0.8 } ?? light
+        default: break
+        }
+        let dim: CGFloat = night && light >= 0.5 && kind != "none" ? 0.16 : 1
+        if dim < 1 { light *= 0.16 }
+        light = light * strength + Wall.light(ground) * (1 - strength)
+        dark = secret || light < 0.5
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let dim: CGFloat = night && !one.dark ? 0.16 : 1
-        wall.colors = [Wall.colour(one.top, dim: dim).cgColor, Wall.colour(one.end, dim: dim).cgColor]
+        wall.colors = [Wall.colour(top, dim: dim).cgColor, Wall.colour(end, dim: dim).cgColor]
         CATransaction.commit()
         photo.image = picture
         photo.isHidden = picture == nil
-        veil.isHidden = picture == nil
-        veil.backgroundColor = UIColor(white: dark ? 0 : 1, alpha: night ? 0.5 : 0.25)   // the sites' names are read on it
+        // Over a picture, a little of the ground so that the sites' names are read; and what the strength leaves.
+        let over = picture == nil ? 1 - strength : 1 - strength * (night ? 0.5 : 0.75)
+        veil.isHidden = over < 0.01
+        veil.backgroundColor = picture == nil ? Wall.colour(ground).withAlphaComponent(over) : UIColor(white: dark ? 0 : 1, alpha: over)
     }
 
     private static func isDark(_ image: UIImage) -> Bool {
@@ -173,11 +194,11 @@ final class NewTab: UIView, UICollectionViewDelegate {
     }
 
     private final class Tile: UICollectionViewCell {
-        private let box = UIView(), badge = Badge(), name = UILabel(), plus = UIImageView(image: Look.plus)
+        private let box = Card(line: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.1) : .clear }), badge = Badge(grows: false), name = UILabel(), plus = UIImageView(image: Look.plus)
 
         override init(frame: CGRect) {
             super.init(frame: frame)
-            box.backgroundColor = Look.grey(0xff, 0x26)
+            box.backgroundColor = Look.grey(0xff, 0x2d)
             box.layer.cornerRadius = Look.corner
             name.font = Look.font(13, .regular, .footnote)
             name.adjustsFontForContentSizeCategory = true

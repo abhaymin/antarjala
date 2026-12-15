@@ -12,6 +12,7 @@ while IFS= read -r line; do
   line=${line%$'\r'}
   case "$line" in
     PASS*|FAIL*|TIME*|MEMORY*|PLACE*) echo "$line" | tee -a "$R/report.txt";;
+    LAYOUT*) N=${line#LAYOUT }; while IFS= read -r l; do l=${l%$'\r'}; [ "$l" = END ] && break; echo "$l" >> "$R/$N.layout"; done;;
     MARK*) sleep 1; xcrun simctl io booted screenshot "$R/${line#MARK }.png" >/dev/null 2>&1;;
     DONE*) echo "$line" | tee -a "$R/report.txt"; break;;
   esac

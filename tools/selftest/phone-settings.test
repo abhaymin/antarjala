@@ -44,6 +44,34 @@ tap menu
 choose Settings
 choose Appearance
 choose Top
+expect room ok
+# The desktop's backgrounds: none, a colour, a gradient, a picture; how strongly it shows; the page as a card or not.
+choose Off
+expect pref wall none
+expect wall none
+choose A colour
+expect pref wall colour
+expect pref wall_value #FEF2DC
+choose Stone
+expect pref wall_value #EDE7E3
+expect wall colour #EDE7E3 1.0
+choose 40%
+expect pref wall_strength 0.4
+expect wall colour #EDE7E3 0.4 veil 60
+expect room ok
+mark appearance-stone-40
+choose 100%
+choose A gradient
+expect pref wall gradient
+expect pref wall_value wheat
+expect wall gradient wheat 1.0 veil 0
+choose Edge to edge
+expect pref page_card false
+expect page edge
+expect room ok
+mark appearance-edge
+choose As a card
+expect page card
 choose Back
 choose Back
 expect place ok

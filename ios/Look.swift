@@ -12,6 +12,9 @@ enum Look {
     static let alarm = UIColor.systemRed
 
     /// The bar, wherever there is one: its height, the margin at its sides, and what a finger needs.
+    /// How much larger the reader's text is than the usual, up to twice: icons beside words grow with them.
+    static var grown: CGFloat { min(2, max(1, UIFontMetrics(forTextStyle: .body).scaledValue(for: 17) / 17)) }
+
     static let bar: CGFloat = 56, strip: CGFloat = 32, side: CGFloat = 8, touch: CGFloat = 44, corner: CGFloat = 16
 
     /// Strokes on the desktop's 16 by 16 sheet.
@@ -26,7 +29,10 @@ enum Look {
         path.lineWidth = 1.5
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
-        return UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { _ in
+        // Drawn finer than the screen needs, so that the larger sizes of text get sharp icons too.
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.scale = 6
+        return UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { _ in
             if filled { path.fill() }
             path.stroke()
         }.withRenderingMode(.alwaysTemplate)
@@ -135,7 +141,11 @@ final class Badge: UILabel {
     private static let colours: [UInt32] = [0x2F6F4F, 0x16697A, 0xB4531B, 0x254A50, 0x8A4B08]
     private let picture = UIImageView()
 
-    init() {
+    /// `grows`: beside words, it grows with them; on a tile or a tab's card, whose size is its own, it stays.
+    private let grown: CGFloat
+
+    init(grows: Bool = true) {
+        grown = grows ? Look.grown : 1
         super.init(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
         font = .systemFont(ofSize: 12, weight: .bold)
         textColor = .white
@@ -147,14 +157,18 @@ final class Badge: UILabel {
         addSubview(picture)
         isAccessibilityElement = false
         translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 24), heightAnchor.constraint(equalToConstant: 24)])
+        let side = (24 * grown).rounded()
+        font = .systemFont(ofSize: (12 * grown).rounded(), weight: .bold)
+        layer.cornerRadius = (8 * grown).rounded()
+        picture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: side), heightAnchor.constraint(equalToConstant: side)])
     }
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ url: String, _ title: String) {
         let host = Core.ask("host", ["url": url])["text"] as? String ?? ""
         picture.image = Icons.of(host)
-        layer.cornerRadius = picture.image == nil ? 8 : 4
+        layer.cornerRadius = ((picture.image == nil ? 8 : 4) * grown).rounded()
         text = picture.image == nil ? Core.ask("letter", ["url": url, "title": title])["text"] as? String : nil
         let c = Self.colours[host.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff } % Self.colours.count]
         backgroundColor = picture.image != nil ? .clear : UIColor(red: CGFloat(c >> 16) / 255, green: CGFloat(c >> 8 & 255) / 255, blue: CGFloat(c & 255) / 255, alpha: 1)
