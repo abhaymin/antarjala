@@ -19,6 +19,11 @@ final class Tab {
     var posing = false                 // its picture is being taken
     var used = 0
     var watching: [NSKeyValueObservation] = []
+    var hem: NSLayoutConstraint?       // where its page ends
+    var deaths = 0, fell = Date.distantPast   // how often in a row its page stopped, and when last
+    var reading = false, dusky = false // the article alone; darkened by us
+    var child = false                  // opened by a page
+    var owed = false                   // its visit, until there is a title
 
     init(secret: Bool = false, kept: [String: Any] = [:]) {
         self.secret = secret
@@ -103,7 +108,9 @@ final class Grid: UIView, UICollectionViewDelegate {
     var onSide: () -> Void = {}
     private(set) var secret = false
     let plus = UIButton(type: .system), done = UIButton(type: .system), regular = UIButton(type: .custom), secretly = UIButton(type: .custom)
-    private let heading = UILabel(), choice = UIStackView()
+    private let heading = UILabel(), hint = UILabel(), choice = UIStackView(), head = UIStackView()
+    private var low: [NSLayoutConstraint] = [], up: [NSLayoutConstraint] = []
+    var top = false { didSet { NSLayoutConstraint.deactivate(top ? low : up); NSLayoutConstraint.activate(top ? up : low) } }
     private var wide: NSLayoutConstraint!
     private(set) var list: UICollectionView!
     private var rows: UICollectionViewDiffableDataSource<Int, ObjectIdentifier>!
@@ -144,7 +151,6 @@ final class Grid: UIView, UICollectionViewDelegate {
         plus.setImage(Look.plus, for: .normal)
         plus.tintColor = Look.ink
         plus.addAction(UIAction { [weak self] _ in self.map { $0.onNew($0.secret) } }, for: .touchUpInside)
-        done.setTitle(Core.word("Done"), for: .normal)
         done.setTitleColor(Look.ink, for: .normal)
         done.titleLabel?.font = Look.font(17, .semibold)
         done.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -154,8 +160,7 @@ final class Grid: UIView, UICollectionViewDelegate {
 
         choice.backgroundColor = Look.wash
         choice.layer.cornerRadius = Look.corner
-        for (button, title, side) in [(regular, Core.word("Tabs"), false), (secretly, Look.privately, true)] {
-            button.setTitle(title, for: .normal)
+        for (button, side) in [(regular, false), (secretly, true)] {
             button.setTitleColor(Look.ink, for: .normal)
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.titleLabel?.maximumContentSizeCategory = .extraExtraExtraLarge
@@ -166,24 +171,33 @@ final class Grid: UIView, UICollectionViewDelegate {
             choice.addArrangedSubview(button)
         }
         choice.distribution = .fillEqually
+        hint.font = .preferredFont(forTextStyle: .subheadline)
+        hint.adjustsFontForContentSizeCategory = true
+        hint.textColor = Look.quiet
+        hint.numberOfLines = 0
 
-        for part in [heading, list!, plus, choice, done] { part.translatesAutoresizingMaskIntoConstraints = false; addSubview(part) }
+        head.axis = .vertical
+        head.spacing = 4
+        head.addArrangedSubview(heading)
+        head.addArrangedSubview(hint)
+        for part in [head, list!, plus, choice, done] { part.translatesAutoresizingMaskIntoConstraints = false; addSubview(part) }
         let safe = safeAreaLayoutGuide
         let middle = choice.centerXAnchor.constraint(equalTo: safe.centerXAnchor)
         middle.priority = .defaultHigh
         wide = choice.widthAnchor.constraint(equalToConstant: 176)
         wide.priority = .defaultHigh
         done.setContentCompressionResistancePriority(.required, for: .horizontal)
-        NSLayoutConstraint.activate([
-            heading.topAnchor.constraint(equalTo: safe.topAnchor, constant: 16),
-            heading.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-            heading.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            list.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 8),
+        low = [head.topAnchor.constraint(equalTo: safe.topAnchor, constant: 16), list.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -Look.bar),
+               plus.centerYAnchor.constraint(equalTo: safe.bottomAnchor, constant: -Look.bar / 2)]
+        up = [head.topAnchor.constraint(equalTo: safe.topAnchor, constant: Look.bar + 8), list.bottomAnchor.constraint(equalTo: bottomAnchor),
+              plus.centerYAnchor.constraint(equalTo: safe.topAnchor, constant: Look.bar / 2)]
+        NSLayoutConstraint.activate(low + [
+            head.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            head.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            list.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 8),
             list.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             list.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            list.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -Look.bar),
             plus.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Look.side),
-            plus.centerYAnchor.constraint(equalTo: safe.bottomAnchor, constant: -Look.bar / 2),
             plus.widthAnchor.constraint(equalToConstant: Look.touch),
             plus.heightAnchor.constraint(equalToConstant: Look.touch),
             middle, wide,
@@ -196,8 +210,25 @@ final class Grid: UIView, UICollectionViewDelegate {
             done.widthAnchor.constraint(greaterThanOrEqualToConstant: 64),
             done.heightAnchor.constraint(equalToConstant: Look.touch),
         ])
+        words()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func words() {
+        done.setTitle(Core.word("Done"), for: .normal)
+        regular.setTitle(Core.word("Tabs"), for: .normal)
+        secretly.setTitle(Core.word("Private"), for: .normal)
+        secretly.accessibilityLabel = Core.word("Private tabs")
+        hint.text = Core.fill("Private tabs are never saved. They close when you close {app}.", [:])
+        tell()
+        measure()
+    }
+
+    private func tell() {
+        heading.text = secret ? Core.word("Private tabs") : Core.word("Tabs")
+        hint.isHidden = !secret
+        plus.accessibilityLabel = Core.word("New tab") + (secret ? ", " + Core.word("private tab") : "")
+    }
 
     /// Wide enough for either word when it is the bold one, so that nothing moves when the other is pressed.
     private func measure() {
@@ -220,8 +251,7 @@ final class Grid: UIView, UICollectionViewDelegate {
             button.titleLabel?.font = Look.font(15, on ? .semibold : .regular, .subheadline)
             button.accessibilityTraits = on ? [.button, .selected] : .button
         }
-        heading.text = (secret ? secretly : regular).title(for: .normal)
-        plus.accessibilityLabel = Core.word("New tab") + (secret ? ", " + Core.word("private tab") : "")
+        tell()
         onSide()
         fill(moving: false)
     }
@@ -248,7 +278,7 @@ final class Grid: UIView, UICollectionViewDelegate {
 
     /// One tab: its letter, title and ×, over the top of its page.
     private final class Picture: UICollectionViewCell, UIGestureRecognizerDelegate {
-        private let card = Card(line: Look.line), badge = Badge(), name = UILabel(), shut = UIButton(type: .system)
+        private let card = Card(line: Look.line), badge = Badge(grows: false), name = UILabel(), shut = UIButton(type: .system)
         private let body = UIView(), image = UIImageView(), words = UILabel()
         private var onClose: () -> Void = {}
         private weak var tab: Tab?

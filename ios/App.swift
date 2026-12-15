@@ -16,6 +16,26 @@ enum Core {
 
     /// A label in the language in use.
     static func word(_ en: String) -> String { ask("word", ["text": en])["text"] as? String ?? en }
+
+    /// A sentence with {names} in it.
+    static func fill(_ en: String, _ with: [String: String]) -> String { ask("fill", ["text": en, "with": with])["text"] as? String ?? en }
+
+    static let dir: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("antarjala")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    static func open(_ lang: String) { _ = ask("open", ["dir": dir.path, "lang": lang]) }
+
+    /// The history is long: what is asked of it is asked beside the screen's own work, one after the other.
+    private static let beside = DispatchQueue(label: "core", qos: .userInitiated)
+    static func later<T>(_ op: String, _ with: [String: Any], _ make: @escaping ([String: Any]) -> T, then: @escaping (T) -> Void) {
+        beside.async {
+            let made = make(ask(op, with))
+            DispatchQueue.main.async { then(made) }
+        }
+    }
 }
 
 @main
@@ -33,8 +53,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = Screen()
+        let window = UIWindow(windowScene: scene), screen = Screen()
+        screen.loadViewIfNeeded()
+        screen.dress(window)
+        window.rootViewController = screen
         window.makeKeyAndVisible()
         self.window = window
     }
@@ -47,7 +69,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 /// The browser: the page in front, and the bar below it: Back, the site's name or, once tapped, its address, and
 /// the count of tabs, which opens them all. The bar is the same as android/app/src/main/java/antarjala/phone/MainActivity.kt.
-final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UITextFieldDelegate, UIGestureRecognizerDelegate {
+final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UITextFieldDelegate, UIGestureRecognizerDelegate, UIScrollViewDelegate {
     private(set) var tabs: [Tab] = []
     private(set) var front: Tab!
     var page: WKWebView? { front.view }
@@ -56,13 +78,25 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     let back = UIButton(type: .system), count = UIButton(type: .system), reload = UIButton(type: .system)
     private(set) lazy var grid = Grid()   // both are made once the core has the language and the bookmarks
     private(set) lazy var newTab = NewTab()
-    private let bar = UIView(), under = UIView(), mark = UILabel()
-    private let card = Card(line: Look.line)
-    private let said = UILabel()
+    let menu = UIButton(type: .system), over = UIButton(type: .custom), strip = UIButton(type: .custom)
+    let offers = Offers()
+    let bar = UIView()
+    private let under = UIView(), mark = UILabel(), shade = UIView()
+    let card = Card(line: Look.line)
+    private let said = UILabel(), stopped = UILabel()
     private let room = UIScrollView()   // it scrolls for the largest text on a phone held sideways
     private let progress = UIProgressView(progressViewStyle: .bar)
     private let cover = UIView()
     private var resting: NSLayoutConstraint!, lifted: NSLayoutConstraint!
+    private var high: NSLayoutConstraint!, deep: NSLayoutConstraint!   // the bar, and the page above it
+    private var low: [NSLayoutConstraint] = [], up: [NSLayoutConstraint] = []   // the bar at the bottom, and at the top
+    private(set) var prefs: [String: Any] = [:]
+    private(set) var small = false                     // the bar is a strip, while one reads
+    private var turned: CGFloat = 0, seen: CGFloat = 0 // where the scrolling turned, and where it is
+    private var typed = "", asked = 0                  // in the field, without the rest that was offered
+    private var dark = false
+    private weak var home: UIWindow?   // this screen's view leaves it while Settings covers it
+    var onTop: Bool { prefs["bar"] as? String == "top" }
     private var beside: [NSLayoutConstraint] = [], alone: [NSLayoutConstraint] = []   // the address, with its neighbours and without
     private(set) var heard: [String] = []
     private(set) var filter: WKContentRuleList?
@@ -77,15 +111,17 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("antarjala")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        _ = Core.ask("open", ["dir": dir.path, "lang": Locale.preferredLanguages.first ?? "en"])
+        Core.open(Locale.preferredLanguages.first ?? "en")
+        prefs = Core.ask("settings")
 
         let words = Core.ask("page")
-        scripts.add(self, name: "proof")
+        for name in ["proof", "searchPage", "ready"] { scripts.add(self, name: name) }
         for (name, topOnly) in [("bridge", false), ("page", true)] {
             scripts.addUserScript(WKUserScript(source: words[name] as? String ?? "", injectionTime: .atDocumentStart, forMainFrameOnly: topOnly))
         }
+        // As soon as there is a page to see whether it is light, and before it is whole.
+        scripts.addUserScript(WKUserScript(source: "window.webkit.messageHandlers.ready.postMessage('')", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        Downloads.shared.say = { [weak self] in self?.note($0) }
 
         let last = Core.ask("tabs")
         tabs = (last["tabs"] as? [[String: Any]] ?? []).map { Tab(kept: $0) }
@@ -97,30 +133,38 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         bring(front)
 
         // A page waits for the ad blocker; one that could not be made is said so, and pages load without it.
-        // WebKit keeps the one it made, so it is made again only when the rules have changed.
-        let rules = words["shield"] as? String ?? ""
-        let id = "shield-" + SHA256.hash(data: Data(rules.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
-        guard let store = WKContentRuleListStore.default() else { return settle(nil) }
-        store.lookUpContentRuleList(forIdentifier: id) { [weak self] kept, _ in
-            if let kept { self?.settle(kept); return }
-            store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: rules) { made, why in
-                if made == nil { NSLog("No ad blocking: %@", "\(String(describing: why))") }
-                self?.settle(made)
-                store.getAvailableContentRuleListIdentifiers { all in
-                    for old in all ?? [] where old != id { store.removeContentRuleList(forIdentifier: old) { _ in } }
-                }
-            }
+        block(words["shield"] as? String ?? "") { [weak self] in
+            guard let self else { return }
+            self.settled = true
+            for tab in self.tabs where tab.waiting { self.start(tab) }
         }
         #if SELFTEST
         Script.start(self)
         #endif
     }
 
-    private func settle(_ made: WKContentRuleList?) {
-        if let made { scripts.add(made) }
-        filter = made
-        settled = true
-        for tab in tabs where tab.waiting { start(tab) }
+    /// Puts the rules in force; none of them, when blocking is off. WebKit keeps what it made of them, so it is made
+    /// again only when they have changed: for a new version, or for a site that is left alone.
+    private func block(_ rules: String, _ then: @escaping () -> Void) {
+        let put = { [weak self] (made: WKContentRuleList?) in
+            guard let self else { return }
+            self.scripts.removeAllContentRuleLists()
+            if let made { self.scripts.add(made) }
+            self.filter = made
+            then()
+        }
+        guard !rules.isEmpty, let store = WKContentRuleListStore.default() else { return put(nil) }
+        let id = "shield-" + SHA256.hash(data: Data(rules.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        store.lookUpContentRuleList(forIdentifier: id) { kept, _ in
+            if let kept { return put(kept) }
+            store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: rules) { made, why in
+                if made == nil { NSLog("No ad blocking: %@", "\(String(describing: why))") }
+                put(made)
+                store.getAvailableContentRuleListIdentifiers { all in
+                    for old in all ?? [] where old != id { store.removeContentRuleList(forIdentifier: old) { _ in } }
+                }
+            }
+        }
     }
 
     // MARK: Tabs
@@ -141,6 +185,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = true
+        view.isFindInteractionEnabled = true
+        view.scrollView.delegate = self
         view.isHidden = true   // until it has something to show: an empty one is white, at night too
         view.translatesAutoresizingMaskIntoConstraints = false
         card.insertSubview(view, at: 0)
@@ -148,8 +194,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             view.topAnchor.constraint(equalTo: card.topAnchor),
             view.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: card.bottomAnchor),
         ])
+        hem(tab, view)
         tab.view = view
         tab.watching = [view.observe(\.url) { [weak self, weak tab] view, _ in
             MainActor.assumeIsolated {
@@ -163,6 +209,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             MainActor.assumeIsolated {
                 guard let self, let tab, tab.lost == nil, let title = view.title, !title.isEmpty else { return }
                 tab.title = title
+                if tab.owed { self.visited(tab) }
                 self.soon()
             }
         }, view.observe(\.canGoBack) { [weak self, weak tab] _, _ in
@@ -205,6 +252,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             pose(front)
         }
         front = tab
+        shrink(false, moving: false)
         touch(tab)
         if tab.view == nil, tab.url != nil, tab.lost == nil { tab.died = false; start(tab) }
         trim(Self.live)
@@ -246,6 +294,14 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         if !tabs.contains(where: { $0 === tab }) { tabs.append(tab) }
         bring(tab)
         showGrid(false)
+    }
+
+    /// An address in a tab of its own.
+    func open(_ url: URL, secret: Bool) {
+        let tab = Tab(secret: secret)
+        tabs.insert(tab, at: secret == front.secret ? tabs.firstIndex { $0 === front }! + 1 : tabs.count)
+        bring(tab)
+        load(url)
     }
 
     func close(_ tab: Tab) {
@@ -315,7 +371,21 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
         back.setImage(Look.back, for: .normal)
         back.tintColor = Look.ink
-        back.accessibilityLabel = Core.word("Back")
+        menu.setImage(Look.menu, for: .normal)
+        menu.tintColor = Look.ink
+        menu.addAction(UIAction { [weak self] _ in self?.showMenu() }, for: .touchUpInside)
+        // Over the name while it is one: a tap makes it the address, a long press opens the menu.
+        over.isAccessibilityElement = false
+        over.addAction(UIAction { [weak self] _ in self?.field.becomeFirstResponder() }, for: .touchUpInside)
+        over.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(held)))
+        strip.addAction(UIAction { [weak self] _ in self?.shrink(false) }, for: .touchUpInside)
+        strip.alpha = 0
+        strip.isHidden = true
+        strip.titleLabel?.lineBreakMode = .byTruncatingHead
+        shade.backgroundColor = Look.ground.withAlphaComponent(0.74)
+        shade.isUserInteractionEnabled = false
+        shade.isHidden = true
+        offers.isHidden = true
         back.addAction(UIAction { [weak self] _ in self?.goBack() }, for: .touchUpInside)
 
         mark.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -325,7 +395,6 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         mark.isUserInteractionEnabled = false
         mark.layer.cornerRadius = 8
         mark.layer.borderWidth = 2
-        count.accessibilityLabel = Core.word("Tabs")
         count.addAction(UIAction { [weak self] _ in self?.showGrid(true) }, for: .touchUpInside)
 
         field.delegate = self
@@ -333,17 +402,15 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
         field.maximumContentSizeCategory = .extraExtraExtraLarge   // 23, about 1.3 times: the bar has one line
-        field.attributedPlaceholder = NSAttributedString(string: Core.word("Search or enter address"), attributes: [.foregroundColor: Look.quiet])
         field.textAlignment = .center
-        field.accessibilityLabel = Core.word("Address")
         field.tintColor = Look.ink
         field.layer.cornerRadius = Look.corner
-        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 1))
+        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: Look.touch, height: 1))   // the menu's button
         field.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 1))
         field.leftViewMode = .always
         field.rightViewMode = .unlessEditing
         field.clearButtonMode = .whileEditing
-        field.addAction(UIAction { [weak self] _ in self?.direct() }, for: .editingChanged)
+        field.addAction(UIAction { [weak self] _ in self?.direct(); self?.offer() }, for: .editingChanged)
         field.keyboardType = .webSearch
         field.returnKeyType = .go
         field.autocapitalizationType = .none
@@ -351,7 +418,6 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         field.spellCheckingType = .no
 
         var look = UIButton.Configuration.filled()
-        look.title = Core.word("Reload")
         look.baseBackgroundColor = Look.ink
         look.baseForegroundColor = Look.ground
         look.cornerStyle = .fixed
@@ -371,10 +437,16 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         said.textColor = Look.quiet
         said.textAlignment = .center
         said.numberOfLines = 0
-        let notice = UIStackView(arrangedSubviews: [said, reload])
+        stopped.font = Look.font(24, .semibold, .title2)
+        stopped.adjustsFontForContentSizeCategory = true
+        stopped.textColor = Look.ink
+        stopped.textAlignment = .center
+        stopped.numberOfLines = 0
+        let notice = UIStackView(arrangedSubviews: [stopped, said, reload])
         notice.axis = .vertical
         notice.alignment = .center
         notice.spacing = 24
+        notice.setCustomSpacing(8, after: stopped)
         room.isHidden = true
 
         progress.progressTintColor = Look.ink
@@ -402,8 +474,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         cover.backgroundColor = Look.frame
         cover.isHidden = true
 
-        for (part, home) in [(newTab, view!), (card, view!), (under, view!), (bar, view!), (room, card), (notice, room), (progress, card),
-                             (back, bar), (field, bar), (count, bar), (mark, count), (grid, view!), (cover, view!)] as [(UIView, UIView)] {
+        for (part, home) in [(newTab, view!), (card, view!), (under, view!), (bar, view!), (room, card), (notice, room), (progress, card), (shade, card),
+                             (strip, bar), (back, bar), (field, bar), (over, bar), (menu, bar), (count, bar), (mark, count), (offers, view!), (grid, view!), (cover, view!)] as [(UIView, UIView)] {
             part.translatesAutoresizingMaskIntoConstraints = false
             home.addSubview(part)
         }
@@ -422,15 +494,42 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
                   field.trailingAnchor.constraint(equalTo: count.leadingAnchor, constant: -8)]
         alone = [field.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Look.side),
                  field.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Look.side)]
+        high = bar.heightAnchor.constraint(equalToConstant: Look.bar)
+        deep = card.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -Look.bar)
+        low = [card.topAnchor.constraint(equalTo: safe.topAnchor), deep, resting,
+               under.topAnchor.constraint(equalTo: bar.bottomAnchor),   // the keyboard's corners are round, and would show the page
+               under.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+               offers.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -8),
+               offers.topAnchor.constraint(greaterThanOrEqualTo: safe.topAnchor, constant: 8)]
+        up = [bar.topAnchor.constraint(equalTo: safe.topAnchor), card.topAnchor.constraint(equalTo: bar.bottomAnchor),
+              card.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+              under.topAnchor.constraint(equalTo: view.topAnchor), under.bottomAnchor.constraint(equalTo: bar.topAnchor),
+              offers.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8),
+              offers.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -8)]
         NSLayoutConstraint.activate(beside + [
-            card.topAnchor.constraint(equalTo: safe.topAnchor),
             card.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             card.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            card.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -Look.bar),
             bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            bar.heightAnchor.constraint(equalToConstant: Look.bar),
-            resting,
+            high,
+            offers.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Look.side),
+            offers.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Look.side),
+            menu.leadingAnchor.constraint(equalTo: field.leadingAnchor),
+            menu.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            menu.widthAnchor.constraint(equalToConstant: Look.touch),
+            menu.heightAnchor.constraint(equalToConstant: Look.touch),
+            over.leadingAnchor.constraint(equalTo: menu.trailingAnchor),
+            over.trailingAnchor.constraint(equalTo: field.trailingAnchor),
+            over.topAnchor.constraint(equalTo: field.topAnchor),
+            over.bottomAnchor.constraint(equalTo: field.bottomAnchor),
+            strip.topAnchor.constraint(equalTo: bar.topAnchor),
+            strip.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
+            strip.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            strip.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            shade.topAnchor.constraint(equalTo: card.topAnchor),
+            shade.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            shade.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            shade.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             back.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Look.side),
             back.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             back.widthAnchor.constraint(equalToConstant: Look.touch),
@@ -445,8 +544,6 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             mark.heightAnchor.constraint(equalToConstant: 24),
             field.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             field.heightAnchor.constraint(equalToConstant: Look.touch),
-            under.topAnchor.constraint(equalTo: bar.bottomAnchor),   // the keyboard's corners are round, and would show the page
-            under.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             under.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             under.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             progress.topAnchor.constraint(equalTo: card.topAnchor),
@@ -465,6 +562,149 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             notice.centerYAnchor.constraint(equalTo: room.contentLayoutGuide.centerYAnchor),
             reload.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
         ])
+        label()
+        place()
+    }
+
+    /// Every word on this screen, in the language in use.
+    private func label() {
+        back.accessibilityLabel = Core.word("Back")
+        menu.accessibilityLabel = Core.word("Menu")
+        count.accessibilityLabel = Core.word("Tabs")
+        field.attributedPlaceholder = NSAttributedString(string: Core.word("Search or enter address"), attributes: [.foregroundColor: Look.quiet])
+        field.accessibilityLabel = Core.word("Address")
+        field.accessibilityCustomActions = [UIAccessibilityCustomAction(name: Core.word("Menu")) { [weak self] _ in self?.showMenu(); return true }]
+        reload.configuration?.title = Core.word("Reload")
+        stopped.text = Core.word("This page stopped")
+    }
+
+    /// The bar at the bottom or at the top, and all that goes with it.
+    private func place() {
+        let top = onTop
+        lifted.isActive = false
+        NSLayoutConstraint.deactivate(top ? low : up)
+        NSLayoutConstraint.activate(top ? up : low)
+        card.layer.maskedCorners = top ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        // As a card: round where it meets the bar, with its fine line. Edge to edge: neither.
+        let asCard = prefs["page_card"] as? Bool ?? true
+        card.layer.cornerRadius = asCard ? Look.corner : 0
+        card.line = asCard ? nil : 0
+        newTab.top = top
+        grid.top = top
+        offers.top = top
+        for tab in tabs { if let view = tab.view { hem(tab, view) } }
+    }
+
+    /// Where a page ends. At the bottom it reaches under the bar as far as the strip leaves free, and is told how much
+    /// of that is covered: so it keeps its size while the bar moves. Before iOS 26 it can't be told, and the bar stays.
+    private func hem(_ tab: Tab, _ view: WKWebView) {
+        tab.hem?.isActive = false
+        tab.hem = canShrink ? view.bottomAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.bottomAnchor, constant: -Look.strip)
+                            : view.bottomAnchor.constraint(equalTo: card.bottomAnchor)
+        tab.hem?.isActive = true
+        fit(view)
+    }
+
+    private var canShrink: Bool { if #available(iOS 26, *) { return !onTop } else { return false } }
+
+    private func fit(_ view: WKWebView) {
+        guard #available(iOS 26, *) else { return }
+        let covered = UIEdgeInsets(top: 0, left: 0, bottom: canShrink && !small ? Look.bar - Look.strip : 0, right: 0)
+        if view.obscuredContentInsets != covered { view.obscuredContentInsets = covered }
+    }
+
+    // MARK: The strip
+
+    func scrollViewDidScroll(_ scroll: UIScrollView) {
+        guard scroll === page?.scrollView, scroll.isTracking || scroll.isDecelerating else { return }
+        moved(to: scroll.contentOffset.y, of: scroll.contentSize.height - scroll.bounds.height)
+    }
+
+    func scrollViewShouldScrollToTop(_: UIScrollView) -> Bool { shrink(false); return true }
+
+    /// Down by a good part of a line or two: one reads. Up by as much, or at the top: one looks for the bar.
+    func moved(to y: CGFloat, of end: CGFloat) {
+        guard canShrink, y <= end || y <= 0 else { return }   // past the end it only springs back
+        if (y - seen) * (seen - turned) < 0 { turned = seen }
+        seen = y
+        if y <= 0 || turned - y > 48 { shrink(false) } else if y - turned > 48, end > 200 { shrink(true) }
+    }
+
+    func shrink(_ to: Bool, moving: Bool = true) {
+        let to = to && canShrink && !field.isFirstResponder && grid.isHidden && !front.blank && front.lost == nil && !UIAccessibility.isVoiceOverRunning
+        guard to != small else { return }
+        small = to
+        if let page { (turned, seen) = (page.scrollView.contentOffset.y, page.scrollView.contentOffset.y) }
+        strip.setAttributedTitle(Menu.named(Core.ask("host", ["url": url?.absoluteString ?? ""])["text"] as? String ?? "", .footnote, min(traitCollection.preferredContentSizeCategory, .extraExtraExtraLarge)), for: .normal)
+        high.constant = to ? Look.strip : Look.bar
+        deep.constant = -high.constant
+        strip.isHidden = false
+        let parts = [back, field, over, menu, count] as [UIView]
+        let change = {
+            self.strip.alpha = to ? 1 : 0
+            for part in parts { part.alpha = to ? 0 : part === self.back && !self.back.isEnabled ? 0.4 : 1 }
+            self.view.layoutIfNeeded()
+        }
+        let end = { (_: Bool) in
+            self.strip.isHidden = !self.small
+            for part in parts { part.isUserInteractionEnabled = !self.small }
+            for tab in self.tabs { if let view = tab.view { self.fit(view) } }
+        }
+        if moving && !UIAccessibility.isReduceMotionEnabled { UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: change, completion: end) } else { change(); end(true) }
+    }
+
+    /// Its window's light, and the way its language is read.
+    func dress(_ window: UIWindow) {
+        home = window
+        window.backgroundColor = Look.frame
+        wear(window)
+        window.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (window: UIWindow, _) in self?.lit(window) }
+        lit(window)
+    }
+
+    private func wear(_ window: UIWindow) {
+        window.overrideUserInterfaceStyle = ["light": .light, "dark": .dark][prefs["theme"] as? String ?? ""] ?? .unspecified
+        let way: UITraitEnvironmentLayoutDirection = Speech.right ? .rightToLeft : .leftToRight
+        window.traitOverrides.layoutDirection = way
+        // Without a new start iOS aligns words as the language it started in is read; every view made from now on is told.
+        UIView.appearance().semanticContentAttribute = way == .rightToLeft ? .forceRightToLeft : .forceLeftToRight
+    }
+
+    private func lit(_ window: UIWindow) {
+        dark = window.traitCollection.userInterfaceStyle == .dark
+        newTab.dress(prefs, night: dark)
+        style(grid: !grid.isHidden)
+        for tab in tabs { dusk(tab) }
+    }
+
+    /// After a change in Settings; the reason, when it was not taken.
+    @discardableResult
+    func set(_ name: String, _ value: Any) -> String? {
+        let said = Core.ask("set", ["name": name, "value": value])
+        settled(name)
+        return said["no"] as? String
+    }
+
+    func settled(_ name: String?) {
+        prefs = Core.ask("settings")
+        guard let window = home else { return }
+        switch name {
+        case "theme": wear(window); lit(window)
+        case "dusk", "wall", "wall_value", "wall_strength": lit(window)
+        case "page_card": place()
+        case "bar": shrink(false, moving: false); place(); if front.url != nil, front.view == nil, front.lost == nil { start(front) }; render()
+        case "shield": block(Core.ask("page")["shield"] as? String ?? "") { [weak self] in self?.page?.reload() }
+        default: break
+        }
+    }
+
+    /// The language has changed.
+    func speak() {
+        home.map(wear)
+        label()
+        newTab.words()
+        grid.words()
+        render()
     }
 
     /// Everything on the screen, from the tab in front.
@@ -479,8 +719,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         }
         room.isHidden = front.lost == nil && !front.died
         reload.isHidden = room.isHidden
-        said.isHidden = front.lost == nil
-        said.text = front.why
+        stopped.isHidden = !front.died
+        said.text = front.died ? Core.word("It stopped three times in a row, so it wasn't opened again. Your other tabs are fine.") : front.why
         if !field.isFirstResponder { name() }
         canGoBack()
         loading()
@@ -496,9 +736,12 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     /// Private is dark, whatever the phone is, so that it is never in doubt. On the new tab the bar lies on the background.
     private func style(grid up: Bool = false) {
-        overrideUserInterfaceStyle = (up ? grid.secret : front.secret) ? .dark : .unspecified
+        newTab.dress(prefs, night: dark)
+        let shut = up ? grid.secret : front.secret, over = !up && front.blank && newTab.dark   // words on the background are light on a dark one
+        overrideUserInterfaceStyle = shut || over ? .dark : front.blank && !up && !dark ? .light : .unspecified
         let editing = field.isFirstResponder, clear = front.blank && !editing
         view.backgroundColor = Look.frame
+        shade.isHidden = !editing || front.blank
         bar.backgroundColor = clear ? .clear : Look.frame
         under.backgroundColor = bar.backgroundColor
         field.backgroundColor = editing || front.blank ? Look.grey(0xff, editing ? 0x1c : 0x2d) : Look.wash
@@ -518,12 +761,19 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     }
 
     private func lift(_ up: Bool) {
-        (up ? resting : lifted).isActive = false
-        (up ? lifted : resting).isActive = true
+        if up { shrink(false, moving: false) }
+        if !onTop {
+            (up ? resting : lifted).isActive = false
+            (up ? lifted : resting).isActive = true
+        }
         NSLayoutConstraint.deactivate(up ? beside : alone)
         NSLayoutConstraint.activate(up ? alone : beside)
         back.isHidden = up
         count.isHidden = up
+        menu.isHidden = up
+        over.isHidden = up
+        field.leftView?.frame.size.width = up ? 16 : Look.touch
+        if !up { offers.isHidden = true; asked += 1 }
         style()
         UIView.animate(withDuration: 0.25) { self.view.layoutIfNeeded() }
     }
@@ -538,7 +788,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private func canGoBack() {
         let can = (page?.canGoBack ?? false) || (front.lost != nil && front.shown)
         back.isEnabled = can
-        back.alpha = can ? 1 : 0.4
+        if !small { back.alpha = can ? 1 : 0.4 }
     }
 
     func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
@@ -569,6 +819,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     // MARK: The page
 
     func load(_ to: URL) {
+        front.deaths = 0
+        shrink(false, moving: false)
         front.lost = nil
         front.died = false
         front.way = nil
@@ -594,6 +846,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func again() {
         if let lost = front.lost { load(lost); return }
         front.died = false
+        front.deaths = 0
         page?.reload()
         render()
     }
@@ -631,6 +884,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     func textFieldDidBeginEditing(_ field: UITextField) {
         name()
+        typed = ""
         lift(true)
         // Once the touch that began the editing is over, or it would put the caret where it landed.
         DispatchQueue.main.async { field.selectAll(nil) }
@@ -649,8 +903,156 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         return false
     }
 
+    // MARK: What is offered while one types
+
+    /// Asked beside the screen's work, and answered only if nothing more was typed since.
+    private func offer() {
+        asked += 1
+        let now = asked, text = field.text ?? "", before = typed
+        typed = text
+        guard field.markedTextRange == nil, !text.trimmingCharacters(in: .whitespaces).isEmpty else { offers.isHidden = true; return }
+        // The rest of an address is put after one more letter at the end; not after a paste, or a letter taken back.
+        let grown = text.count == before.count + 1 && text.hasPrefix(before) && field.selectedTextRange?.end == field.endOfDocument
+        let open = tabs.enumerated().filter { $0.element !== front && $0.element.secret == front.secret && $0.element.url != nil }
+        let known = open.map { ["id": $0.offset, "url": $0.element.url!.absoluteString, "title": $0.element.name] as [String: Any] }
+        let tabs = tabs
+        Core.later("suggest", ["text": text, "tabs": known]) { $0 } then: { [weak self] said in
+            guard let self, self.asked == now, self.field.isFirstResponder else { return }
+            var whole: String?
+            if grown, let rest = said["whole"] as? String, rest.count > text.count { self.finish(text, rest); whole = rest }
+            self.offers.show(said, text, whole: whole != nil) { pick in
+                self.stopEditing()
+                switch pick {
+                case .tab(let n) where tabs.indices.contains(n) && self.tabs.contains { $0 === tabs[n] }:
+                    let was = self.front!
+                    self.bring(tabs[n])
+                    if was.blank { self.close(was) }   // it was only opened to find this
+                case .page(let url): self.load(url)
+                default: break
+                }
+            }
+        }
+    }
+
+    private func finish(_ text: String, _ whole: String) {
+        field.text = text + whole.dropFirst(text.count)
+        if let from = field.position(from: field.beginningOfDocument, offset: (text as NSString).length) { field.selectedTextRange = field.textRange(from: from, to: field.endOfDocument) }
+    }
+
+    // MARK: The menu, and where it leads
+
+    @objc private func held(_ press: UILongPressGestureRecognizer) {
+        guard press.state == .began else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        showMenu()
+    }
+
+    func showMenu() {
+        stopEditing()
+        shrink(false, moving: false)
+        if presentedViewController == nil { present(Menu(self), animated: true) }
+    }
+
+    func show(_ kind: Shelf.Kind) {
+        let book = Book(rootViewController: Shelf(self, kind))
+        present(book, animated: true)
+    }
+
+    func showSettings() { Settings(self).open(over: self) }
+
+    func note(_ text: String) {
+        let top = presentedViewController.map { ($0 as? UINavigationController)?.topViewController ?? $0 }
+        if let top, !(top is UIAlertController), !top.isBeingDismissed { return Note.show(text, in: top.view, above: top.view.safeAreaLayoutGuide.bottomAnchor) }
+        Note.show(text, in: view, above: onTop ? bar.bottomAnchor : bar.topAnchor, below: onTop)
+    }
+
+    func bookmark(_ on: Bool) {
+        guard let url else { return }
+        _ = Core.ask("bookmark", ["url": url.absoluteString, "title": front.name, "on": on])
+        newTab.fill()
+        note(on ? Core.word("Bookmarked") : Core.word("Bookmark removed"))
+    }
+
+    func addTile(_ url: String, _ title: String) {
+        if let no = Core.ask("add tile", ["text": url, "title": title])["no"] as? String { note(no) }
+        newTab.fill()
+    }
+
+    func share() {
+        guard let url else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = menu
+        present(sheet, animated: true)
+    }
+
+    func find() { page?.findInteraction?.presentFindNavigator(showingReplace: false) }
+
+    /// The article alone; asked again, the page as it was.
+    func read() {
+        guard let tab = front, let view = page else { return }
+        if tab.reading { view.reload(); return }
+        view.evaluateJavaScript("var readerLook = 'system';\n" + (Core.ask("reader")["text"] as? String ?? "")) { [weak self] said, _ in
+            tab.reading = said as? String == "read"
+            if !tab.reading { self?.note(Core.word("This page has no article to read.")) }
+        }
+    }
+
+    /// One of the two switches of the site in front; how it stands after.
+    func turn(_ what: String, _ on: Bool) -> Bool {
+        guard let at = url?.absoluteString else { return !on }
+        if what == "dusk", on, prefs["dusk"] as? Bool != true { note(Core.word("Turn on Darken pages in Settings › Appearance")); return false }
+        if what == "shield", on, prefs["shield"] as? Bool != true { set("shield", true) }   // off everywhere: the one press means it
+        _ = Core.ask("set site", ["url": at, "what": what, "on": on])
+        prefs = Core.ask("settings")
+        if what == "shield" { settled("shield") } else {
+            for tab in tabs { dusk(tab) }
+            if on, !dark { note(Core.word("In dark mode, pages with no dark look of their own are darkened")) }
+        }
+        return on
+    }
+
+    /// Darkens a light page at night, as the desktop does: not one that is dark by itself, or whose site is left alone.
+    private func dusk(_ tab: Tab) {
+        guard let view = tab.view, tab.shown, !tab.reading, let at = tab.url?.absoluteString else { return }
+        let on = dark && Core.ask("site", ["url": at])["dusk"] as? Bool == true
+        guard on || tab.dusky else { return }
+        tab.dusky = on
+        view.evaluateJavaScript("window.__searchDusk && (__searchDusk(false), \(on) && __searchDusk(true))")
+    }
+
+    // MARK: History and what else is kept
+
+    /// The site's picture and the visit. Nothing of a private tab.
+    private func visited(_ tab: Tab) {
+        // Its title can come after the page is whole; the visit waits for it, a moment.
+        tab.owed = (tab.view?.title ?? "").isEmpty && !tab.owed
+        if tab.owed { return DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak tab] in if let tab, tab.owed { self?.visited(tab) } } }
+        guard !tab.secret, let url = tab.view?.url, url.scheme == "http" || url.scheme == "https" else { return }
+        Core.later("visit", ["url": url.absoluteString, "title": tab.view?.title ?? ""]) { _ in } then: { _ in }
+    }
+
+    func forget(_ what: [String: Any], _ then: @escaping () -> Void) {
+        Core.later("forget", what) { _ in Core.ask("bookmarks", ["text": ""])["pages"] as? [[String: Any]] ?? [] } then: { [weak self] marks in
+            let stay = marks.compactMap { $0["url"] as? String } + (self?.tabs.compactMap { $0.secret ? nil : $0.url?.absoluteString } ?? [])
+            if what["url"] == nil { Icons.clear(but: stay.compactMap { Core.ask("host", ["url": $0])["text"] as? String }) }
+            then()
+        }
+    }
+
+    func clearData(_ then: @escaping () -> Void) {
+        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast, completionHandler: then)
+    }
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        heard.append("\(message.body)")
+        switch message.name {
+        case "proof": heard.append("\(message.body)")
+        case "ready": if let view = message.webView, let tab = tab(view) { dusk(tab) }
+        default:
+            guard message.frameInfo.isMainFrame, let view = message.webView, let tab = tab(view), !tab.secret,
+                  let said = (message.body as? String).flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) }) as? [String: Any],
+                  let icon = said["icon"] as? String, let data = Data(base64Encoded: icon) else { return }
+            Icons.keep(data, Core.ask("host", ["url": message.frameInfo.request.url?.absoluteString ?? ""])["text"] as? String ?? "")
+        }
     }
 
     private func tab(_ view: WKWebView) -> Tab? { tabs.first { $0.view === view } }
@@ -658,7 +1060,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     // Shown once the first of it is here: until then it is an empty white, over a dark app too.
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tab(view) else { return }
-        (tab.shown, tab.lost, tab.died) = (true, nil, false)
+        (tab.shown, tab.lost, tab.died, tab.reading, tab.dusky) = (true, nil, false, false, false)
+        if tab === front { shrink(false) }
         if tab === front { render() }
     }
 
@@ -675,15 +1078,91 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         if grid.isHidden { UIAccessibility.post(notification: .screenChanged, argument: said) }
     }
 
+    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let tab = tab(view) else { return }
+        dusk(tab)   // again, now that all its styles are here
+        visited(tab)
+    }
+
+    /// A page that stops is opened again by itself, twice; the third time in a row it is said.
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
         guard let tab = tab(view) else { return }
-        if tab === front { tab.died = true; render() } else { drop(tab) }   // one behind opens again when it is looked at
+        tab.deaths = Date.now.timeIntervalSince(tab.fell) > 60 ? 1 : tab.deaths + 1
+        tab.fell = .now
+        guard tab === front else { return drop(tab) }   // one behind opens again when it is looked at
+        if tab.deaths < 3 { view.reload() } else { tab.died = true; render() }
+    }
+
+    // What the app has no page for is kept as a file, and what another app is for is given to it.
+    func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.shouldPerformDownload { return decisionHandler(.download) }
+        let scheme = action.request.url?.scheme?.lowercased() ?? ""
+        guard !scheme.isEmpty, !["http", "https", "about", "data", "blob", "javascript", "file"].contains(scheme) else { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+        if action.navigationType == .linkActivated, let url = action.request.url { UIApplication.shared.open(url) }
+    }
+
+    func webView(_ view: WKWebView, decidePolicyFor answer: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let said = (answer.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        decisionHandler(!answer.canShowMIMEType || said.lowercased().hasPrefix("attachment") ? .download : .allow)
+    }
+
+    func webView(_ view: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { take(download, view) }
+    func webView(_ view: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { take(download, view) }
+
+    private func take(_ download: WKDownload, _ view: WKWebView) {
+        guard let tab = tab(view) else { return Downloads.shared.take(download, secret: false) }
+        Downloads.shared.take(download, secret: tab.secret)
+        // Back to the page there was; a tab that was only for the file is not needed.
+        if tab.shown { tab.url = view.url ?? tab.url; if tab === front { name() } }
+        else if tab.child { close(tab) }
+        else { drop(tab); tab.url = nil; if tab === front { render() } }
+    }
+
+    // What a page asks and says. One at a time: while something else is open it is answered as if put away.
+    private func box(_ view: WKWebView, _ text: String, _ frame: WKFrameInfo, _ answers: (UIAlertController) -> Void) -> Bool {
+        guard tab(view) === front, presentedViewController == nil, view.window != nil else { return false }
+        let box = UIAlertController(title: frame.securityOrigin.host, message: text, preferredStyle: .alert)
+        answers(box)
+        present(box, animated: true)
+        return true
+    }
+
+    func webView(_ view: WKWebView, runJavaScriptAlertPanelWithMessage text: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        if !box(view, text, frame, { $0.addAction(UIAlertAction(title: Core.word("OK"), style: .default) { _ in completionHandler() }) }) { completionHandler() }
+    }
+
+    func webView(_ view: WKWebView, runJavaScriptConfirmPanelWithMessage text: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let asked = box(view, text, frame) {
+            $0.addAction(UIAlertAction(title: Core.word("Cancel"), style: .cancel) { _ in completionHandler(false) })
+            $0.addAction(UIAlertAction(title: Core.word("OK"), style: .default) { _ in completionHandler(true) })
+        }
+        if !asked { completionHandler(false) }
+    }
+
+    func webView(_ view: WKWebView, runJavaScriptTextInputPanelWithPrompt text: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let asked = box(view, text, frame) { box in
+            box.addTextField { $0.text = defaultText }
+            box.addAction(UIAlertAction(title: Core.word("Cancel"), style: .cancel) { _ in completionHandler(nil) })
+            box.addAction(UIAlertAction(title: Core.word("OK"), style: .default) { [weak box] _ in completionHandler(box?.textFields?.first?.text ?? "") })
+        }
+        if !asked { completionHandler(nil) }
+    }
+
+    func webView(_ view: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo, completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {
+        guard let url = element.linkURL, url.scheme == "http" || url.scheme == "https", let from = tab(view) else { return completionHandler(nil) }
+        completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { given in
+            var mine = [UIAction(title: Core.word("Open in a private tab")) { [weak self] _ in self?.open(url, secret: true) }]
+            if !from.secret { mine.insert(UIAction(title: Core.word("Open in a new tab")) { [weak self] _ in self?.open(url, secret: false) }, at: 0) }
+            return UIMenu(children: mine + given)
+        })
     }
 
     // A link that asks for a window of its own gets a tab, beside the one it is in and as private as it.
     func webView(_ view: WKWebView, createWebViewWith setup: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let from = tab(view), let at = tabs.firstIndex(where: { $0 === from }) else { return nil }
         let tab = Tab(secret: from.secret)
+        tab.child = true
         tab.url = action.request.url.flatMap { $0.absoluteString.isEmpty ? nil : $0 }
         let made = make(tab, setup)
         tabs.insert(tab, at: at + 1)

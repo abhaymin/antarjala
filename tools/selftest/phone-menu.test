@@ -1,0 +1,157 @@
+# What the menu leads to on the iPhone: the page's switches, reading, bookmarks, history, downloads, and what is
+# offered while one types. A row is pressed by its name ("choose"); the steps are in ios/Script.swift.
+expect shield ready
+set wall_value wheat
+# On an empty tab only the places to go.
+tap menu
+expect screen menu
+expect room ok
+mark menu-new-tab
+choose Bookmarks
+expect screen Bookmarks
+expect entries 
+mark bookmarks-empty
+choose Back
+expect screen page
+
+tap field
+type 127.0.0.1:8765/article.html
+press enter
+expect title The river at noon
+tap menu
+expect screen menu
+expect on Block ads and trackers,Darken this site
+expect room ok
+mark menu
+choose Bookmark
+expect screen page
+expect note Bookmarked
+mark bookmarked
+
+# Reading, and back to the page.
+tap menu
+choose Reading mode
+wait 800
+js !!document.querySelector('nav') => false
+mark reading
+tap menu
+expect on Reading mode,Block ads and trackers,Darken this site
+choose Reading mode
+js !!document.querySelector('nav') => true
+
+# The strip while one reads.
+expect small off
+scroll 400
+expect small on
+mark strip
+expect url article.html
+scroll -80
+expect small off
+scroll 300
+expect small on
+tap strip
+expect small off
+expect place ok
+
+# The ad blocker, off for this site alone, and on again.
+tap field
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+js window.got => blocked
+tap menu
+choose Block ads and trackers
+expect on Darken this site
+js window.got => loaded
+choose Block ads and trackers
+expect on Block ads and trackers,Darken this site
+js window.got => blocked
+tap away
+choose Find on page
+wait 1000
+mark find
+js 1 => 1
+
+# A file is kept.
+js (location.href = '/notes.bin', 1) => 1
+expect note Done: notes.bin
+expect url phone.html
+tap menu
+choose Downloads
+expect entries notes.bin
+expect room ok
+mark downloads
+remove 1
+expect entries 
+choose Back
+
+# History, newest first, and bookmarks.
+tap menu
+choose History
+expect entries Proof,The river at noon
+expect room ok
+mark history
+look river
+expect entries The river at noon
+look nothing of the kind
+expect entries 
+mark history-nothing
+look 
+remove 1
+expect entries The river at noon
+entry 1
+expect screen page
+expect title The river at noon
+tap menu
+choose Bookmarks
+expect entries The river at noon
+mark bookmarks
+choose Back
+
+# What is offered: the rest of the site's name after a letter, an open tab, a search.
+tap tabs
+tap new
+tap field
+letters 127
+expect bar 127.0.0.1:8765
+expect selected .0.0.1:8765
+mark offers
+type x
+expect bar 127x
+tap away
+expect offers off
+tap field
+type river
+expect offers The river at noon,river
+mark offers-tab
+offer 1
+expect tabs 1,0
+expect title The river at noon
+
+# Nothing of a private tab is kept.
+tap menu
+choose History
+choose Clear History
+choose Delete
+expect entries 
+mark history-empty
+choose Back
+tap tabs
+tap private
+tap new
+tap field
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+tap menu
+expect screen menu
+mark menu-private
+choose History
+expect entries 
+choose Back
+
+# A page that stops once comes back by itself.
+js window.marker = 'before' => before
+kill once
+expect reload off
+js String(window.marker) => undefined

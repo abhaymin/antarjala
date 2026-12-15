@@ -53,6 +53,11 @@ pub fn downloads() -> PathBuf {
     user_home().join("Downloads")
 }
 
+/// A phone's own first settings: site tiles, a background, and dark pages at night.
+pub fn phone_settings() -> Settings {
+    Settings { tiles: true, wall: "gradient".into(), wall_value: "wheat".into(), dusk: true, ..Default::default() }
+}
+
 pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
     std::fs::read(home().join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
@@ -113,6 +118,8 @@ pub struct Settings {
     /// The app, for "app": one of vault::APPS by name, or the full path of your own adapter.
     /// Set only from Settings: it is a command the browser runs.
     pub password_app: String,
+    /// On a phone: the bar at the "bottom" of the screen, or the "top".
+    pub bar: String,
 }
 
 /// "yt cats" goes to `template` with %s as the words (Keyword.swift).
@@ -157,6 +164,7 @@ impl Default for Settings {
             shows_reading: true,
             passwords: "browser".into(),
             password_app: "rbw".into(),
+            bar: "bottom".into(),
         }
     }
 }
@@ -237,6 +245,11 @@ pub struct Download {
     pub url: String,
     pub path: String,
     pub done: bool,
+}
+
+/// Whether a list of sites holds `host`, or the site it is under.
+pub fn holds(sites: &[String], host: &str) -> bool {
+    sites.iter().any(|s| host == s || (s.contains('.') && host.ends_with(&format!(".{s}"))))
 }
 
 /// A page seen: one entry per address, newest first, at most 5000.

@@ -74,6 +74,11 @@ pub fn speak(setting: &str) -> bool {
     true
 }
 
+/// The code of the language in use.
+pub fn now() -> &'static str {
+    NOW.read().unwrap().map_or("en", |n| n.0)
+}
+
 /// A label in the language in use.
 pub fn tr(en: &str) -> &str {
     NOW.read().unwrap().and_then(|n| n.1.get(en)).map_or(en, |s| s.as_str())
@@ -129,7 +134,7 @@ mod tests {
     fn every_word_asked_for_is_listed() {
         let en: Words = serde_json::from_str(include_str!("../../shared/lang/en.json")).unwrap();
         let mut bad = vec![];
-        for text in [include_str!("../../src/view.rs"), include_str!("../../src/browser.rs"), include_str!("../../src/web.rs"), include_str!("../../src/ext.rs"), include_str!("../../src/vault.rs"), include_str!("../../src/native.rs"), include_str!("address.rs")] {
+        for text in [include_str!("../../src/view.rs"), include_str!("../../src/browser.rs"), include_str!("../../src/web.rs"), include_str!("../../src/ext.rs"), include_str!("../../src/vault.rs"), include_str!("../../src/native.rs"), include_str!("address.rs"), include_str!("phone.rs")] {
             for ask in ["tr(\"", "fill(\"", ".note(\"", "Err(\"", "ok_or(\"", "placeholder(\""] {
                 for part in text.split(ask).skip(1) {
                     let Some(word) = part.split('"').next() else { continue };
@@ -140,6 +145,28 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "not in en.json:\n{}", bad.join("\n"));
+    }
+
+    /// The same for the iPhone's screens, which ask with `Core.word("…")` and `Core.fill("…")`.
+    #[test]
+    fn every_word_the_iphone_asks_for_is_listed() {
+        let en: Words = serde_json::from_str(include_str!("../../shared/lang/en.json")).unwrap();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ios");
+        let mut bad = vec![];
+        let mut asked = 0;
+        for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "swift")) {
+            let text = std::fs::read_to_string(file.path()).unwrap();
+            for ask in ["word(\"", "fill(\""] {
+                for part in text.split(ask).skip(1) {
+                    let Some(word) = part.split('"').next() else { continue };
+                    asked += 1;
+                    if !en.contains_key(word) {
+                        bad.push(format!("{:?}: “{word}”", file.file_name()));
+                    }
+                }
+            }
+        }
+        assert!(asked > 20 && bad.is_empty(), "not in en.json:\n{}", bad.join("\n"));
     }
 
     /// Said to extensions, which may compare them with Chrome's own words.

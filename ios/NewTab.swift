@@ -6,9 +6,17 @@ final class NewTab: UIView, UICollectionViewDelegate {
     var onOpen: (String) -> Void = { _ in }
     var onAdd: () -> Void = {}
     /// Said at the top: at night a private one looks like any other.
-    var secret = false { didSet { heading.isHidden = !secret } }
-    private let heading = UILabel()
-    private let wall = CAGradientLayer()
+    var secret = false { didSet { heading.isHidden = !secret; hint.isHidden = !secret } }
+    private let heading = UILabel(), hint = UILabel()
+    private let wall = CAGradientLayer(), photo = UIImageView(), veil = UIView()
+    /// Whether light words are read on it.
+    private(set) var dark = false
+    private(set) var picture: UIImage?
+    private var worn = ""
+    /// What the background is now, in words, for the tests: its kind, value, strength, and how much of it is veiled.
+    var wearing: String { worn.split(separator: " ").prefix(3).joined(separator: " ") + " veil \(veil.isHidden ? 0 : Int(((veil.backgroundColor?.cgColor.alpha ?? 0) * 100).rounded()))" }
+    private var low: [NSLayoutConstraint] = [], up: [NSLayoutConstraint] = []
+    var top = false { didSet { NSLayoutConstraint.deactivate(top ? low : up); NSLayoutConstraint.activate(top ? up : low) } }
     private var sites: [(url: String, title: String)] = []
     private var rows: UICollectionViewDiffableDataSource<Int, String>!
     private(set) var list: UICollectionView!
@@ -17,7 +25,22 @@ final class NewTab: UIView, UICollectionViewDelegate {
     override init(frame: CGRect) {
         super.init(frame: frame)
         layer.addSublayer(wall)
-        heading.text = Look.privately
+        wall.startPoint = CGPoint(x: 0.33, y: 0.03)   // the desktop's 160 degrees
+        wall.endPoint = CGPoint(x: 0.67, y: 0.97)
+        photo.contentMode = .scaleAspectFill
+        photo.clipsToBounds = true
+        for part in [photo, veil] {
+            part.frame = bounds
+            part.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            part.isHidden = true
+            addSubview(part)
+        }
+        hint.font = .preferredFont(forTextStyle: .subheadline)
+        hint.adjustsFontForContentSizeCategory = true
+        hint.textColor = Look.quiet
+        hint.numberOfLines = 0
+        hint.isHidden = true
+        hint.translatesAutoresizingMaskIntoConstraints = false
         heading.font = Look.font(24, .semibold, .title2)
         heading.adjustsFontForContentSizeCategory = true
         heading.textColor = Look.ink
@@ -46,22 +69,80 @@ final class NewTab: UIView, UICollectionViewDelegate {
         list.translatesAutoresizingMaskIntoConstraints = false
         addSubview(list)
         addSubview(heading)
-        NSLayoutConstraint.activate([
-            heading.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 16),
+        addSubview(hint)
+        low = [heading.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 16), list.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
+               list.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -Look.bar)]
+        up = [heading.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: Look.bar + 16), list.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: Look.bar),
+              list.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor)]
+        NSLayoutConstraint.activate(low + [
+            hint.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 4),
+            hint.leadingAnchor.constraint(equalTo: heading.leadingAnchor), hint.trailingAnchor.constraint(equalTo: heading.trailingAnchor),
             heading.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16),
             heading.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            list.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
             list.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
             list.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
-            list.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -Look.bar),
         ])
         let cell = UICollectionView.CellRegistration<Tile, String> { [weak self] cell, _, url in
             cell.show(self?.sites.first { $0.url == url })
         }
         rows = UICollectionViewDiffableDataSource(collectionView: list) { $0.dequeueConfiguredReusableCell(using: cell, for: $1, item: $2) }
-        fill()
+        words()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func words() {
+        heading.text = Core.word("Private tabs")
+        hint.text = Core.fill("Private tabs are never saved. They close when you close {app}.", [:])
+        fill()
+    }
+
+    /// The background chosen, as the desktop draws it: none, a colour, a gradient or a picture, under a veil of the
+    /// plain ground as strong as the strength leaves it. By night a light colour is only a tint. A private tab has noir.
+    func dress(_ prefs: [String: Any], night: Bool) {
+        let kind = secret ? "gradient" : prefs["wall"] as? String ?? "gradient", value = secret ? "noir" : prefs["wall_value"] as? String ?? ""
+        let strength = secret ? 1 : CGFloat(prefs["wall_strength"] as? Double ?? 1)
+        let stamp = kind == "picture" ? (try? FileManager.default.attributesOfItem(atPath: Core.dir.appendingPathComponent(Wall.file).path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0 : 0
+        let what = "\(kind) \(value) \(strength) \(night) \(secret) \(stamp)"
+        guard what != worn else { return }
+        worn = what
+        let ground: UInt32 = night ? 0x1c1c1c : 0xffffff
+        var top = ground, end = ground, light = Wall.light(ground)
+        picture = nil
+        switch kind {
+        case "colour":
+            let c = Wall.hex(value) ?? ground
+            (top, end, light) = (c, c, Wall.light(c))
+        case "gradient":
+            let one = Wall.all.first { $0.id == value } ?? Wall.all[0]
+            (top, end, light) = (one.top, one.end, one.dark ? 0.2 : 0.8)
+        case "picture":
+            picture = UIImage(contentsOfFile: Core.dir.appendingPathComponent(Wall.file).path)?.preparingForDisplay()
+            light = picture.map { Self.isDark($0) ? 0.2 : 0.8 } ?? light
+        default: break
+        }
+        let dim: CGFloat = night && light >= 0.5 && kind != "none" ? 0.16 : 1
+        if dim < 1 { light *= 0.16 }
+        light = light * strength + Wall.light(ground) * (1 - strength)
+        dark = secret || light < 0.5
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wall.colors = [Wall.colour(top, dim: dim).cgColor, Wall.colour(end, dim: dim).cgColor]
+        CATransaction.commit()
+        photo.image = picture
+        photo.isHidden = picture == nil
+        // Over a picture, a little of the ground so that the sites' names are read; and what the strength leaves.
+        let over = picture == nil ? 1 - strength : 1 - strength * (night ? 0.5 : 0.75)
+        veil.isHidden = over < 0.01
+        veil.backgroundColor = picture == nil ? Wall.colour(ground).withAlphaComponent(over) : UIColor(white: dark ? 0 : 1, alpha: over)
+    }
+
+    private static func isDark(_ image: UIImage) -> Bool {
+        var one = [UInt8](repeating: 0, count: 4)
+        guard let small = image.cgImage, let at = CGContext(data: &one, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        at.interpolationQuality = .medium
+        at.draw(small, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return 0.2126 * Double(one[0]) + 0.7152 * Double(one[1]) + 0.0722 * Double(one[2]) < 128
+    }
 
     var names: String { sites.map(\.title).joined(separator: ",") }
 
@@ -71,6 +152,8 @@ final class NewTab: UIView, UICollectionViewDelegate {
         now.appendSections([0])
         var seen = Set<String>()
         now.appendItems(sites.map(\.url).filter { seen.insert($0).inserted } + (sites.count < 12 ? [Self.add] : []))
+        let old = Set(rows.snapshot().itemIdentifiers)
+        now.reconfigureItems(now.itemIdentifiers.filter(old.contains))   // a picture or a word may be new
         rows.apply(now, animatingDifferences: false)
     }
 
@@ -79,18 +162,7 @@ final class NewTab: UIView, UICollectionViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         wall.frame = bounds
-        // Wheat by day and noir by night, at the desktop's 160 degrees (src/view.rs, GRADIENTS).
-        let night = traitCollection.userInterfaceStyle == .dark
-        wall.colors = (night ? [0x1e, 0x0b].map { UIColor(white: $0 / 255, alpha: 1).cgColor }
-                             : [UIColor(red: 1, green: 0xf8 / 255, blue: 0xee / 255, alpha: 1).cgColor, UIColor(red: 0xfe / 255, green: 0xda / 255, blue: 0xb8 / 255, alpha: 1).cgColor])
-        wall.startPoint = CGPoint(x: 0.33, y: 0.03)
-        wall.endPoint = CGPoint(x: 0.67, y: 0.97)
         CATransaction.commit()
-    }
-
-    override func traitCollectionDidChange(_ before: UITraitCollection?) {
-        super.traitCollectionDidChange(before)
-        setNeedsLayout()
     }
 
     func collectionView(_ view: UICollectionView, didSelectItemAt at: IndexPath) {
@@ -122,11 +194,11 @@ final class NewTab: UIView, UICollectionViewDelegate {
     }
 
     private final class Tile: UICollectionViewCell {
-        private let box = UIView(), badge = Badge(), name = UILabel(), plus = UIImageView(image: Look.plus)
+        private let box = Card(line: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.1) : .clear }), badge = Badge(grows: false), name = UILabel(), plus = UIImageView(image: Look.plus)
 
         override init(frame: CGRect) {
             super.init(frame: frame)
-            box.backgroundColor = Look.grey(0xff, 0x26)
+            box.backgroundColor = Look.grey(0xff, 0x2d)
             box.layer.cornerRadius = Look.corner
             name.font = Look.font(13, .regular, .footnote)
             name.adjustsFontForContentSizeCategory = true

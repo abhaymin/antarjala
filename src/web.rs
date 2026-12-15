@@ -392,7 +392,7 @@ fn unbase64(s: &str) -> Option<Vec<u8>> {
 }
 
 pub fn paused(sites: &[String], host: &str) -> bool {
-    sites.iter().any(|s| host == s || (s.contains('.') && host.ends_with(&format!(".{s}"))))
+    store::holds(sites, host)
 }
 
 pub fn tune_all(b: &mut Browser) {

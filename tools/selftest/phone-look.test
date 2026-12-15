@@ -1,0 +1,95 @@
+# Every screen of the iPhone, pictured and measured (a .layout file beside each picture): run it in light, dark,
+# Urdu and the largest text, and read the pictures beside each other.
+expect shield ready
+set wall gradient
+set wall_value wheat
+site example.com
+shot 01-new-tab
+tap menu
+shot 02-menu-blank
+choose Bookmarks
+shot 03-bookmarks-empty
+choose Back
+tap field
+shot 04-typing
+type 127.0.0.1:8765/article.html
+press enter
+expect title The river at noon
+shot 05-page
+tap menu
+shot 06-menu
+choose Bookmark
+shot 07-note
+tap field
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+js (location.href = '/notes.bin', 1) => 1
+expect url phone.html
+tap menu
+choose History
+shot 08-history
+choose Back
+tap menu
+choose Bookmarks
+shot 09-bookmarks
+choose Back
+tap menu
+choose Downloads
+shot 10-downloads
+choose Back
+tap menu
+choose Settings
+shot 11-settings
+choose Appearance
+shot 12-appearance
+end
+shot 12b-appearance-end
+choose A colour
+end
+shot 13-appearance-colour
+choose Off
+shot 14-appearance-off
+choose A gradient
+choose Edge to edge
+shot 15-appearance-edge
+choose As a card
+choose Back
+choose Language
+shot 16-language
+choose Back
+choose Search
+shot 17-search
+end
+shot 17b-search-end
+choose Back
+choose Privacy
+shot 18-privacy
+choose Back
+choose Passwords
+shot 19-passwords
+choose Back
+choose About
+shot 20-about
+choose Back
+choose Back
+tap tabs
+shot 21-grid
+tap private
+shot 22-private-empty
+tap new
+shot 23-private-new
+tap tabs
+close 1
+tap done
+tap field
+type river
+shot 24-offers
+tap away
+scroll 400
+shot 25-strip
+tap strip
+kill web
+shot 26-stopped
+tap reload
+expect reload off
