@@ -67,3 +67,19 @@ js window.early => function
 js String(window.marker) => undefined
 js window.got => blocked
 mark end
+
+# A page that cannot be opened is said so, with its address, and Back leads to the page before it.
+tap field
+type 127.0.0.1:8799/none
+press enter
+expect reload on
+expect url 127.0.0.1:8799/none
+expect bar 127.0.0.1
+mark failed
+tap reload
+expect reload on
+expect back on
+tap back
+expect reload off
+expect url 127.0.0.1:8765/phone.html
+js window.early => function

@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.os.Build
@@ -32,6 +33,9 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.util.Locale
@@ -39,6 +43,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import org.wpewebkit.WPEApplication
 import org.wpewebkit.wpeview.UserContent
+import org.wpewebkit.wpeview.WPEResourceError
+import org.wpewebkit.wpeview.WPEResourceRequest
+import org.wpewebkit.wpeview.WebChromeClient
 import org.wpewebkit.wpeview.WebContext
 import org.wpewebkit.wpeview.WebView
 import org.wpewebkit.wpeview.WebViewClient
@@ -60,10 +67,16 @@ class MainActivity : Activity() {
     lateinit var field: EditText
     lateinit var reload: Button
     lateinit var back: ImageButton
+    private lateinit var said: TextView
+    private lateinit var room: ScrollView   // over the page, so it is there only while it has something to say
+    private lateinit var clear: ImageButton
+    lateinit var line: ProgressBar   // across the top of the page while it loads, as on the iPhone
     private lateinit var root: LinearLayout
     lateinit var bar: LinearLayout
     private lateinit var middle: FrameLayout
     private lateinit var edge: Edge
+    private lateinit var resting: InsetDrawable
+    private lateinit var edited: InsetDrawable
     private var goesBack = false
     val heard = ArrayList<String>()
     var filter: UserContent.Filter? = null
@@ -71,6 +84,7 @@ class MainActivity : Activity() {
     private var held: String? = null
     private var open: String? = null   // from the moment it is asked for
     private var settled = false
+    private var lost: String? = null   // the address that could not be opened, while the card says so
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -118,9 +132,23 @@ class MainActivity : Activity() {
     }
 
     fun load(to: String) {
-        reload.visibility = View.GONE
+        quiet()
         open = to
         if (settled) page.loadUrl(to) else held = to
+    }
+
+    private fun quiet() {
+        lost = null
+        said.visibility = View.GONE
+        room.visibility = View.GONE
+    }
+
+    /** Shown from the start of a load to its end; it fades in and out, and moves without easing when motion is off. */
+    private fun loading(progress: Int) {
+        val on = progress in 1..99
+        if (on && line.alpha == 0f) line.setProgress(0, false)
+        line.setProgress(progress, on && android.animation.ValueAnimator.areAnimatorsEnabled())
+        line.animate().alpha(if (on) 1f else 0f).setDuration(200)
     }
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
@@ -128,15 +156,38 @@ class MainActivity : Activity() {
     private fun build() {
         page = WebView(this, (application as App).web)
         page.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView, to: String) = at(to)
+            override fun onPageStarted(view: WebView, to: String) = at(to, page.visibility == View.VISIBLE || url.isEmpty())
             override fun doUpdateVisitedHistory(view: WebView, to: String, isReload: Boolean) = at(to)
-            override fun onWebProcessTerminated(view: WebView, reason: Int) { reload.visibility = View.VISIBLE }
+            override fun onWebProcessTerminated(view: WebView, reason: Int) { room.visibility = View.VISIBLE }
+
+            // The engine has a page of its own for this, in English alone. The card says it instead, and the engine's
+            // stays below, unseen: Back leads from it to the page before. (It says nothing of a load that was stopped.)
+            override fun onReceivedError(view: WebView, request: WPEResourceRequest, error: WPEResourceError) {
+                if (!request.isForMainFrame) return
+                val to = request.url.toString()
+                lost = to
+                // Kept apart: why may read the other way.
+                said.text = Core.word("The page couldn't open: {why}").replace("{why}", "\u2068${error.description}\u2069")
+                said.visibility = View.VISIBLE
+                room.visibility = View.VISIBLE
+                loading(100)
+                at(to)
+            }
         }
+        page.setWebChromeClient(object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, progress: Int) = loading(progress)
+        })
+        line = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { alpha = 0f; max = 100 }
         reload = Button(this).apply {
             text = Core.word("Reload")
             isAllCaps = false
+            setOnClickListener { quiet(); page.reload() }   // not asked for anew, which Back would stop at
+            setTypeface(Typeface.create(Typeface.DEFAULT, 600, false))
+        }
+        said = TextView(this).apply {
+            gravity = Gravity.CENTER
             visibility = View.GONE
-            setOnClickListener { visibility = View.GONE; page.reload() }
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
         }
         field = EditText(this).apply {
             hint = Core.word("Search or enter address")
@@ -146,9 +197,11 @@ class MainActivity : Activity() {
             includeFontPadding = false
             if (Build.VERSION.SDK_INT >= 35) isLocalePreferredLineHeightForMinimumUsed = false   // Urdu's is too tall for a bar
             gravity = Gravity.CENTER
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR   // an address reads from the left in every language
             setSelectAllOnFocus(true)
             // The keyboard is asked for: Android 17 leaves it away when the tap that brings the focus also selects the text.
-            setOnFocusChangeListener { _, on -> name(); backward(); if (on) post(::keyboard) }
+            setOnFocusChangeListener { _, on -> name(); backward(); editing(); if (on) post(::keyboard) }
+            addOnLayoutChangeListener { _, l, _, r, _, wasL, _, wasR, _ -> if (r - l != wasR - wasL) post { if (!isFocused) name() } }
             setOnClickListener { keyboard() }
             setOnEditorActionListener { _, _, _ -> go(); true }
         }
@@ -158,15 +211,35 @@ class MainActivity : Activity() {
             contentDescription = Core.word("Back")
             setOnClickListener { page.goBack() }
         }
+        clear = ImageButton(this).apply {
+            setImageResource(R.drawable.clear)
+            background = null
+            contentDescription = Core.word("Clear the address")
+            visibility = View.GONE
+            setOnClickListener { field.text.clear() }
+        }
         edge = Edge()
         middle = FrameLayout(this)
         middle.addView(page, MATCH_PARENT, MATCH_PARENT)
+        middle.addView(line, FrameLayout.LayoutParams(MATCH_PARENT, dp(3), Gravity.TOP))
         middle.addView(edge, MATCH_PARENT, MATCH_PARENT)
-        middle.addView(reload, FrameLayout.LayoutParams(WRAP_CONTENT, dp(48), Gravity.CENTER))
+        val notice = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(32), dp(24), dp(32), dp(24))
+            addView(said, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(24) })
+            addView(reload, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
+        // It scrolls for the largest text on a phone held sideways.
+        room = ScrollView(this).apply { isFillViewport = true; visibility = View.GONE; addView(notice, MATCH_PARENT, WRAP_CONTENT) }
+        middle.addView(room, MATCH_PARENT, MATCH_PARENT)
         bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(back, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
-            addView(field, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8); marginEnd = dp(16) })
+            addView(FrameLayout(context).apply {
+                addView(field, MATCH_PARENT, MATCH_PARENT)
+                addView(clear, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END))
+            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8); marginEnd = dp(16) })
         }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -220,11 +293,22 @@ class MainActivity : Activity() {
         field.setTextSize(COMPLEX_UNIT_PX, dp(16) * min(resources.configuration.fontScale, 1.3f))
         field.setTextColor(ink)
         field.setHintTextColor(grey(0x5c, 0xa6))
-        val spare = dp(48) - dp(40)   // 40 to see, 48 to touch
-        field.background = InsetDrawable(GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(wash) }, 0, spare - spare / 2, 0, spare / 2)
-        field.setPadding(dp(16), 0, dp(16), 0)
-        reload.setTextColor(ink)
-        reload.background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(wash) }
+        fun look(shape: GradientDrawable.() -> Unit): InsetDrawable {
+            val spare = dp(48) - dp(40)   // 40 to see, 48 to touch
+            return InsetDrawable(GradientDrawable().apply { cornerRadius = dp(16).toFloat(); shape() }, 0, spare - spare / 2, 0, spare / 2)
+        }
+        resting = look { setColor(wash) }
+        edited = look { setColor(ground); setStroke(dp(2), ink) }
+        clear.imageTintList = ColorStateList.valueOf(ink)
+        line.progressTintList = ColorStateList.valueOf(ink)
+        line.progressBackgroundTintList = ColorStateList.valueOf(0)
+        editing()
+        said.setTextColor(grey(0x5c, 0xa6))
+        said.textSize = 16f
+        reload.textSize = 16f
+        reload.setTextColor(ground)
+        reload.background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(ink) }
+        reload.minHeight = dp(48)
         reload.setPadding(dp(24), 0, dp(24), 0)
         window.statusBarColor = frame
         window.navigationBarColor = frame
@@ -233,12 +317,24 @@ class MainActivity : Activity() {
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else bars, bars)
     }
 
-    private fun at(to: String) {
+    /** While the address is edited it has the whole bar, a line around it and a button that empties it. */
+    private fun editing() {
+        val on = field.isFocused
+        back.visibility = if (on) View.GONE else View.VISIBLE
+        clear.visibility = if (on) View.VISIBLE else View.GONE
+        (field.parent as View).layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8); marginEnd = dp(if (on) 8 else 16) }
+        field.background = if (on) edited else resting
+        field.setPaddingRelative(dp(16), 0, dp(if (on) 48 else 16), 0)
+    }
+
+    /** Where the page is. One that takes the place of a failed one is shown once the first of it is here. */
+    private fun at(to: String, shown: Boolean = true) {
+        if (lost != null && to != lost) quiet()
         url = if (to == "about:blank") "" else to
         if (url.isNotEmpty()) open = url
         // Before the first address it is the app's ground that shows. The page's own is WebKit's to choose: white, or
         // dark where the page says it can be, and never ours, which would put a plain page's black text on our dark.
-        page.visibility = if (url.isEmpty()) View.INVISIBLE else View.VISIBLE
+        page.visibility = if (url.isEmpty() || lost != null || !shown) View.INVISIBLE else View.VISIBLE
         if (!field.isFocused) name()
         backward()
     }
@@ -267,8 +363,10 @@ class MainActivity : Activity() {
     private fun name() {
         val editing = field.isFocused
         field.gravity = if (editing) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
-        field.ellipsize = if (editing) null else TextUtils.TruncateAt.END
-        field.setText(if (url.isEmpty()) "" else Core.ask(if (editing) "editable" else "host", "url" to url).optString("text"))
+        val text = if (url.isEmpty()) "" else Core.ask(if (editing) "editable" else "host", "url" to url).optString("text")
+        // A name too long loses its beginning: its end says whose site it is. (A field that can be edited won't by itself.)
+        val room = field.width - 2 * dp(16)
+        field.setText(if (editing || room <= 0) text else TextUtils.ellipsize(text, field.paint, room.toFloat(), TextUtils.TruncateAt.START))
         if (editing) field.selectAll()
     }
 

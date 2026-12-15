@@ -69,4 +69,16 @@ expect split 3
 key Split
 expect split 0
 expect tabs 4
+
+# The buttons on a row do what a right-click does: the menu, and a tab beside the page in front.
+click row example.com
+hover row example.org
+wait 500
+mark buttons
+click beside example.org
+expect split 2
+expect url example.org
+click more example.com
+expect menu open
+mark menu
 quit

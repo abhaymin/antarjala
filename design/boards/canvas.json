@@ -1,1 +1,423 @@
-{"v":3,"createdOnFiles":{"v":1,"at":"2026-12-05T14:05:00Z"},"title":"Search replicas — redesign from the videos","launch":{"view":"canvas"},"pages":[],"boards":{"Main.dc.html":{"x":0,"y":0,"w":1280,"h":820,"title":"Side tabs · the page as a card","expand":"fill"},"Split.dc.html":{"x":1360,"y":0,"w":1280,"h":820,"title":"Split View · two cards","expand":"fill"},"Field.dc.html":{"x":2720,"y":0,"w":1280,"h":820,"title":"The field · suggestions, security, refusal","expand":"fill"},"Settings.dc.html":{"x":0,"y":1240,"w":1280,"h":820,"title":"Settings is a tab","expand":"fill"},"GlassIcons.dc.html":{"x":1360,"y":1240,"w":1280,"h":820,"title":"Glass · icons only, on the right","expand":"fill"},"TopLight.dc.html":{"x":2720,"y":1240,"w":1280,"h":820,"title":"Tabs across the top · edge to edge","expand":"fill"},"Icons.dc.html":{"x":0,"y":2480,"w":1280,"h":820,"title":"One icon set"},"AppIcons.dc.html":{"x":1360,"y":2480,"w":1280,"h":820,"title":"Two app icons"},"Backgrounds.dc.html":{"x":2720,"y":2480,"w":1280,"h":820,"title":"Backgrounds · pastel or noir"},"AgentsConnect.dc.html":{"x":0,"y":3720,"w":1280,"h":820,"title":"Agents · connect and allow","expand":"fill"},"AgentAtWork.dc.html":{"x":1360,"y":3720,"w":1280,"h":820,"title":"An agent at work","expand":"fill"},"Sync.dc.html":{"x":2720,"y":3720,"w":1280,"h":820,"title":"Sync through a folder","expand":"fill"},"iPhonePage.dc.html":{"x":0,"y":4960,"w":402,"h":874,"title":"iPhone · a page"},"iPhoneAddress.dc.html":{"x":482,"y":4960,"w":402,"h":874,"title":"iPhone · typing an address"},"iPhoneNewTab.dc.html":{"x":964,"y":4960,"w":402,"h":874,"title":"iPhone · a new tab, Wheat"},"iPhoneTabs.dc.html":{"x":1446,"y":4960,"w":402,"h":874,"title":"iPhone · tabs"},"iPhonePrivate.dc.html":{"x":1928,"y":4960,"w":402,"h":874,"title":"iPhone · private tabs"},"iPhoneMenu.dc.html":{"x":2410,"y":4960,"w":402,"h":874,"title":"iPhone · the menu"},"iPhoneSettings.dc.html":{"x":2892,"y":4960,"w":402,"h":874,"title":"iPhone · Settings"},"iPhoneAppearance.dc.html":{"x":3374,"y":4960,"w":402,"h":874,"title":"iPhone · Appearance, dark"},"iPhoneReading.dc.html":{"x":3856,"y":4960,"w":402,"h":874,"title":"iPhone · reading, the bar out of the way, dark"},"iPhoneStopped.dc.html":{"x":4338,"y":4960,"w":402,"h":874,"title":"iPhone · a page that stopped, dark"},"iPhoneTamilLarge.dc.html":{"x":4820,"y":4960,"w":402,"h":874,"title":"iPhone · Tamil, at a large text size"},"AndroidPage.dc.html":{"x":0,"y":6260,"w":411,"h":923,"title":"Android · a page"},"AndroidAddress.dc.html":{"x":491,"y":6260,"w":411,"h":923,"title":"Android · typing an address"},"AndroidNewTab.dc.html":{"x":982,"y":6260,"w":411,"h":923,"title":"Android · a new tab, Wheat"},"AndroidTabs.dc.html":{"x":1473,"y":6260,"w":411,"h":923,"title":"Android · tabs"},"AndroidPrivate.dc.html":{"x":1964,"y":6260,"w":411,"h":923,"title":"Android · private tabs"},"AndroidMenu.dc.html":{"x":2455,"y":6260,"w":411,"h":923,"title":"Android · the menu"},"AndroidSettings.dc.html":{"x":2946,"y":6260,"w":411,"h":923,"title":"Android · Settings"},"AndroidAppearance.dc.html":{"x":3437,"y":6260,"w":411,"h":923,"title":"Android · Appearance, dark"},"AndroidReading.dc.html":{"x":3928,"y":6260,"w":411,"h":923,"title":"Android · reading, the bar out of the way, dark"},"AndroidStopped.dc.html":{"x":4419,"y":6260,"w":411,"h":923,"title":"Android · a page that stopped, dark"},"AndroidUrdu.dc.html":{"x":4910,"y":6260,"w":411,"h":923,"title":"Android · Urdu, mirrored"},"PhoneSizes.dc.html":{"x":0,"y":7303,"w":1280,"h":820,"title":"The sizes, beside the desktop's"}},"order":["Main.dc.html","Split.dc.html","Field.dc.html","Settings.dc.html","GlassIcons.dc.html","TopLight.dc.html","Icons.dc.html","AppIcons.dc.html","Backgrounds.dc.html","AgentsConnect.dc.html","AgentAtWork.dc.html","Sync.dc.html","iPhonePage.dc.html","iPhoneAddress.dc.html","iPhoneNewTab.dc.html","iPhoneTabs.dc.html","iPhonePrivate.dc.html","iPhoneMenu.dc.html","iPhoneSettings.dc.html","iPhoneAppearance.dc.html","iPhoneReading.dc.html","iPhoneStopped.dc.html","iPhoneTamilLarge.dc.html","AndroidPage.dc.html","AndroidAddress.dc.html","AndroidNewTab.dc.html","AndroidTabs.dc.html","AndroidPrivate.dc.html","AndroidMenu.dc.html","AndroidSettings.dc.html","AndroidAppearance.dc.html","AndroidReading.dc.html","AndroidStopped.dc.html","AndroidUrdu.dc.html","PhoneSizes.dc.html"],"notes":{"t1":{"x":0,"y":-300,"text":"The window, as the videos show Search","kind":"title1","maxW":4000},"t2":{"x":0,"y":940,"text":"Settings and the other layouts","kind":"title1","maxW":4000},"t3":{"x":0,"y":2180,"text":"Icons and colours","kind":"title1","maxW":4000},"t4":{"x":0,"y":3420,"text":"Agents and sync","kind":"title1","maxW":4000},"viable":{"x":-660,"y":0,"w":580,"size":"m","fill":"green","text":"What the replicas can build today\n\nBuildable now, both ports:\n• The page as a card or edge to edge, the top row's back / forward / reload, the site said at rest on the live tab, Split View as two cards with a paired box in the column, icons only, tabs on the right or across the top, Settings as a tab with search, the drawn icon set, the app icons.\n\nBuildable, with a catch:\n• Rounded corners on the page. The Rust port can't clip a web page, so four small corner pieces are painted over it in the frame's colour. The V port clips it with CSS.\n• Glass. Linux blurs through KWin only; other desktops get a plain tint.\n• The 74% veil behind the field. In the Rust port anything drawn over a page replaces it, so the veil may have to be solid (Search's own “Hide the page behind the field”). To be tested.\n\nNot buildable off the Mac:\n• Liquid Glass and the Liquid Glass tab (Apple's material). The boards use Frosted only."},"t5":{"x":0,"y":4660,"text":"iPhone","kind":"title1","maxW":4000},"t6":{"x":0,"y":5960,"text":"Android","kind":"title1","maxW":4000},"phones":{"x":-660,"y":4960,"w":580,"size":"m","fill":"green","text":"What the phones can build today\n\nThese are drawings, not pictures of the apps. Only the page and its bar exist so far, and they still look plainer than this.\n\nBuildable now, both phones:\n• The bar, the address with suggestions above the keyboard, tabs, private tabs, the new tab page, the menu, Settings.\n\nBuildable, with a catch:\n• The page's rounded corners. On Android they are painted over the page, as on the desktop.\n• The bar shrinking while you read. On Android the page must not be resized while the bar moves. To be tested.\n\nNot solved:\n• Android runs web pages as the same user as the app. No everyday use until pages are kept apart.\n\nChanges to the first design, approved 14 December 2026:\n• The shrunken bar keeps the site's name, where the design hid the bar.\n• The menu has a button in the bar. A long press on the name still opens it.\n• Done is at the bottom, where the tabs button was.\n• The bar can sit at the top."}}}
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-05T14:05:00Z"
+  },
+  "title": "Search replicas — redesign from the videos",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 820,
+      "title": "Side tabs · the page as a card",
+      "expand": "fill"
+    },
+    "Split.dc.html": {
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 820,
+      "title": "Split View · two cards",
+      "expand": "fill"
+    },
+    "Field.dc.html": {
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 820,
+      "title": "The field · suggestions, security, refusal",
+      "expand": "fill"
+    },
+    "Settings.dc.html": {
+      "x": 0,
+      "y": 1240,
+      "w": 1280,
+      "h": 820,
+      "title": "Settings is a tab",
+      "expand": "fill"
+    },
+    "GlassIcons.dc.html": {
+      "x": 1360,
+      "y": 1240,
+      "w": 1280,
+      "h": 820,
+      "title": "Glass · icons only, on the right",
+      "expand": "fill"
+    },
+    "TopLight.dc.html": {
+      "x": 2720,
+      "y": 1240,
+      "w": 1280,
+      "h": 820,
+      "title": "Tabs across the top · edge to edge",
+      "expand": "fill"
+    },
+    "Icons.dc.html": {
+      "x": 0,
+      "y": 2480,
+      "w": 1280,
+      "h": 820,
+      "title": "One icon set"
+    },
+    "AppIcons.dc.html": {
+      "x": 1360,
+      "y": 2480,
+      "w": 1280,
+      "h": 820,
+      "title": "Two app icons"
+    },
+    "Backgrounds.dc.html": {
+      "x": 2720,
+      "y": 2480,
+      "w": 1280,
+      "h": 820,
+      "title": "Backgrounds · pastel or noir"
+    },
+    "AgentsConnect.dc.html": {
+      "x": 0,
+      "y": 3720,
+      "w": 1280,
+      "h": 820,
+      "title": "Agents · connect and allow",
+      "expand": "fill"
+    },
+    "AgentAtWork.dc.html": {
+      "x": 1360,
+      "y": 3720,
+      "w": 1280,
+      "h": 820,
+      "title": "An agent at work",
+      "expand": "fill"
+    },
+    "Sync.dc.html": {
+      "x": 2720,
+      "y": 3720,
+      "w": 1280,
+      "h": 820,
+      "title": "Sync · where to keep it, passwords included",
+      "expand": "fill"
+    },
+    "iPhonePage.dc.html": {
+      "x": 0,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · a page"
+    },
+    "iPhoneAddress.dc.html": {
+      "x": 482,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · typing an address"
+    },
+    "iPhoneNewTab.dc.html": {
+      "x": 964,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · a new tab, Wheat"
+    },
+    "iPhoneTabs.dc.html": {
+      "x": 1446,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · tabs"
+    },
+    "iPhonePrivate.dc.html": {
+      "x": 1928,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · private tabs"
+    },
+    "iPhoneMenu.dc.html": {
+      "x": 2410,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · the menu"
+    },
+    "iPhoneSettings.dc.html": {
+      "x": 2892,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · Settings"
+    },
+    "iPhoneAppearance.dc.html": {
+      "x": 3374,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · Appearance, dark"
+    },
+    "iPhoneReading.dc.html": {
+      "x": 3856,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · reading, the bar out of the way, dark"
+    },
+    "iPhoneStopped.dc.html": {
+      "x": 4338,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · a page that stopped, dark"
+    },
+    "iPhoneTamilLarge.dc.html": {
+      "x": 4820,
+      "y": 4960,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · Tamil, at a large text size"
+    },
+    "AndroidPage.dc.html": {
+      "x": 0,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · a page"
+    },
+    "AndroidAddress.dc.html": {
+      "x": 491,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · typing an address"
+    },
+    "AndroidNewTab.dc.html": {
+      "x": 982,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · a new tab, Wheat"
+    },
+    "AndroidTabs.dc.html": {
+      "x": 1473,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · tabs"
+    },
+    "AndroidPrivate.dc.html": {
+      "x": 1964,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · private tabs"
+    },
+    "AndroidMenu.dc.html": {
+      "x": 2455,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · the menu"
+    },
+    "AndroidSettings.dc.html": {
+      "x": 2946,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · Settings"
+    },
+    "AndroidAppearance.dc.html": {
+      "x": 3437,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · Appearance, dark"
+    },
+    "AndroidReading.dc.html": {
+      "x": 3928,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · reading, the bar out of the way, dark"
+    },
+    "AndroidStopped.dc.html": {
+      "x": 4419,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · a page that stopped, dark"
+    },
+    "AndroidUrdu.dc.html": {
+      "x": 4910,
+      "y": 6260,
+      "w": 411,
+      "h": 923,
+      "title": "Android · Urdu, mirrored"
+    },
+    "PhoneSizes.dc.html": {
+      "x": 0,
+      "y": 7303,
+      "w": 1280,
+      "h": 820,
+      "title": "The sizes, beside the desktop's"
+    },
+    "Passwords.dc.html": {
+      "x": 0,
+      "y": 8443,
+      "w": 1280,
+      "h": 820,
+      "title": "Passwords · the vault",
+      "expand": "fill"
+    },
+    "SignIn.dc.html": {
+      "x": 1360,
+      "y": 8443,
+      "w": 1280,
+      "h": 820,
+      "title": "Passwords · fill a sign-in, save a new one",
+      "expand": "fill"
+    },
+    "iPhonePasswords.dc.html": {
+      "x": 0,
+      "y": 9663,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · Passwords"
+    },
+    "iPhoneSync.dc.html": {
+      "x": 482,
+      "y": 9663,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · Sync"
+    },
+    "iPhoneFill.dc.html": {
+      "x": 964,
+      "y": 9663,
+      "w": 402,
+      "h": 874,
+      "title": "iPhone · fill a sign-in"
+    },
+    "AndroidPasswords.dc.html": {
+      "x": 0,
+      "y": 10937,
+      "w": 411,
+      "h": 923,
+      "title": "Android · Passwords"
+    },
+    "AndroidSync.dc.html": {
+      "x": 491,
+      "y": 10937,
+      "w": 411,
+      "h": 923,
+      "title": "Android · Sync"
+    },
+    "AndroidSave.dc.html": {
+      "x": 982,
+      "y": 10937,
+      "w": 411,
+      "h": 923,
+      "title": "Android · a strong password, saved"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Split.dc.html",
+    "Field.dc.html",
+    "Settings.dc.html",
+    "GlassIcons.dc.html",
+    "TopLight.dc.html",
+    "Icons.dc.html",
+    "AppIcons.dc.html",
+    "Backgrounds.dc.html",
+    "AgentsConnect.dc.html",
+    "AgentAtWork.dc.html",
+    "Sync.dc.html",
+    "iPhonePage.dc.html",
+    "iPhoneAddress.dc.html",
+    "iPhoneNewTab.dc.html",
+    "iPhoneTabs.dc.html",
+    "iPhonePrivate.dc.html",
+    "iPhoneMenu.dc.html",
+    "iPhoneSettings.dc.html",
+    "iPhoneAppearance.dc.html",
+    "iPhoneReading.dc.html",
+    "iPhoneStopped.dc.html",
+    "iPhoneTamilLarge.dc.html",
+    "AndroidPage.dc.html",
+    "AndroidAddress.dc.html",
+    "AndroidNewTab.dc.html",
+    "AndroidTabs.dc.html",
+    "AndroidPrivate.dc.html",
+    "AndroidMenu.dc.html",
+    "AndroidSettings.dc.html",
+    "AndroidAppearance.dc.html",
+    "AndroidReading.dc.html",
+    "AndroidStopped.dc.html",
+    "AndroidUrdu.dc.html",
+    "PhoneSizes.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": -300,
+      "text": "The window, as the videos show Search",
+      "kind": "title1",
+      "maxW": 4000
+    },
+    "t2": {
+      "x": 0,
+      "y": 940,
+      "text": "Settings and the other layouts",
+      "kind": "title1",
+      "maxW": 4000
+    },
+    "t3": {
+      "x": 0,
+      "y": 2180,
+      "text": "Icons and colours",
+      "kind": "title1",
+      "maxW": 4000
+    },
+    "t4": {
+      "x": 0,
+      "y": 3420,
+      "text": "Agents and sync",
+      "kind": "title1",
+      "maxW": 4000
+    },
+    "viable": {
+      "x": -660,
+      "y": 0,
+      "w": 580,
+      "size": "m",
+      "fill": "green",
+      "text": "What the replicas can build today\n\nBuildable now, both ports:\n• The page as a card or edge to edge, the top row's back / forward / reload, the site said at rest on the live tab, Split View as two cards with a paired box in the column, icons only, tabs on the right or across the top, Settings as a tab with search, the drawn icon set, the app icons.\n\nBuildable, with a catch:\n• Rounded corners on the page. The Rust port can't clip a web page, so four small corner pieces are painted over it in the frame's colour. The V port clips it with CSS.\n• Glass. Linux blurs through KWin only; other desktops get a plain tint.\n• The 74% veil behind the field. In the Rust port anything drawn over a page replaces it, so the veil may have to be solid (Search's own “Hide the page behind the field”). To be tested.\n\nNot buildable off the Mac:\n• Liquid Glass and the Liquid Glass tab (Apple's material). The boards use Frosted only."
+    },
+    "t5": {
+      "x": 0,
+      "y": 4660,
+      "text": "iPhone",
+      "kind": "title1",
+      "maxW": 4000
+    },
+    "t6": {
+      "x": 0,
+      "y": 5960,
+      "text": "Android",
+      "kind": "title1",
+      "maxW": 4000
+    },
+    "phones": {
+      "x": -660,
+      "y": 4960,
+      "w": 580,
+      "size": "m",
+      "fill": "green",
+      "text": "What the phones can build today\n\nThese are drawings, not pictures of the apps. Only the page and its bar exist so far, and they still look plainer than this.\n\nBuildable now, both phones:\n• The bar, the address with suggestions above the keyboard, tabs, private tabs, the new tab page, the menu, Settings.\n\nBuildable, with a catch:\n• The page's rounded corners. On Android they are painted over the page, as on the desktop.\n• The bar shrinking while you read. On Android the page must not be resized while the bar moves. To be tested.\n\nNot solved:\n• Android runs web pages as the same user as the app. No everyday use until pages are kept apart.\n\nChanges to the first design, approved 14 December 2026:\n• The shrunken bar keeps the site's name, where the design hid the bar.\n• The menu has a button in the bar. A long press on the name still opens it.\n• Done is at the bottom, where the tabs button was.\n• The bar can sit at the top."
+    }
+  }
+}
