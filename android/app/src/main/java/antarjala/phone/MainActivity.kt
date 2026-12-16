@@ -112,7 +112,8 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     lateinit var bar: LinearLayout
     private lateinit var middle: FrameLayout
-    private lateinit var edge: Edge
+    lateinit var edge: Edge
+        private set
     private lateinit var resting: InsetDrawable
     private lateinit var edited: InsetDrawable
     private var goesBack = false
@@ -123,6 +124,7 @@ class MainActivity : Activity() {
     lateinit var home: File
         private set
     private lateinit var scripts: JSONObject
+    private val ease by lazy { assets.open("ease.js").bufferedReader().readText() }
     private var settled = false
     private var clock = 0
     private var due = false
@@ -133,14 +135,24 @@ class MainActivity : Activity() {
     companion object {
         /** Pages kept live: the one in front and the two used before it. */
         const val LIVE = 3
+        private const val PICK = 7
+        /** Made again for a new language: Settings is opened again where it was. */
+        var reopen = false
+        /** The screen there is now, for the test, which goes on across a new one. */
+        var shown: MainActivity? = null
+            private set
     }
+
+    override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(Speech.wrap(base))
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        shown = this
         home = filesDir.resolve("antarjala")
         Core.ask("open", "dir" to home.path, "lang" to Locale.getDefault().toLanguageTag())
         prefs = Core.ask("settings")
-        Look.dark = resources.configuration.isNightModeActive
+        Look.dark = night()
+        ease()
         build()
         Tab.setUp(this, root)
 
@@ -161,8 +173,17 @@ class MainActivity : Activity() {
             for (tab in tabs) { tab.content?.setFilter(made); if (tab.waiting) start(tab) }
         }
         colour()
+        place()
         bring(front)
+        if (reopen) { reopen = false; Settings(this).reopen() }
         if (state == null) take(intent)
+    }
+
+    /** Dark when Settings says so, or when the phone is and Settings leaves it to the phone. */
+    private fun night() = when (prefs.optString("theme")) {
+        "dark" -> true
+        "light" -> false
+        else -> resources.configuration.isNightModeActive
     }
 
     override fun onSaveInstanceState(state: Bundle) {
@@ -203,9 +224,12 @@ class MainActivity : Activity() {
         }
         content.addScript(scripts.getString("bridge"), true, false)
         content.addScript(scripts.getString("page"), true, true)
+        content.addScript(ease, true, false)
         if (settled) content.setFilter(filter)
         tab.view = view
         tab.content = content
+        view.settings.autofillMode = if (tab.secret) org.wpewebkit.wpeview.WebSettings.AUTOFILL_OFF else org.wpewebkit.wpeview.WebSettings.AUTOFILL_FILL_AND_SAVE
+        eased(tab)
         view.webViewClient = object : WebViewClient() {
             var before = ""   // where it was, for a link that turns out to be a file
             override fun onPageStarted(view: WebView, to: String) { before = tab.url; tab.reading = false; tab.dusky = false
@@ -217,7 +241,7 @@ class MainActivity : Activity() {
                 downloads.start(download, tab.secret)
             }
             override fun doUpdateVisitedHistory(view: WebView, to: String, isReload: Boolean) = at(tab, to)
-            override fun onPageFinished(view: WebView, to: String) { tab.shown = true; visited(tab); dusk(tab); if (tab === front) render() }
+            override fun onPageFinished(view: WebView, to: String) { tab.shown = true; visited(tab); dusk(tab); eased(tab); if (tab === front) render() }
 
             // A page that stops is opened again by itself, twice; the third time in a row it is said.
             override fun onWebProcessTerminated(view: WebView, reason: Int) {
@@ -359,9 +383,9 @@ class MainActivity : Activity() {
             pose(front) { if (grid.visibility == View.VISIBLE) grid.fill() }
             grid.alpha = 0f
             grid.visibility = View.VISIBLE
-            grid.animate().alpha(1f).setDuration(200).withEndAction(null)
+            grid.animate().alpha(1f).setDuration(Look.moving(200)).withEndAction(null)
         } else {
-            grid.animate().alpha(0f).setDuration(200).withEndAction { grid.visibility = View.GONE; grid.alpha = 1f }
+            grid.animate().alpha(0f).setDuration(Look.moving(200)).withEndAction { grid.visibility = View.GONE; grid.alpha = 1f }
         }
         backward()
     }
@@ -464,11 +488,11 @@ class MainActivity : Activity() {
         val on = progress in 1..99
         if (on && line.alpha == 0f) line.setProgress(0, false)
         line.setProgress(progress, on && android.animation.ValueAnimator.areAnimatorsEnabled())
-        line.animate().alpha(if (on) 1f else 0f).setDuration(200)
+        line.animate().alpha(if (on) 1f else 0f).setDuration(Look.moving(200))
     }
 
     /** Said a moment over the bar, or over what is in front. */
-    fun note(text: String) = Note.show(this, text, screen, if (layers.isEmpty()) dock.height + root.paddingBottom - dock.translationY.toInt() else navigation)
+    fun note(text: String) = Note.show(this, text, screen, if (layers.isEmpty() && !above) dock.height + root.paddingBottom - dock.translationY.toInt() else navigation)
 
     /** A site for the new tab, asked for by its address. */
     fun askForSite() {
@@ -638,6 +662,11 @@ class MainActivity : Activity() {
         // The keyboard lifts the bar over a page that keeps its size. Only for a field of the page is the page made smaller.
         var moving = false
         fun lift(insets: WindowInsets) {
+            if (above) {
+                dock.translationY = 0f
+                offers.translationY = (root.paddingTop + dock.height + dp(8)).toFloat()
+                return
+            }
             dock.translationY = -(keyboard(insets) - root.paddingBottom).coerceAtLeast(0).toFloat()
             offers.translationY = dock.translationY - dock.height - root.paddingBottom - dp(8)
         }
@@ -648,6 +677,7 @@ class MainActivity : Activity() {
             grid.setPadding(edge.left, edge.top, edge.right, edge.bottom)
             top = edge.top
             navigation = edge.bottom
+            for (layer in layers) (layer as? Sheet)?.inset()
             if (!moving) lift(insets)
             WindowInsets.CONSUMED
         }
@@ -664,9 +694,7 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(new: Configuration) {
         super.onConfigurationChanged(new)
-        Look.dark = new.isNightModeActive
-        grid.dress()
-        render()
+        wear()
     }
 
     /** The desktop's greys (src/view.rs, `pal`). Over the new tab the bar is as clear as the background lets it be. */
@@ -689,7 +717,7 @@ class MainActivity : Activity() {
         (finder.getChildAt(0) as EditText).apply { setTextColor(ink); setHintTextColor(Look.quiet); background = Look.round(this@MainActivity, wash, 16) }
         (finder.getChildAt(4) as TextView).setTextColor(ink)
         // The bar's text grows with the phone's, up to 1.3 times, and then stops: the bar has one line.
-        val grown = min(resources.configuration.fontScale, 1.3f)
+        val grown = min(resources.configuration.fontScale * Look.scale, 1.3f)
         field.setTextSize(COMPLEX_UNIT_PX, dp(16) * grown)
         field.setTextColor(ink)
         field.setHintTextColor(Look.quiet)
@@ -810,8 +838,7 @@ class MainActivity : Activity() {
         backward()
     }
 
-    // TODO(step 4): Settings' own screens.
-    fun showSettings() = lay(Sheet(this, Core.word("Settings")))
+    fun showSettings() = Settings(this).open()
 
     // MARK: what the menu does
 
@@ -882,14 +909,16 @@ class MainActivity : Activity() {
 
     /** The ad blocker made again for what is now left alone, and the page in front loaded under it. */
     fun shield() {
-        UserContent.compileFilter(filesDir.resolve("shield").path, "shield", Core.ask("page").getString("shield")) { made, _ ->
-            runOnUiThread {
-                filter = made
-                for (tab in tabs) tab.content?.setFilter(made)
-                page?.reload()
-            }
+        val rules = Core.ask("page").getString("shield")
+        fun put(made: UserContent.Filter?) {
+            filter = made
+            for (tab in tabs) tab.content?.setFilter(made)
+            page?.reload()
         }
+        if (rules.isEmpty()) return put(null)   // off everywhere
+        UserContent.compileFilter(filesDir.resolve("shield").path, "shield", rules) { made, _ -> runOnUiThread { put(made) } }
     }
+
 
     /** Darkens a light page at night, as the desktop does: not one dark by itself, or whose site is left alone. */
     private fun dusk(tab: Tab) {
@@ -901,12 +930,91 @@ class MainActivity : Activity() {
         view.evaluateJavascript("window.__searchDusk && (__searchDusk(false), $on && __searchDusk(true))") {}
     }
 
-    fun set(name: String, value: Any) {
-        Core.ask("set", "name" to name, "value" to value)
+    /** A setting changed, and what it changes on the screen; what the core refused, and why. */
+    fun set(name: String, value: Any): String? {
+        val said = Core.ask("set", "name" to name, "value" to value)
+        settled(name)
+        return said.optString("no").ifEmpty { null }
+    }
+
+    fun settled(name: String?) {
         prefs = Core.ask("settings")
-        if (name == "dusk") tabs.forEach(::dusk)
+        when (name) {
+            "theme" -> { Look.dark = night(); wear() }
+            "text_size", "easy_read", "calm" -> { ease(); wear(); tabs.forEach(::eased) }
+            "dusk", "wall", "wall_value", "wall_strength", "wall_behind", "private_look" -> { grid.dress(); tabs.forEach(::dusk) }
+            "page_card", "bar" -> { shrink(false); place() }
+            "shield" -> shield()
+        }
         render()
     }
+
+    /** Light or dark, or larger words: everything on the screen dressed again, and the pages told. */
+    private fun wear() {
+        Look.dark = night()
+        colour()
+        grid.dress()
+        offers.dress()
+        render()
+        for (layer in layers) (layer as? Sheet)?.wear()
+        tabs.forEach(::dusk)
+    }
+
+    /** Settings' text size, easier reading and fewer distractions, for the app. */
+    private fun ease() {
+        Look.scale = Look.sizes[prefs.optString("text_size")] ?: 1f
+        Look.calm = prefs.optBoolean("calm")
+    }
+
+    /** ...and for a page: larger text, the plain font, and nothing that moves or plays by itself. */
+    private fun eased(tab: Tab) {
+        val view = tab.view ?: return
+        view.settings.textZoom = (Look.scale * 100).toInt()
+        view.settings.mediaPlaybackRequiresUserGesture = Look.calm
+        view.evaluateJavascript("window.__antarjalaEase && __antarjalaEase(${prefs.optBoolean("easy_read")}, ${Look.calm}, 100)") {}
+    }
+
+    /** Cookies, storage and the cache of every site, of the regular tabs and the private ones. */
+    fun clearData(then: () -> Unit) {
+        val all = java.util.EnumSet.allOf(org.wpewebkit.wpeview.WebsiteDataType::class.java)
+        val contexts = listOfNotNull((application as App).web, (application as App).apart)
+        var left = contexts.size
+        for (one in contexts) one.clearWebsiteData(all) { runOnUiThread { if (--left == 0) then() } }
+    }
+
+    /** A picture of one's own behind a blank tab: the system's picker gives the app the one chosen, and nothing else. */
+    fun pick() {
+        val ask = if (Build.VERSION.SDK_INT >= 33) Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
+            else Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        @Suppress("DEPRECATION") startActivityForResult(ask, PICK)
+    }
+
+    @Deprecated("the system still calls it")
+    override fun onActivityResult(asked: Int, result: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(asked, result, data)
+        val from = data?.data
+        if (asked != PICK || result != RESULT_OK || from == null) return
+        Thread {
+            // As large as the screen needs, and no more.
+            val bytes = runCatching {
+                val image = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(contentResolver, from)) { decoder, info, _ ->
+                    val k = minOf(1.0, 2800.0 / maxOf(info.size.width, info.size.height))
+                    decoder.setTargetSize((info.size.width * k).toInt(), (info.size.height * k).toInt())
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+                java.io.ByteArrayOutputStream().also { image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+            }.getOrNull() ?: return@Thread
+            runOnUiThread { hang(bytes) }
+        }.start()
+    }
+
+    fun hang(picture: ByteArray) {
+        home.resolve(Wall.FILE).writeBytes(picture)
+        Core.ask("set", "name" to "wall_value", "value" to Wall.FILE)
+        set("wall", "picture")
+        for (layer in layers) (layer as? Page)?.refresh()
+    }
+
 
     /** History taken away: one address, or from one moment to before another. */
     fun forget(vararg what: Pair<String, Any?>, then: () -> Unit) {
@@ -951,6 +1059,24 @@ class MainActivity : Activity() {
         }
     }
 
+    // MARK: where the bar sits
+
+    private val above get() = prefs.optString("bar") == "top"
+
+    /** The bar below the page or above it, and the page as a card or from edge to edge. */
+    fun place() {
+        root.removeView(dock)
+        root.removeView(middle)
+        val bar = LinearLayout.LayoutParams(MATCH_PARENT, dp(if (small) 32 else 56))
+        val pages = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
+        if (above) { root.addView(dock, bar); root.addView(middle, pages) } else { root.addView(middle, pages); root.addView(dock, bar) }
+        edge.above = above
+        edge.visibility = if (prefs.optBoolean("page_card", true)) View.VISIBLE else View.GONE
+        (offers.layoutParams as FrameLayout.LayoutParams).gravity = if (above) Gravity.TOP else Gravity.BOTTOM
+        offers.requestLayout()
+        screen.requestApplyInsets()
+    }
+
     // MARK: the strip
 
     /** Down by a good part of a line or two: one reads. Up by as much, or at the top: one looks for the bar. */
@@ -963,7 +1089,7 @@ class MainActivity : Activity() {
 
     fun shrink(to: Boolean) {
         val touch = getSystemService(android.view.accessibility.AccessibilityManager::class.java).isTouchExplorationEnabled
-        val now = to && !field.isFocused && grid.visibility != View.VISIBLE && !front.blank && front.lost == null && layers.isEmpty() &&
+        val now = to && !above && !field.isFocused && grid.visibility != View.VISIBLE && !front.blank && front.lost == null && layers.isEmpty() &&
             finder.visibility != View.VISIBLE && !touch
         if (now == small) return
         small = now
@@ -977,17 +1103,23 @@ class MainActivity : Activity() {
     // A press anywhere but the address ends the editing of it.
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_DOWN && field.isFocused) {
-            val at = IntArray(2).also(field::getLocationInWindow)
-            if (event.y < at[1]) stopEditing()
+            fun on(v: View): Boolean {
+                if (v.visibility != View.VISIBLE) return false
+                val at = IntArray(2).also(v::getLocationInWindow)
+                return event.x >= at[0] && event.x < at[0] + v.width && event.y >= at[1] && event.y < at[1] + v.height
+            }
+            if (!on(dock) && !on(offers)) stopEditing()
         }
         return super.dispatchTouchEvent(event)
     }
 
     /** The page is a card, as on the desktop: round where it meets the bar, with a line one pixel fine around it. */
-    private inner class Edge : View(this) {
+    inner class Edge : View(this) {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f }
         private val round = dp(16).toFloat()
+        var above = false
+            set(v) { field = v; invalidate() }
 
         fun colour(frame: Int, hair: Int) { fill.color = frame; line.color = hair; invalidate() }
 
@@ -997,6 +1129,7 @@ class MainActivity : Activity() {
 
         // Painted over the page, which is on a surface of its own and cannot be cut.
         override fun onDraw(canvas: Canvas) {
+            if (above) canvas.scale(1f, -1f, width / 2f, height / 2f)   // round where it meets the bar, above
             val corners = Path().apply { addRect(0f, height - round, width.toFloat(), height.toFloat(), Path.Direction.CW) }
             corners.op(card(0f), Path.Op.DIFFERENCE)
             canvas.drawPath(corners, fill)

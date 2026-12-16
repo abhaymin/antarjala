@@ -47,7 +47,7 @@ class Menu(private val app: MainActivity) : FrameLayout(app), Layer {
             if (sheet.height > most) sheet.layoutParams = (sheet.layoutParams as LayoutParams).apply { height = most }
         }
         sheet.translationY = app.dp(400).toFloat()
-        sheet.animate().translationY(0f).setDuration(if (android.animation.ValueAnimator.areAnimatorsEnabled()) 200 else 0)
+        sheet.animate().translationY(0f).setDuration(Look.moving(200))
     }
 
     override fun leave() = app.away(this)

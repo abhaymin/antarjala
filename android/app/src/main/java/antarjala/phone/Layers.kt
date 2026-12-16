@@ -43,6 +43,139 @@ open class Sheet(protected val app: MainActivity, name: String) : FrameLayout(ap
     }
 
     override fun leave() = app.away(this)
+
+    /** The room the system's bars take, once it is known. */
+    open fun inset() {}
+
+    /** Light or dark again, or another language: what it shows is made anew. */
+    open fun wear() {
+        setBackgroundColor(Look.ground)
+        heading.setTextColor(Look.ink)
+    }
+}
+
+/**
+ * A screen of Settings: Back, the heading, then cards, made by [build] and made again by [refresh] when what they
+ * show has changed. As the iPhone's Sheet (ios/Settings.swift).
+ */
+@SuppressLint("ViewConstructor")
+class Page(app: MainActivity, private val title: () -> String, private val build: (Page) -> List<View>) : Sheet(app, title()) {
+    private val cards = LinearLayout(app).apply { orientation = LinearLayout.VERTICAL }
+    private val columnView = LinearLayout(app)
+    val scroll = android.widget.ScrollView(app)
+
+    init {
+        val inside = LinearLayout(app).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(app.dp(16), 0, app.dp(16), app.dp(24))
+            addView(heading, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(8); bottomMargin = app.dp(16) })
+            addView(cards, MATCH_PARENT, WRAP_CONTENT)
+        }
+        scroll.addView(inside, MATCH_PARENT, WRAP_CONTENT)
+        addView(columnView.apply {
+            orientation = LinearLayout.VERTICAL
+            addView(head, LinearLayout.LayoutParams(MATCH_PARENT, app.dp(56)))
+            addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        }, MATCH_PARENT, MATCH_PARENT)
+        inset()
+        refresh()
+    }
+
+    override fun inset() = columnView.setPadding(0, app.top, 0, app.navigation)
+
+    fun refresh() {
+        val at = scroll.scrollY
+        heading.text = title()
+        cards.removeAllViews()
+        build(this).forEachIndexed { i, one ->
+            cards.addView(one, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (i > 0) topMargin = app.dp(16) })
+        }
+        scroll.post { scroll.scrollTo(0, at) }
+    }
+
+    override fun wear() {
+        super.wear()
+        head.removeAllViews()
+        (back.parent as? ViewGroup)?.removeView(back)
+        (back.getChildAt(1) as TextView).apply { text = Core.word("Back"); setTextColor(Look.ink) }
+        (back.getChildAt(0) as android.widget.ImageView).imageTintList = android.content.res.ColorStateList.valueOf(Look.ink)
+        back.contentDescription = Core.word("Back")
+        head.addView(back, FrameLayout.LayoutParams(WRAP_CONTENT, app.dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = app.dp(8) })
+        refresh()
+    }
+
+    /** A note a moment over this screen. */
+    fun say(text: String) = Note.show(app, text, this, app.navigation)
+
+    companion object {
+        /** A part of a card: a title, what it is for, and what to choose. */
+        fun block(app: MainActivity, title: String, said: String? = null, body: View? = null): View = LinearLayout(app).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(app.dp(16), app.dp(12), app.dp(16), app.dp(12))
+            addView(Look.text(app, title, 16f))
+            if (said != null) addView(Look.text(app, said, 14f, Look.quiet))
+            if (body != null) addView(body, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(12) })
+        }
+
+        /** One of a few, side by side, the chosen one raised; each is pressed by its name. Below each other when they don't fit. */
+        fun choices(app: MainActivity, all: List<Pair<String, String>>, now: String, then: (String) -> Unit): View {
+            val line = LinearLayout(app).apply {
+                isBaselineAligned = false   // a name on two lines keeps its place, and its whole ground
+                background = Look.round(app, Look.wash, 12)
+                setPadding(app.dp(2), app.dp(2), app.dp(2), app.dp(2))
+            }
+            for ((id, name) in all) line.addView(Look.text(app, name, 15f, weight = if (id == now) 600 else 400).apply {
+                gravity = Gravity.CENTER
+                minHeight = app.dp(44)
+                setPadding(app.dp(8), app.dp(6), app.dp(8), app.dp(6))
+                background = if (id == now) Look.round(app, Look.ground, 10) else Look.pressable(app, 0, 10)
+                isSelected = id == now
+                setOnClickListener { if (id != now) then(id) }
+            }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            return line
+        }
+
+        /** Swatches three to a line, all the same width, each with its name below. */
+        fun swatches(app: MainActivity, all: List<Swatch>): View = LinearLayout(app).apply {
+            orientation = LinearLayout.VERTICAL
+            val across = if (app.resources.configuration.fontScale > 1.3f || Look.scale > 1.3f) 2 else 3
+            for (from in all.indices step across) addView(LinearLayout(app).apply {
+                for (i in from until from + across) addView(all.getOrNull(i) ?: View(app), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                    if (i > from) marginStart = app.dp(8)
+                })
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (from > 0) topMargin = app.dp(8) })
+        }
+    }
+}
+
+/** A background to choose: its colours (or a picture), its name, a line around the chosen one. */
+@SuppressLint("ViewConstructor")
+class Swatch(app: MainActivity, name: String, colours: IntArray, picture: android.graphics.Bitmap?, on: Boolean, act: () -> Unit) : LinearLayout(app) {
+    init {
+        orientation = VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        isClickable = true
+        isSelected = on
+        contentDescription = name
+        setOnClickListener { act() }
+        background = Look.pressable(app, 0, 12)
+        setPadding(app.dp(4), app.dp(4), app.dp(4), app.dp(4))
+        val look = if (picture != null) android.widget.ImageView(app).apply {
+            setImageBitmap(picture); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+        } else View(app)
+        look.background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            if (colours.isEmpty()) intArrayOf(Look.wash, Look.wash) else colours).apply {
+            cornerRadius = app.dp(12).toFloat()
+            setStroke(app.dp(if (on) 3 else 1), if (on) Look.ink else Look.line)
+        }
+        look.clipToOutline = true
+        look.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        addView(look, LayoutParams(MATCH_PARENT, app.dp(56)))
+        addView(Look.text(app, name, 13f, if (on) Look.ink else Look.quiet, if (on) 600 else 400).apply {
+            gravity = Gravity.CENTER
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(4) })
+    }
 }
 
 /** Said a moment over the bar, or over what is in front, and gone by itself. */
@@ -64,8 +197,8 @@ object Note {
             bottomMargin = above + app.dp(8)
             marginStart = app.dp(16); marginEnd = app.dp(16)
         })
-        note.animate().alpha(1f).setDuration(200).withEndAction {
-            note.animate().alpha(0f).setStartDelay(2800).setDuration(300).withEndAction {
+        note.animate().alpha(1f).setDuration(Look.moving(200)).withEndAction {
+            note.animate().alpha(0f).setStartDelay(2800).setDuration(Look.moving(300)).withEndAction {
                 (note.parent as? ViewGroup)?.removeView(note)
                 if (last === note) last = null
             }
@@ -75,7 +208,27 @@ object Note {
 
 /** A question with one answer that acts, as the iPhone's alerts: Cancel, and the answer. */
 @SuppressLint("ViewConstructor")
-class Ask(private val app: MainActivity, title: String, yes: String, destructive: Boolean, then: () -> Unit) : FrameLayout(app), Layer {
+class Ask(
+    private val app: MainActivity, title: String, yes: String, destructive: Boolean,
+    note: String? = null, fields: List<Pair<String, String>> = emptyList(), then: (List<String>) -> Unit,
+) : FrameLayout(app), Layer {
+    /** What is typed in it, one for each field, for the test. */
+    val boxes = fields.map { (hint, text) ->
+        EditText(app).apply {
+            this.hint = hint
+            setText(text)
+            setSingleLine()
+            textSize = 16f
+            setTextColor(Look.ink)
+            setHintTextColor(Look.quiet)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            textDirection = View.TEXT_DIRECTION_LTR
+            background = Look.round(app, Look.wash, 12)
+            setPadding(app.dp(12), 0, app.dp(12), 0)
+            minHeight = app.dp(48)
+        }
+    }
+
     init {
         setBackgroundColor(0x66000000)
         isClickable = true
@@ -93,10 +246,12 @@ class Ask(private val app: MainActivity, title: String, yes: String, destructive
             setPadding(app.dp(24), app.dp(24), app.dp(16), app.dp(12))
             isClickable = true
             addView(Look.text(app, title, 18f, weight = 600))
+            if (note != null) addView(Look.text(app, note, 15f, Look.quiet), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(8) })
+            for (box in boxes) addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(12); marginEnd = app.dp(8) })
             addView(LinearLayout(app).apply {
                 gravity = Gravity.END
                 addView(answer(Core.word("Cancel"), Look.ink) {})
-                addView(answer(yes, if (destructive) Look.alarm else Look.ink, then))
+                addView(answer(yes, if (destructive) Look.alarm else Look.ink) { then(boxes.map { it.text.toString().trim() }) })
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(16) })
         }
         addView(box, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER).apply { marginStart = app.dp(32); marginEnd = app.dp(32) })
@@ -133,7 +288,7 @@ object Measure {
         val bad = ArrayList<String>()
         fun box(v: View) = IntArray(2).also(v::getLocationOnScreen).let { Rect(it[0], it[1], it[0] + v.width, it[1] + v.height) }
         val least = app.dp(44) - 1
-        val shown = listOf("back" to app.back, "address" to app.field, "count" to app.count).map { it.first to box(it.second) }
+        val shown = listOf("back" to app.back, "address" to app.field, "count" to app.count).filter { it.second.isShown }.map { it.first to box(it.second) }
         val width = app.resources.displayMetrics.widthPixels
         val line = box(app.bar).centerY()
         val rtl = app.bar.layoutDirection == View.LAYOUT_DIRECTION_RTL
@@ -148,7 +303,7 @@ object Measure {
             if (name == "count" && start) bad += "count is on the wrong side"
         }
         val menu = box(app.menu)
-        val field = shown[1].second
+        val field = box(app.field)
         if ((if (rtl) field.right - menu.right else menu.left - field.left) > 1 || kotlin.math.abs(menu.centerY() - field.centerY()) > 1) bad += "the menu is out of its place"
         return if (bad.isEmpty()) "ok" else bad.joinToString("; ")
     }

@@ -10,7 +10,10 @@ import android.view.View
  * What the app cannot do to itself it asks of run-android.sh through the log: touches, keys, pictures, a kill.
  * A check is asked again until it holds, or a minute and a half is up (the first page after an install waits for WebKit to unpack).
  */
-class Script(private val app: MainActivity, script: String) {
+class Script(first: MainActivity, script: String) {
+    // A new language makes the screen again; the test goes on with the new one.
+    private val app: MainActivity = first
+        get() = MainActivity.shown ?: field
     private val steps = script.lines().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }.iterator()
     private val later = Handler(Looper.getMainLooper())
     private var passed = 0
@@ -111,6 +114,21 @@ class Script(private val app: MainActivity, script: String) {
                 app.set(name, when (value) { "on" -> true; "off" -> false; else -> value })
                 then(500)
             }
+            "speak" -> { Speech.choose(app, if (rest == "-") null else rest); then(4000) }
+            "fill" -> {   // the fields of a question, with | between
+                (app.layers.lastOrNull() as? Ask)?.boxes?.zip(rest.split(" | "))?.forEach { (box, text) -> box.setText(text) }
+                then(300)
+            }
+            // A picture of one's own, made here: bands of blue, light or dark.
+            "picture" -> {
+                val made = android.graphics.Bitmap.createBitmap(900, 1600, android.graphics.Bitmap.Config.ARGB_8888)
+                val paint = android.graphics.Canvas(made)
+                for (i in 0 until 40) paint.drawRect(0f, i * 40f, 900f, i * 40f + 40, android.graphics.Paint().apply {
+                    color = android.graphics.Color.HSVToColor(floatArrayOf((0.55f + i / 200f) * 360, 0.5f, if (rest == "dark") 0.3f else 0.95f))
+                })
+                app.hang(java.io.ByteArrayOutputStream().also { made.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray())
+                then(500)
+            }
             "site" -> { Core.ask("add tile", "text" to rest); app.newTab.fill(); then(300) }
             "expect" -> check(step) { has ->
                 val (what, want) = (rest.split(" ", limit = 2) + "").let { it[0] to it[1] }
@@ -136,6 +154,9 @@ class Script(private val app: MainActivity, script: String) {
                     "saved" -> Core.ask("tabs").optJSONArray("tabs")?.let { all ->
                         (0 until all.length()).joinToString(",") { all.getJSONObject(it).optString("url").substringAfter('#', "-").ifEmpty { "-" } }
                     } ?: ""
+                    "pref" -> want.substringBefore(' ').let { name -> "$name ${app.prefs.opt(name)?.toString() ?: "-"}" }
+                    "wall" -> app.newTab.backdrop.wearing.let { if (it.startsWith(want)) want else it }
+                    "page" -> if (app.edge.visibility == View.VISIBLE) "card" else "edge"
                     "screen" -> when (val top = app.layers.lastOrNull()) { null -> "page"; is Menu -> "menu"; is Sheet -> top.heading.text.toString(); else -> "question" }
                     "entries" -> (app.layers.lastOrNull() as? Shelf)?.names?.joinToString(",") ?: "no list"
                     "on" -> controls().filterIsInstance<Row>().filter { it.toggle?.on == true || it.isSelected }.joinToString(",") { it.title }

@@ -56,7 +56,8 @@ class Backdrop(c: android.content.Context) : View(c) {
     private var top = 0
     private var end = 0
     private var veil = 0
-    private var picture: android.graphics.Bitmap? = null
+    var picture: android.graphics.Bitmap? = null
+        private set
     private val paint = Paint()
 
     fun dress(prefs: JSONObject, night: Boolean, secret: Boolean, dir: File) {
@@ -132,7 +133,7 @@ class NewTab(private val app: MainActivity) : FrameLayout(app) {
     }
 
     fun dress(prefs: JSONObject, night: Boolean, secret: Boolean) {
-        backdrop.dress(prefs, night, secret, app.home)
+        backdrop.dress(prefs, night, secret && prefs.optString("private_look", "dark") != "own", app.home)
         heading.visibility = if (secret) VISIBLE else GONE
         hint.visibility = heading.visibility
         heading.text = Core.word("Private tabs")

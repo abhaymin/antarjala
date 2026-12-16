@@ -22,8 +22,11 @@ class Offers(private val app: MainActivity) : FrameLayout(app) {
     var titles: List<String> = listOf()
         private set
 
+    /** Light or dark again: the card follows. */
+    fun dress() { background = Look.round(app, Look.ground, 16, Look.line, 1) }
+
     init {
-        background = Look.round(app, Look.ground, 16, Look.line, 1)
+        dress()
         clipToOutline = true
         elevation = app.dp(8).toFloat()
         addView(room, MATCH_PARENT, WRAP_CONTENT)

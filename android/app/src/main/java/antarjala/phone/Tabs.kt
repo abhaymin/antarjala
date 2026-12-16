@@ -118,6 +118,7 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
     private val hint = Look.text(app, "", 14f)
     private val cards = GridLayout(app)
     private val scroll = ScrollView(app)
+    private val backdrop = Backdrop(app)
 
     init {
         isClickable = true   // nothing under it is pressed through it
@@ -131,6 +132,7 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
         heading.setTextColor(ink)
         heading.isAccessibilityHeading = true
         hint.setTextColor(quiet)
+        for (kept in listOf(heading, hint, cards, scroll)) (kept.parent as? android.view.ViewGroup)?.removeView(kept)   // made again: they move to the new
         cards.columnCount = 2
         cards.useDefaultMargins = false
         val inside = LinearLayout(app).apply {
@@ -177,7 +179,19 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
             addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, app.dp(56)))
         }
+        addView(backdrop, MATCH_PARENT, MATCH_PARENT)
         addView(whole, MATCH_PARENT, MATCH_PARENT)
+    }
+
+    /** The background, when it is behind the grid too; private's is noir while private tabs are always dark. */
+    private fun behind() {
+        val on = app.prefs.optBoolean("wall_behind")
+        backdrop.visibility = if (on) VISIBLE else GONE
+        setBackgroundColor(if (on) Look.ground else Look.frame)
+        if (on) backdrop.dress(app.prefs, Look.dark, secret && app.prefs.optString("private_look", "dark") != "own", app.home)
+        val light = on && backdrop.dark
+        heading.setTextColor(if (light) 0xffededed.toInt() else Look.ink)
+        hint.setTextColor(if (light) 0xffa6a6a6.toInt() else Look.quiet)
     }
 
     /** Made again for a change of light or language. */
@@ -188,6 +202,7 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
         heading.text = Core.word(if (private) "Private tabs" else "Tabs")
         hint.text = Core.fill("Private tabs are never saved. They close when you close {app}.")
         hint.visibility = if (private) VISIBLE else GONE
+        behind()
         for ((one, on) in listOf(regular to !private, secretly to private)) with(Look) {
             one.background = if (on) round(app, ground, 16).apply { setStroke(app.dp(2), wash) } else null
             one.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, if (on) 600 else 400, false)

@@ -20,6 +20,14 @@ import kotlin.math.roundToInt
 /** The desktop's greys (src/view.rs, `pal`), as the iPhone has them (ios/Look.swift): 24 to see and 48 to touch. */
 object Look {
     var dark = false
+    /** Settings' text size: the app's words this much larger (the phone's own size comes on top). */
+    var scale = 1f
+    /** Fewer distractions: the app keeps still. */
+    var calm = false
+    /** Settings' text sizes, as the iPhone's: the app's words, and how much larger pages are drawn. */
+    val sizes = mapOf("large" to 1.15f, "larger" to 1.35f, "largest" to 1.6f)
+    /** How long something moves: not at all while the app keeps still, or the phone's motion is off. */
+    fun moving(ms: Long) = if (calm || !android.animation.ValueAnimator.areAnimatorsEnabled()) 0L else ms
     private fun grey(light: Int, night: Int) = (if (dark) night else light).let { 0xff shl 24 or (it * 0x010101) }
     val ground get() = grey(0xff, 0x1c)
     val ink get() = grey(0x17, 0xed)
@@ -47,7 +55,7 @@ object Look {
 
     fun text(c: Context, words: String, size: Float = 16f, colour: Int = ink, weight: Int = 400, lines: Int = 0) = TextView(c).apply {
         text = words
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, size * scale)
         setTextColor(colour)
         typeface = Typeface.create(Typeface.DEFAULT, weight, false)
         if (lines > 0) { maxLines = lines; ellipsize = TextUtils.TruncateAt.END }
@@ -126,8 +134,9 @@ class Row(
             background = pressable(c, 0)
             if (lead != null) addView(icon(c, lead), LayoutParams(c.dp(24), c.dp(24)).apply { marginEnd = c.dp(16) })
             val words = LinearLayout(c).apply { orientation = VERTICAL }
-            words.addView(text(c, title, 16f, if (destructive) alarm else ink))
-            if (note != null) words.addView(text(c, note, 14f, quiet))
+            // Lined up with the screen, not the script: an English name sits right in Urdu too.
+            words.addView(text(c, title, 16f, if (destructive) alarm else ink).apply { textAlignment = TEXT_ALIGNMENT_VIEW_START })
+            if (note != null) words.addView(text(c, note, 14f, quiet).apply { textAlignment = TEXT_ALIGNMENT_VIEW_START })
             addView(words, LayoutParams(0, WRAP_CONTENT, 1f))
             when (end) {
                 End.None -> {}
