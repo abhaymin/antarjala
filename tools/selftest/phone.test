@@ -29,11 +29,13 @@ js window.got => blocked
 js window.asked || (window.asked = ask('https://en.wikipedia.org/static/favicon/wikipedia.ico') || 1) => 1
 js window.got => loaded
 
-# Dark pages.
+# Dark pages: the page as it is, with the app's own darkening off, then darkened by hand.
+set dusk off
 mark light
 js window.__searchDusk(true) => darkened
 mark dark-page
 js window.__searchDusk(false) => off
+set dusk on
 
 # A tap on the bar makes it the address, selected. A tap on the page puts the name back.
 # The keyboard comes over the page, which keeps its size.

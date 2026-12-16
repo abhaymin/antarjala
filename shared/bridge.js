@@ -57,7 +57,7 @@
     var el = document.scrollingElement || document.documentElement;
     var max = el.scrollHeight - window.innerHeight;
     var r = max > 0 ? Math.round(Math.min(1, Math.max(0, window.scrollY / max)) * 100) / 100 : 0;
-    if (r !== read) { read = r; window.__searchPost('searchPage', { read: r }); }
+    if (r !== read) { read = r; window.__searchPost('searchPage', { read: r, y: Math.round(window.scrollY), max: Math.round(max) }); }
   }
   // The first scroll after a quiet spell is reported at once; the rest at most ten a second.
   var last = 0;

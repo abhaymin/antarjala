@@ -1,6 +1,7 @@
 package antarjala.phone
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -12,6 +13,8 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.system.Os
 import android.text.InputType
 import android.text.TextUtils
@@ -36,11 +39,15 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import antarjala.phone.Look.dp
+import java.io.File
 import java.util.Locale
 import kotlin.math.min
-import kotlin.math.roundToInt
+import org.json.JSONArray
+import org.json.JSONObject
 import org.wpewebkit.WPEApplication
 import org.wpewebkit.wpeview.UserContent
 import org.wpewebkit.wpeview.WPEResourceError
@@ -58,19 +65,50 @@ class App : WPEApplication() {
         Os.setenv("TMPDIR", cacheDir.path, true)
         WebContext(this, false, false)
     }
+
+    /** The private tabs': in memory, for as long as there is one. */
+    var apart: WebContext? = null
 }
 
-/** One screen: the page, and the bar below it: Back, and the site's name or, once tapped, its address. */
+/**
+ * One screen: the tab in front, and the bar below it: Back, the site's name with the menu at its start, and the
+ * number of tabs, which opens them. The tabs are kept as the iPhone keeps them (ios/App.swift).
+ */
 class MainActivity : Activity() {
-    lateinit var page: WebView
-    lateinit var content: UserContent
+    val tabs = ArrayList<Tab>()
+    lateinit var front: Tab
+        private set
+    val page: WebView? get() = front.view
+    val content: UserContent? get() = front.content
     lateinit var field: EditText
     lateinit var reload: Button
     lateinit var back: ImageButton
+    lateinit var menu: ImageButton
+    lateinit var count: TextView
+    lateinit var grid: Grid
+    lateinit var newTab: NewTab
+    lateinit var offers: Offers
+    lateinit var strip: TextView
+    lateinit var dock: FrameLayout            // the bar, or the strip it becomes while one reads, or the finder
+    private lateinit var finder: LinearLayout
+    private lateinit var found: TextView
+    val layers = ArrayList<View>()            // over the screen: the menu, a list, a question
+    val downloads by lazy { Downloads(this) }
+    var small = false                         // the bar is a strip, while one reads
+        private set
+    private var seen = 0
+    private var turned = 0
+    private var typed = ""
+    private var filling = false               // the field is being finished by us, not typed in
+    var top = 0                               // the room the system's bars take, above and below
+        private set
+    var navigation = 0
+        private set
     private lateinit var said: TextView
     private lateinit var room: ScrollView   // over the page, so it is there only while it has something to say
     private lateinit var clear: ImageButton
-    lateinit var line: ProgressBar   // across the top of the page while it loads, as on the iPhone
+    lateinit var line: ProgressBar   // across the top of the page while it loads
+    private lateinit var screen: FrameLayout
     private lateinit var root: LinearLayout
     lateinit var bar: LinearLayout
     private lateinit var middle: FrameLayout
@@ -80,45 +118,61 @@ class MainActivity : Activity() {
     private var goesBack = false
     val heard = ArrayList<String>()
     var filter: UserContent.Filter? = null
-    var url = ""
-    private var held: String? = null
-    private var open: String? = null   // from the moment it is asked for
+    var prefs = JSONObject()
+        private set
+    lateinit var home: File
+        private set
+    private lateinit var scripts: JSONObject
     private var settled = false
-    private var lost: String? = null   // the address that could not be opened, while the card says so
+    private var clock = 0
+    private var due = false
+    private var written = ""
+    private val later = Handler(Looper.getMainLooper())
+    val url: String get() = front.url
+
+    companion object {
+        /** Pages kept live: the one in front and the two used before it. */
+        const val LIVE = 3
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        Core.ask("open", "dir" to filesDir.resolve("antarjala").path, "lang" to Locale.getDefault().toLanguageTag())
+        home = filesDir.resolve("antarjala")
+        Core.ask("open", "dir" to home.path, "lang" to Locale.getDefault().toLanguageTag())
+        prefs = Core.ask("settings")
+        Look.dark = resources.configuration.isNightModeActive
         build()
-        colour()
+        Tab.setUp(this, root)
 
-        val scripts = Core.ask("page")
-        content = UserContent(page.page!!)
-        content.addMessageHandler("proof") { heard += it }
-        content.addScript(scripts.getString("bridge"), true, false)
-        content.addScript(scripts.getString("page"), true, true)
+        val last = Core.ask("tabs")
+        last.optJSONArray("tabs")?.let { all -> for (i in 0 until all.length()) tabs += Tab(false, all.getJSONObject(i)) }
+        if (tabs.isEmpty()) tabs += Tab()
+        front = tabs[last.optInt("active").coerceIn(0, tabs.size - 1)]
+        Tab.tidy(tabs)
+
+        scripts = Core.ask("page")
+        (application as App).web   // the engine starts with its first context; the ad blocker is made by it
         // A page waits for the ad blocker; one that could not be made is said so, and pages load without it.
         // ponytail: compiled at every start; load the saved one once the list is long enough to be felt.
-        val shield = filesDir.resolve("shield").path
-        UserContent.compileFilter(shield, "shield", scripts.getString("shield")) { made, why ->
+        UserContent.compileFilter(filesDir.resolve("shield").path, "shield", scripts.getString("shield")) { made, why ->
             if (made == null) Log.e("Antarjala", "No ad blocking: $why")
             filter = made
-            content.setFilter(made)
             settled = true
-            held?.let { page.loadUrl(it) }
+            for (tab in tabs) { tab.content?.setFilter(made); if (tab.waiting) start(tab) }
         }
-        // Starts the page's process now, not at the first address: after an install it unpacks its media plugins.
-        // Asked by a script and not by a blank page, which Back would lead to.
-        page.evaluateJavascript("0") {}
-        at("")
-        // Made again, as after a change of language: the page that was open, and not the link that once opened the app.
-        if (state == null) take(intent) else state.getString("open")?.let(::load)
+        colour()
+        bring(front)
+        if (state == null) take(intent)
     }
 
-    // ponytail: the address alone; its history comes with session.json, which the app's tabs are kept in.
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
-        state.putString("open", open)
+        keep()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        keep()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -127,20 +181,282 @@ class MainActivity : Activity() {
     }
 
     private fun take(intent: Intent) {
-        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(::load)
+        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let { showGrid(false); load(it) }
         if (BuildConfig.SELFTEST) intent.getStringExtra("script")?.let { Script(this, it).run() }
     }
 
-    fun load(to: String) {
-        quiet()
-        open = to
-        if (settled) page.loadUrl(to) else held = to
+    // MARK: tabs
+
+    private fun touch(tab: Tab) { tab.used = ++clock }
+
+    /** A page for a tab, with the scripts every page has and the ad blocker. A private one keeps nothing. */
+    private fun make(tab: Tab, opener: WebView? = null): WebView {
+        val app = application as App
+        val context = if (tab.secret) app.apart ?: WebContext(this, true, false).also { app.apart = it } else app.web
+        // A window a page opens shares its process and its session, so the page can reach it.
+        val view = if (opener != null) WebView(this, opener) else WebView(this, context)
+        val content = UserContent(view.page!!)
+        content.addMessageHandler("proof") { heard += it }
+        content.addMessageHandler("searchPage") { said ->
+            val p = runCatching { JSONObject(said) }.getOrNull() ?: return@addMessageHandler
+            if (tab === front && p.has("y")) moved(p.optInt("y"), p.optInt("max"))
+        }
+        content.addScript(scripts.getString("bridge"), true, false)
+        content.addScript(scripts.getString("page"), true, true)
+        if (settled) content.setFilter(filter)
+        tab.view = view
+        tab.content = content
+        view.webViewClient = object : WebViewClient() {
+            var before = ""   // where it was, for a link that turns out to be a file
+            override fun onPageStarted(view: WebView, to: String) { before = tab.url; tab.reading = false; tab.dusky = false
+                if (tab === front && finder.visibility == View.VISIBLE) endFind()   // what was found was on the page before
+                at(tab, to)
+            }
+            override fun onDownloadStart(view: WebView, download: org.wpewebkit.wpeview.WPEDownload) {
+                if (before.isNotEmpty()) at(tab, before)
+                downloads.start(download, tab.secret)
+            }
+            override fun doUpdateVisitedHistory(view: WebView, to: String, isReload: Boolean) = at(tab, to)
+            override fun onPageFinished(view: WebView, to: String) { tab.shown = true; visited(tab); dusk(tab); if (tab === front) render() }
+
+            // A page that stops is opened again by itself, twice; the third time in a row it is said.
+            override fun onWebProcessTerminated(view: WebView, reason: Int) {
+                val now = System.currentTimeMillis()
+                tab.deaths = if (now - tab.fell > 60_000) 1 else tab.deaths + 1
+                tab.fell = now
+                if (tab !== front) return drop(tab)   // one behind opens again when it is looked at
+                if (tab.deaths < 3) { drop(tab); start(tab) } else { tab.died = true; render() }
+            }
+
+            // The engine has a page of its own for this, in English alone. The card says it instead, and the engine's
+            // stays below, unseen: Back leads from it to the page before. (It says nothing of a load that was stopped.)
+            override fun onReceivedError(view: WebView, request: WPEResourceRequest, error: WPEResourceError) {
+                if (!request.isForMainFrame) return
+                tab.lost = request.url.toString()
+                tab.why = error.description
+                if (tab === front) { loading(100); render() }
+            }
+        }
+        view.setWebChromeClient(object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, progress: Int) { if (tab === front) loading(progress) }
+            override fun onReceivedTitle(view: WebView, title: String) {
+                if (tab.lost != null || title.isEmpty()) return
+                tab.title = title
+                if (tab.owed || (tab.shown && title != tab.titled)) visited(tab)
+                soon()
+            }
+
+            // A link that wants a window of its own gets a tab beside the one it is in, and in its group.
+            override fun onCreateWindow(view: WebView, gesture: Boolean): WebView {
+                val child = Tab(tab.secret).also { it.group = tab.group }
+                tabs.add(tabs.indexOf(tab) + 1, child)
+                val made = make(child, view)
+                bring(child)
+                return made
+            }
+
+            override fun onCloseWindow(view: WebView) { if (tab in tabs) close(tab) }
+        })
+        middle.addView(view, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        view.visibility = View.INVISIBLE   // until it has something to show: an empty one is white, at night too
+        return view
     }
 
-    private fun quiet() {
-        lost = null
-        said.visibility = View.GONE
-        room.visibility = View.GONE
+    private fun drop(tab: Tab) {
+        tab.view?.let { it.stopLoading(); middle.removeView(it); it.destroy() }
+        tab.view = null
+        tab.content = null
+        tab.shown = false
+    }
+
+    /** Opens the tab's address, or takes up its page and history where they were left. */
+    private fun start(tab: Tab) {
+        if (!settled) { tab.waiting = true; return }
+        tab.waiting = false
+        if (tab.url.isEmpty()) return
+        val view = tab.view ?: make(tab)
+        val way = tab.way
+        tab.way = null
+        if (way == null || !view.restoreState(way)) view.loadUrl(tab.url)
+    }
+
+    /** Puts a tab in front. */
+    fun bring(tab: Tab) {
+        if (::front.isInitialized && tab !== front) { stopEditing(); pose(front) }
+        front = tab
+        touch(tab)
+        if (tab.view == null && tab.url.isNotEmpty() && tab.lost == null) { tab.died = false; start(tab) }
+        trim(LIVE)
+        render()
+        soon()
+    }
+
+    private fun trim(most: Int) {
+        for (tab in tabs.filter { it.view != null }.sortedByDescending { it.used }.drop(most)) {
+            if (tab === front) continue
+            if (tab.shown && !tab.died && tab.lost == null) tab.way = tab.view?.saveState()
+            drop(tab)
+        }
+    }
+
+    @Deprecated("the system still calls it") override fun onTrimMemory(level: Int) {
+        @Suppress("DEPRECATION") super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) trim(1)
+    }
+
+    /** Takes the tab's picture while it can still be seen. */
+    private fun pose(tab: Tab, then: () -> Unit = {}) {
+        val view = tab.view
+        if (view == null || !tab.shown || tab.died || tab.lost != null || view.visibility != View.VISIBLE) return then()
+        view.captureSnapshot { made ->
+            if (made != null) {
+                val w = 360
+                tab.picture = if (made.width > w) android.graphics.Bitmap.createScaledBitmap(made, w, made.height * w / made.width, true) else made
+            }
+            then()
+        }
+    }
+
+    /** A new tab, or the empty one there already is. */
+    fun open(secret: Boolean) {
+        val tab = tabs.firstOrNull { it.blank && it.secret == secret } ?: Tab(secret).also { tabs += it }
+        bring(tab)
+        showGrid(false)
+    }
+
+    /** An address in a tab of its own, beside the one in front when it is of its kind. */
+    fun open(to: String, secret: Boolean) {
+        val tab = Tab(secret)
+        if (secret == front.secret) { tabs.add(tabs.indexOf(front) + 1, tab); tab.group = front.group } else tabs += tab
+        bring(tab)
+        load(to)
+    }
+
+    fun close(tab: Tab) {
+        val at = tabs.indexOf(tab).takeIf { it >= 0 } ?: return
+        tabs.removeAt(at)
+        drop(tab)
+        val app = application as App
+        if (tabs.none { it.secret }) { app.apart?.destroy(); app.apart = null }   // its cookies and caches go with it
+        if (tab === front) {
+            // The next of its kind, else the one before; after the last private tab, the one last used.
+            val next = tabs.drop(at).firstOrNull { it.secret == tab.secret } ?: tabs.take(at).lastOrNull { it.secret == tab.secret }
+                ?: tabs.maxByOrNull { it.used }
+            if (next == null) tabs += Tab()
+            bring(next ?: tabs[0])
+        }
+        keep()
+        if (!tab.secret) Tab.tidy(tabs)
+        render()
+        if (grid.visibility == View.VISIBLE) grid.fill()
+    }
+
+    fun showGrid(up: Boolean) {
+        if ((grid.visibility == View.VISIBLE) == up) return
+        stopEditing()
+        if (up) {
+            grid.side(front.secret)
+            pose(front) { if (grid.visibility == View.VISIBLE) grid.fill() }
+            grid.alpha = 0f
+            grid.visibility = View.VISIBLE
+            grid.animate().alpha(1f).setDuration(200).withEndAction(null)
+        } else {
+            grid.animate().alpha(0f).setDuration(200).withEndAction { grid.visibility = View.GONE; grid.alpha = 1f }
+        }
+        backward()
+    }
+
+    /** Written a moment after a change, and at once when the app is left. */
+    private fun soon() {
+        if (due) return
+        due = true
+        later.postDelayed({ if (due) keep() }, 300)
+    }
+
+    fun keep() {
+        due = false
+        val mine = tabs.filter { !it.secret }
+        val now = mine.indices.maxByOrNull { mine[it].used } ?: 0
+        val what = JSONArray(mine.map { it.saved })
+        val text = "$now $what"
+        if (text == written) return
+        if (Core.ask("keep", "tabs" to what, "active" to now).has("ok")) written = text
+    }
+
+    private fun visited(tab: Tab) {
+        // Its title can come after the page is whole (WebKit says the address first): the visit waits a moment, and is told again.
+        val to = tab.view?.url.orEmpty()
+        val title = tab.title.ifEmpty { tab.view?.title.orEmpty() }
+        tab.owed = title.isEmpty() && !tab.owed
+        if (tab.owed) return later.postDelayed({ if (tab.owed) visited(tab) }, 2000).let {}
+        if (tab.secret || !(to.startsWith("http:") || to.startsWith("https:"))) return
+        Core.ask("visit", "url" to to, "title" to title)
+        tab.titled = title
+    }
+
+
+    // MARK: the page
+
+    fun load(to: String) {
+        val tab = front
+        tab.lost = null
+        tab.died = false
+        tab.way = null
+        tab.url = to
+        tab.title = ""
+        if (tab.view == null) make(tab)
+        start(tab)
+        trim(LIVE)
+        render()
+        soon()
+    }
+
+    /** Where a tab's page is. One that takes the place of a failed one is shown once the first of it is here. */
+    private fun at(tab: Tab, to: String) {
+        if (tab.lost != null && to != tab.lost) tab.lost = null
+        if (to.isNotEmpty() && to != "about:blank" && tab.lost == null) tab.url = to
+        if (tab === front) render()
+        soon()
+    }
+
+    /** Shows the tab in front as it is: its page, the new tab, or the card that says why it isn't there. */
+    fun render() {
+        if (!::front.isInitialized) return
+        val tab = front
+        for (one in tabs) one.view?.visibility = if (one === tab && tab.lost == null && !tab.died && one.url.isNotEmpty()) View.VISIBLE else View.INVISIBLE
+        newTab.visibility = if (tab.blank) View.VISIBLE else View.GONE
+        if (tab.blank) newTab.dress(prefs, Look.dark, tab.secret)
+        when {
+            tab.lost != null -> {
+                // Kept apart: why may read the other way.
+                said.text = Core.word("The page couldn't open: {why}").replace("{why}", "⁨${tab.why}⁩")
+                said.visibility = View.VISIBLE
+                room.visibility = View.VISIBLE
+            }
+            tab.died -> {
+                said.text = Core.word("It stopped three times in a row, so it wasn't opened again. Your other tabs are fine.")
+                said.visibility = View.VISIBLE
+                room.visibility = View.VISIBLE
+            }
+            else -> { said.visibility = View.GONE; room.visibility = View.GONE }
+        }
+        if (tab.view == null || tab.view?.progress == 100) loading(100)
+        if (tab.blank || tab.lost != null) shrink(false)
+        val n = tabs.count { it.secret == tab.secret }
+        count.text = if (n > 99) "∞" else n.toString()
+        count.contentDescription = Core.word(if (tab.secret) "Private tabs" else "Tabs")
+        count.stateDescription = n.toString()
+        colour()
+        if (!field.isFocused) name()
+        backward()
+    }
+
+    fun again() {
+        val tab = front
+        tab.lost = null
+        tab.deaths = 0
+        if (tab.died || tab.view == null) { tab.died = false; drop(tab); start(tab) } else tab.view?.reload()
+        render()
     }
 
     /** Shown from the start of a load to its end; it fades in and out, and moves without easing when motion is off. */
@@ -151,37 +467,37 @@ class MainActivity : Activity() {
         line.animate().alpha(if (on) 1f else 0f).setDuration(200)
     }
 
-    private fun dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
+    /** Said a moment over the bar, or over what is in front. */
+    fun note(text: String) = Note.show(this, text, screen, if (layers.isEmpty()) dock.height + root.paddingBottom - dock.translationY.toInt() else navigation)
+
+    /** A site for the new tab, asked for by its address. */
+    fun askForSite() {
+        val box = EditText(this).apply {
+            hint = Core.word("Site address")
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine()
+        }
+        val frame = FrameLayout(this).apply { setPadding(dp(24), dp(8), dp(24), 0); addView(box) }
+        AlertDialog.Builder(this).setTitle(Core.word("Add a site")).setView(frame)
+            .setNegativeButton(Core.word("Cancel"), null)
+            .setPositiveButton(Core.word("Add")) { _, _ -> addTile(box.text.toString(), "") }
+            .show()
+        box.requestFocus()
+    }
+
+    fun addTile(text: String, title: String) {
+        Core.ask("add tile", "text" to text, "title" to title).optString("no").takeIf { it.isNotEmpty() }?.let(::note)
+        newTab.fill()
+    }
+
+    // MARK: the screen
 
     private fun build() {
-        page = WebView(this, (application as App).web)
-        page.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView, to: String) = at(to, page.visibility == View.VISIBLE || url.isEmpty())
-            override fun doUpdateVisitedHistory(view: WebView, to: String, isReload: Boolean) = at(to)
-            override fun onWebProcessTerminated(view: WebView, reason: Int) { room.visibility = View.VISIBLE }
-
-            // The engine has a page of its own for this, in English alone. The card says it instead, and the engine's
-            // stays below, unseen: Back leads from it to the page before. (It says nothing of a load that was stopped.)
-            override fun onReceivedError(view: WebView, request: WPEResourceRequest, error: WPEResourceError) {
-                if (!request.isForMainFrame) return
-                val to = request.url.toString()
-                lost = to
-                // Kept apart: why may read the other way.
-                said.text = Core.word("The page couldn't open: {why}").replace("{why}", "\u2068${error.description}\u2069")
-                said.visibility = View.VISIBLE
-                room.visibility = View.VISIBLE
-                loading(100)
-                at(to)
-            }
-        }
-        page.setWebChromeClient(object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView, progress: Int) = loading(progress)
-        })
         line = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { alpha = 0f; max = 100 }
         reload = Button(this).apply {
             text = Core.word("Reload")
             isAllCaps = false
-            setOnClickListener { quiet(); page.reload() }   // not asked for anew, which Back would stop at
+            setOnClickListener { again() }   // not asked for anew, which Back would stop at
             setTypeface(Typeface.create(Typeface.DEFAULT, 600, false))
         }
         said = TextView(this).apply {
@@ -200,7 +516,12 @@ class MainActivity : Activity() {
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR   // an address reads from the left in every language
             setSelectAllOnFocus(true)
             // The keyboard is asked for: Android 17 leaves it away when the tap that brings the focus also selects the text.
-            setOnFocusChangeListener { _, on -> name(); backward(); editing(); if (on) post(::keyboard) }
+            setOnFocusChangeListener { _, on -> name(); backward(); editing(); if (on) { typed = ""; post(::keyboard) } else offers.hide() }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) { if (!filling && isFocused) offer() }
+            })
             addOnLayoutChangeListener { _, l, _, r, _, wasL, _, wasR, _ -> if (r - l != wasR - wasL) post { if (!isFocused) name() } }
             setOnClickListener { keyboard() }
             setOnEditorActionListener { _, _, _ -> go(); true }
@@ -209,7 +530,7 @@ class MainActivity : Activity() {
             setImageResource(R.drawable.back)
             background = null
             contentDescription = Core.word("Back")
-            setOnClickListener { page.goBack() }
+            setOnClickListener { page?.goBack() }
         }
         clear = ImageButton(this).apply {
             setImageResource(R.drawable.clear)
@@ -218,9 +539,23 @@ class MainActivity : Activity() {
             visibility = View.GONE
             setOnClickListener { field.text.clear() }
         }
+        // At the start of the address, as the boards draw it.
+        menu = ImageButton(this).apply {
+            setImageResource(R.drawable.more)
+            background = null
+            contentDescription = Core.word("Menu")
+            setOnClickListener { showMenu() }
+        }
+        // The number of tabs in a square, as the boards draw it; it opens them.
+        count = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTypeface(Typeface.create(Typeface.DEFAULT, 600, false))
+            setOnClickListener { showGrid(true) }
+        }
         edge = Edge()
+        newTab = NewTab(this)
         middle = FrameLayout(this)
-        middle.addView(page, MATCH_PARENT, MATCH_PARENT)
+        middle.addView(newTab, MATCH_PARENT, MATCH_PARENT)
         middle.addView(line, FrameLayout.LayoutParams(MATCH_PARENT, dp(3), Gravity.TOP))
         middle.addView(edge, MATCH_PARENT, MATCH_PARENT)
         val notice = LinearLayout(this).apply {
@@ -238,72 +573,139 @@ class MainActivity : Activity() {
             addView(back, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
             addView(FrameLayout(context).apply {
                 addView(field, MATCH_PARENT, MATCH_PARENT)
+                addView(menu, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START))
                 addView(clear, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END))
-            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8); marginEnd = dp(16) })
+            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
+            addView(count, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) })
+        }
+        // While one reads, the bar is a strip with the site's name; pressed, the bar again.
+        strip = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 13f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.START
+            visibility = View.GONE
+            setOnClickListener { shrink(false) }
+        }
+        found = TextView(this).apply { gravity = Gravity.CENTER; textSize = 14f }
+        val looking = EditText(this).apply {
+            hint = Core.word("Find on page")
+            setSingleLine()
+            textSize = 16f
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding(dp(16), 0, dp(16), 0)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) = look(s.toString())
+            })
+            setOnEditorActionListener { _, _, _ -> page?.findNext(true); true }
+        }
+        fun press(icon: Int, word: String, act: () -> Unit) = ImageButton(this).apply {
+            setImageResource(icon); background = null; contentDescription = Core.word(word); setOnClickListener { act() }
+        }
+        finder = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            addView(looking, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(8) })
+            addView(found, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8); marginEnd = dp(4) })
+            addView(press(R.drawable.chev, "Back") { page?.findNext(false) }.apply { rotation = 270f }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(press(R.drawable.chev, "Forward") { page?.findNext(true) }.apply { rotation = 90f }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(Look.text(this@MainActivity, Core.word("Done"), 17f, weight = 600).apply {
+                gravity = Gravity.CENTER; minWidth = dp(48); setPadding(dp(8), 0, dp(12), 0)
+                setOnClickListener { endFind() }
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)))
+        }
+        dock = FrameLayout(this).apply {
+            addView(bar, MATCH_PARENT, MATCH_PARENT)
+            addView(strip, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { marginStart = dp(16); marginEnd = dp(16) })
+            addView(finder, MATCH_PARENT, MATCH_PARENT)
         }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             defaultFocusHighlightEnabled = false
             isFocusableInTouchMode = true   // takes the focus when the address gives it up
             addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dp(56)))
+            addView(dock, LinearLayout.LayoutParams(MATCH_PARENT, dp(56)))
+        }
+        grid = Grid(this).apply { visibility = View.GONE }
+        offers = Offers(this)
+        screen = FrameLayout(this).apply {
+            addView(root, MATCH_PARENT, MATCH_PARENT)
+            addView(offers, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { marginStart = dp(8); marginEnd = dp(8) })
+            addView(grid, MATCH_PARENT, MATCH_PARENT)
         }
         // The keyboard lifts the bar over a page that keeps its size. Only for a field of the page is the page made smaller.
         var moving = false
         fun lift(insets: WindowInsets) {
-            bar.translationY = -(keyboard(insets) - root.paddingBottom).coerceAtLeast(0).toFloat()
+            dock.translationY = -(keyboard(insets) - root.paddingBottom).coerceAtLeast(0).toFloat()
+            offers.translationY = dock.translationY - dock.height - root.paddingBottom - dp(8)
         }
-        root.setOnApplyWindowInsetsListener { view, insets ->
+        screen.setOnApplyWindowInsetsListener { _, insets ->
             val edge = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            val pages = !field.isFocused && page.inputFieldType != InputType.TYPE_NULL
-            view.setPadding(edge.left, edge.top, edge.right, if (pages) maxOf(edge.bottom, keyboard(insets)) else edge.bottom)
+            val pages = !field.isFocused && (page?.inputFieldType ?: InputType.TYPE_NULL) != InputType.TYPE_NULL
+            root.setPadding(edge.left, edge.top, edge.right, if (pages) maxOf(edge.bottom, keyboard(insets)) else edge.bottom)
+            grid.setPadding(edge.left, edge.top, edge.right, edge.bottom)
+            top = edge.top
+            navigation = edge.bottom
             if (!moving) lift(insets)
             WindowInsets.CONSUMED
         }
-        root.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(DISPATCH_MODE_STOP) {
+        screen.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(DISPATCH_MODE_STOP) {
             override fun onPrepare(animation: WindowInsetsAnimation) { moving = true }
             override fun onProgress(insets: WindowInsets, running: List<WindowInsetsAnimation>) = insets.also(::lift)
-            override fun onEnd(animation: WindowInsetsAnimation) { moving = false; root.requestApplyInsets() }
+            override fun onEnd(animation: WindowInsetsAnimation) { moving = false; screen.requestApplyInsets() }
         })
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         window.setDecorFitsSystemWindows(false)
-        setContentView(root)
+        setContentView(screen)
         root.requestFocus()
     }
 
     override fun onConfigurationChanged(new: Configuration) {
         super.onConfigurationChanged(new)
-        colour()
+        Look.dark = new.isNightModeActive
+        grid.dress()
+        render()
     }
 
-    /** The desktop's greys (src/view.rs, `pal`). */
+    /** The desktop's greys (src/view.rs, `pal`). Over the new tab the bar is as clear as the background lets it be. */
     private fun colour() {
-        val dark = resources.configuration.isNightModeActive
-        fun grey(light: Int, night: Int) = (if (dark) night else light).let { 0xff shl 24 or (it * 0x010101) }
-        val ground = grey(0xff, 0x1c)
-        val frame = grey(0xf4, 0x13)
-        val ink = grey(0x17, 0xed)
-        val wash = grey(0xe7, 0x2d)
+        val dark = Look.dark
+        val ground = Look.ground
+        val frame = Look.frame
+        val ink = Look.ink
+        val wash = Look.wash
+        val over = front.blank
         root.setBackgroundColor(frame)
         bar.setBackgroundColor(frame)
-        edge.colour(frame, grey(0xe8, 0x33))
+        edge.colour(frame, Look.line)
         middle.setBackgroundColor(ground)
-        back.imageTintList = ColorStateList.valueOf(ink)
+        for (one in listOf(back, clear, menu)) one.imageTintList = ColorStateList.valueOf(ink)
+        dock.setBackgroundColor(frame)
+        strip.setTextColor(ink)
+        found.setTextColor(Look.quiet)
+        for (i in 0 until finder.childCount) (finder.getChildAt(i) as? ImageButton)?.imageTintList = ColorStateList.valueOf(ink)
+        (finder.getChildAt(0) as EditText).apply { setTextColor(ink); setHintTextColor(Look.quiet); background = Look.round(this@MainActivity, wash, 16) }
+        (finder.getChildAt(4) as TextView).setTextColor(ink)
         // The bar's text grows with the phone's, up to 1.3 times, and then stops: the bar has one line.
-        field.setTextSize(COMPLEX_UNIT_PX, dp(16) * min(resources.configuration.fontScale, 1.3f))
+        val grown = min(resources.configuration.fontScale, 1.3f)
+        field.setTextSize(COMPLEX_UNIT_PX, dp(16) * grown)
         field.setTextColor(ink)
-        field.setHintTextColor(grey(0x5c, 0xa6))
+        field.setHintTextColor(Look.quiet)
+        count.setTextSize(COMPLEX_UNIT_PX, dp(12) * grown)
+        count.setTextColor(ink)
+        count.background = InsetDrawable(Look.round(this, 0, 5, ink, 1.5f), dp(12))
         fun look(shape: GradientDrawable.() -> Unit): InsetDrawable {
             val spare = dp(48) - dp(40)   // 40 to see, 48 to touch
             return InsetDrawable(GradientDrawable().apply { cornerRadius = dp(16).toFloat(); shape() }, 0, spare - spare / 2, 0, spare / 2)
         }
-        resting = look { setColor(wash) }
+        resting = look { setColor(if (over && !front.secret) ground else wash) }
         edited = look { setColor(ground); setStroke(dp(2), ink) }
-        clear.imageTintList = ColorStateList.valueOf(ink)
         line.progressTintList = ColorStateList.valueOf(ink)
         line.progressBackgroundTintList = ColorStateList.valueOf(0)
         editing()
-        said.setTextColor(grey(0x5c, 0xa6))
+        said.setTextColor(Look.quiet)
         said.textSize = 16f
         reload.textSize = 16f
         reload.setTextColor(ground)
@@ -321,53 +723,57 @@ class MainActivity : Activity() {
     private fun editing() {
         val on = field.isFocused
         back.visibility = if (on) View.GONE else View.VISIBLE
+        count.visibility = back.visibility
+        menu.visibility = back.visibility
         clear.visibility = if (on) View.VISIBLE else View.GONE
-        (field.parent as View).layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8); marginEnd = dp(if (on) 8 else 16) }
+        (field.parent as View).layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8); marginEnd = dp(8) }
         field.background = if (on) edited else resting
-        field.setPaddingRelative(dp(16), 0, dp(if (on) 48 else 16), 0)
+        field.setPaddingRelative(dp(48), 0, dp(48), 0)
     }
 
-    /** Where the page is. One that takes the place of a failed one is shown once the first of it is here. */
-    private fun at(to: String, shown: Boolean = true) {
-        if (lost != null && to != lost) quiet()
-        url = if (to == "about:blank") "" else to
-        if (url.isNotEmpty()) open = url
-        // Before the first address it is the app's ground that shows. The page's own is WebKit's to choose: white, or
-        // dark where the page says it can be, and never ours, which would put a plain page's black text on our dark.
-        page.visibility = if (url.isEmpty() || lost != null || !shown) View.INVISIBLE else View.VISIBLE
-        if (!field.isFocused) name()
-        backward()
+    // Back ends the editing of the address, closes the tabs, then goes back a page, then leaves the app.
+    private fun stepBack() {
+        when {
+            layers.isNotEmpty() -> (layers.last() as Layer).leave()
+            finder.visibility == View.VISIBLE -> endFind()
+            field.isFocused -> stopEditing()
+            grid.visibility == View.VISIBLE -> showGrid(false)
+            else -> page?.goBack()
+        }
     }
 
-    // Back ends the editing of the address, then goes back a page, then leaves the app, as the system would.
-    private fun stepBack() { if (field.isFocused) stopEditing() else page.goBack() }
+    private fun canGoBack() = page?.canGoBack() == true
 
     @Deprecated("Android 12") override fun onBackPressed() {
-        @Suppress("DEPRECATION") if (field.isFocused || page.canGoBack()) stepBack() else super.onBackPressed()
+        @Suppress("DEPRECATION") if (ours()) stepBack() else super.onBackPressed()
     }
 
     private val backStep by lazy { OnBackInvokedCallback(::stepBack) }
 
     /** Android 13 and later ask beforehand whether Back is ours, to show what it leads to. */
-    private fun backward() {
-        back.isEnabled = page.canGoBack()
+    fun backward() {
+        back.isEnabled = canGoBack()
         back.alpha = if (back.isEnabled) 1f else 0.4f
-        val ours = back.isEnabled || field.isFocused
+        val ours = ours()
         if (Build.VERSION.SDK_INT < 33 || ours == goesBack) return
         goesBack = ours
         if (ours) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backStep)
         else onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backStep)
     }
 
+    private fun ours() = back.isEnabled || field.isFocused || grid.visibility == View.VISIBLE || layers.isNotEmpty() || finder.visibility == View.VISIBLE
+
     /** The site's name, or the whole address while it is being edited. */
     private fun name() {
+        filling = true
         val editing = field.isFocused
         field.gravity = if (editing) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
         val text = if (url.isEmpty()) "" else Core.ask(if (editing) "editable" else "host", "url" to url).optString("text")
         // A name too long loses its beginning: its end says whose site it is. (A field that can be edited won't by itself.)
-        val room = field.width - 2 * dp(16)
+        val room = field.width - 2 * dp(48)
         field.setText(if (editing || room <= 0) text else TextUtils.ellipsize(text, field.paint, room.toFloat(), TextUtils.TruncateAt.START))
         if (editing) field.selectAll()
+        filling = false
     }
 
     private fun go() {
@@ -381,9 +787,191 @@ class MainActivity : Activity() {
 
     private fun keyboard() { window.insetsController?.show(WindowInsets.Type.ime()) }
 
-    private fun stopEditing() {
+    fun stopEditing() {
         root.requestFocus()
         window.insetsController?.hide(WindowInsets.Type.ime())
+    }
+
+    fun showMenu() { stopEditing(); if (layers.isEmpty()) lay(Menu(this)) }
+
+    // MARK: what lies over the screen
+
+    fun lay(layer: View) {
+        stopEditing()
+        screen.addView(layer, MATCH_PARENT, MATCH_PARENT)
+        layers += layer
+        layer.requestFocus()
+        backward()
+    }
+
+    fun away(layer: View) {
+        screen.removeView(layer)
+        layers.remove(layer)
+        backward()
+    }
+
+    // TODO(step 4): Settings' own screens.
+    fun showSettings() = lay(Sheet(this, Core.word("Settings")))
+
+    // MARK: what the menu does
+
+    fun bookmark(on: Boolean) {
+        if (url.isEmpty()) return
+        Core.ask("bookmark", "url" to url, "title" to front.name, "on" to on)
+        newTab.fill()
+        note(Core.word(if (on) "Bookmarked" else "Bookmark removed"))
+    }
+
+    fun share() {
+        if (url.isEmpty()) return
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url).putExtra(Intent.EXTRA_TITLE, front.name)
+        startActivity(Intent.createChooser(send, null))
+    }
+
+    /** The finder takes the bar's place; the page's matches are marked as one types. */
+    fun find() {
+        shrink(false)
+        bar.visibility = View.INVISIBLE
+        finder.visibility = View.VISIBLE
+        val looking = finder.getChildAt(0) as EditText
+        looking.setText("")
+        looking.requestFocus()
+        window.insetsController?.show(WindowInsets.Type.ime())
+        backward()
+    }
+
+    private fun look(text: String) {
+        if (text.isEmpty()) { page?.clearMatches(); found.text = ""; return }
+        page?.findAllAsync(text, 0) { _, all, _ -> runOnUiThread { found.text = if (all > 0) all.toString() else "0" } }
+    }
+
+    private fun endFind() {
+        page?.clearMatches()
+        finder.visibility = View.GONE
+        bar.visibility = View.VISIBLE
+        stopEditing()
+        backward()
+    }
+
+    /** The article alone; asked again, the page as it was. */
+    fun read() {
+        val tab = front
+        val view = tab.view ?: return
+        if (tab.reading) { view.reload(); return }
+        view.evaluateJavascript("var readerLook = 'system';\n" + Core.ask("reader").optString("text")) { said ->
+            runOnUiThread {
+                tab.reading = said?.trim('"') == "read"
+                if (!tab.reading) note(Core.word("This page has no article to read."))
+            }
+        }
+    }
+
+    /** One of the two switches of the site in front; how it stands after. */
+    fun turn(what: String, on: Boolean): Boolean {
+        if (url.isEmpty()) return !on
+        if (what == "dusk" && on && !prefs.optBoolean("dusk")) { note(Core.word("Turn on Darken pages in Settings › Appearance")); return false }
+        if (what == "shield" && on && !prefs.optBoolean("shield")) set("shield", true)   // off everywhere: the one press means it
+        Core.ask("set site", "url" to url, "what" to what, "on" to on)
+        prefs = Core.ask("settings")
+        if (what == "shield") shield() else {
+            tabs.forEach(::dusk)
+            if (on && !Look.dark) note(Core.word("In dark mode, pages with no dark look of their own are darkened"))
+        }
+        return on
+    }
+
+    /** The ad blocker made again for what is now left alone, and the page in front loaded under it. */
+    fun shield() {
+        UserContent.compileFilter(filesDir.resolve("shield").path, "shield", Core.ask("page").getString("shield")) { made, _ ->
+            runOnUiThread {
+                filter = made
+                for (tab in tabs) tab.content?.setFilter(made)
+                page?.reload()
+            }
+        }
+    }
+
+    /** Darkens a light page at night, as the desktop does: not one dark by itself, or whose site is left alone. */
+    private fun dusk(tab: Tab) {
+        val view = tab.view ?: return
+        if (!tab.shown || tab.reading || tab.url.isEmpty()) return
+        val on = Look.dark && Core.ask("site", "url" to tab.url).optBoolean("dusk")
+        if (!on && !tab.dusky) return
+        tab.dusky = on
+        view.evaluateJavascript("window.__searchDusk && (__searchDusk(false), $on && __searchDusk(true))") {}
+    }
+
+    fun set(name: String, value: Any) {
+        Core.ask("set", "name" to name, "value" to value)
+        prefs = Core.ask("settings")
+        if (name == "dusk") tabs.forEach(::dusk)
+        render()
+    }
+
+    /** History taken away: one address, or from one moment to before another. */
+    fun forget(vararg what: Pair<String, Any?>, then: () -> Unit) {
+        Core.ask("forget", *what)
+        then()
+    }
+
+    // MARK: what is offered while one types
+
+    private fun offer() {
+        val text = field.text.toString()
+        val before = typed
+        typed = text
+        // Before a letter, or with the address as it was: the pages last seen.
+        val fresh = text.isBlank() || (text == Core.ask("editable", "url" to url).optString("text") && before.isEmpty())
+        // The rest of an address is put after one more letter at the end; not after a paste, or a letter taken back.
+        val grown = !fresh && text.length == before.length + 1 && text.startsWith(before) && field.selectionEnd == text.length
+        val open = tabs.withIndex().filter { it.value !== front && it.value.secret == front.secret && it.value.url.isNotEmpty() }
+        val known = JSONArray(open.map { JSONObject().put("id", it.index).put("url", it.value.url).put("title", it.value.name) })
+        if (fresh) typed = ""
+        val said = Core.ask("suggest", "text" to if (fresh) "" else text, "tabs" to known, "here" to url)
+        var whole = false
+        val rest = said.optString("whole")
+        if (grown && !said.isNull("whole") && rest.length > text.length) {
+            filling = true
+            field.setText(text + rest.substring(text.length))
+            field.setSelection(text.length, field.length())
+            filling = false
+            whole = true
+        }
+        val all = tabs.toList()
+        offers.show(said, text, whole) { pick ->
+            stopEditing()
+            when (pick) {
+                is Offers.Pick.Tab -> all.getOrNull(pick.n)?.takeIf { it in tabs }?.let {
+                    val was = front
+                    bring(it)
+                    if (was.blank) close(was)   // it was only opened to find this
+                }
+                is Offers.Pick.Page -> load(pick.url)
+            }
+        }
+    }
+
+    // MARK: the strip
+
+    /** Down by a good part of a line or two: one reads. Up by as much, or at the top: one looks for the bar. */
+    fun moved(y: Int, end: Int) {
+        if (y > end && y > 0) return   // past the end it only springs back
+        if ((y - seen) * (seen - turned) < 0) turned = seen
+        seen = y
+        if (y <= 0 || turned - y > 48) shrink(false) else if (y - turned > 48 && end > 200) shrink(true)
+    }
+
+    fun shrink(to: Boolean) {
+        val touch = getSystemService(android.view.accessibility.AccessibilityManager::class.java).isTouchExplorationEnabled
+        val now = to && !field.isFocused && grid.visibility != View.VISIBLE && !front.blank && front.lost == null && layers.isEmpty() &&
+            finder.visibility != View.VISIBLE && !touch
+        if (now == small) return
+        small = now
+        turned = seen
+        strip.text = Menu.named(Core.ask("host", "url" to url).optString("text"))
+        strip.visibility = if (now) View.VISIBLE else View.GONE
+        bar.visibility = if (now) View.INVISIBLE else View.VISIBLE
+        dock.layoutParams = (dock.layoutParams as LinearLayout.LayoutParams).apply { height = dp(if (now) 32 else 56) }
     }
 
     // A press anywhere but the address ends the editing of it.

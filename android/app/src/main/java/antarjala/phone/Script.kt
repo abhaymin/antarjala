@@ -8,7 +8,7 @@ import android.view.View
 /**
  * Plays tools/selftest/phone.test, the desktop's script language (src/selftest.rs) with a phone's steps.
  * What the app cannot do to itself it asks of run-android.sh through the log: touches, keys, pictures, a kill.
- * A check is asked again until it holds, or a minute is up (the first page after an install waits for WebKit to unpack).
+ * A check is asked again until it holds, or a minute and a half is up (the first page after an install waits for WebKit to unpack).
  */
 class Script(private val app: MainActivity, script: String) {
     private val steps = script.lines().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }.iterator()
@@ -25,20 +25,93 @@ class Script(private val app: MainActivity, script: String) {
         fun then(ms: Long) = later.postDelayed(::run, ms)
         when (verb) {
             "wait" -> then(rest.toLong())
-            "tap" -> {
-                val part = when (rest) { "field" -> app.field; "reload" -> app.reload; "back" -> app.back; else -> app.page }
-                val at = IntArray(2).also(part::getLocationOnScreen)
-                say("TAP ${at[0] + part.width / 2} ${at[1] + part.height / 2}")
-                then(1500)
+            "tap" -> if (rest == "away") { app.stopEditing(); then(1000) } else {   // as the iPhone's: the keyboard and what it offered go
+                val part: android.view.View = when (rest) {
+                    "field" -> app.field; "reload" -> app.reload; "back" -> app.back; "tabs" -> app.count; "menu" -> app.menu
+                    "new" -> app.grid.plus; "done" -> app.grid.done; "regular" -> app.grid.regular; "private" -> app.grid.secretly
+                    "strip" -> app.strip
+                    else -> app.page ?: app.newTab
+                }
+                // Not while the bar still moves with the keyboard: the touch would land where it was.
+                fun touch(tries: Int) {
+                    if (tries > 0 && keyboard().let { it != "on" && it != "off" }) return later.postDelayed({ touch(tries - 1) }, 100).let {}
+                    val at = IntArray(2).also(part::getLocationOnScreen)
+                    say("TAP ${at[0] + part.width / 2} ${at[1] + part.height / 2}")
+                    then(1500)
+                }
+                touch(30)
             }
             "type" -> { say("TYPE $rest"); then(1500) }
             "press" -> { say("KEY $rest"); then(1000) }
             "mark" -> { say("MARK $rest"); then(4000) }
-            "kill" -> { say("KILL $rest"); then(1000) }
-            "shield" -> { app.content.setFilter(if (rest == "on") app.filter else null); app.page.reload(); then(1000) }
-            "js" -> rest.split(" => ", limit = 2).let { (ask, want) ->
-                check(step) { has -> app.page.evaluateJavascript(ask) { has(it, it.contains(want)) } }
+            // As the iPhone's: once, or until it is given up (three times in a minute).
+            "kill" -> {
+                fun one(left: Int) {
+                    if (left == 0 || app.front.died) return then(0).let {}
+                    say("KILL $rest")
+                    later.postDelayed({ one(left - 1) }, 2500)
+                }
+                one(if (rest == "once") 1 else 3)
             }
+            "shield" -> { app.content?.setFilter(if (rest == "on") app.filter else null); app.page?.reload(); then(1000) }
+            "js" -> rest.split(" => ", limit = 2).let { (ask, want) ->
+                check(step) { has -> app.page?.evaluateJavascript("String($ask)") { has(it, it.contains(want)) } ?: has("no page", false) }
+            }
+            // The nth picture of the grid, on the side shown.
+            "open", "close" -> {
+                app.tabs.filter { it.secret == app.grid.secret }.getOrNull(rest.toInt() - 1)?.let {
+                    if (verb == "open") { app.bring(it); app.showGrid(false) } else app.close(it)
+                }
+                then(1000)
+            }
+            // What is pressed by its name, on whatever is in front: a row, a choice, the answer in a question.
+            // A touch sent through adb can be slow to arrive: what it opens is waited for, a little.
+            "choose" -> {
+                fun look(tries: Int) {
+                    val all = controls()
+                    val one = all.firstOrNull { name(it) == rest }
+                    when {
+                        one != null -> { one.performClick(); then(1200) }
+                        tries > 0 -> later.postDelayed({ look(tries - 1) }, 250)
+                        else -> { failed++; say("FAIL $step (there is: ${all.mapNotNull(::name).joinToString(" | ")})"); then(1200) }
+                    }
+                }
+                look(12)
+            }
+            "look" -> { (app.layers.lastOrNull() as? Shelf)?.field?.setText(rest); then(500) }
+            "entry" -> { (app.layers.lastOrNull() as? Shelf)?.open(rest.toInt()); then(1200) }
+            "remove" -> { (app.layers.lastOrNull() as? Shelf)?.remove(rest.toInt()); then(800) }
+            "offer" -> { app.offers.rows.getOrNull(rest.toInt() - 1)?.performClick(); then(1000) }
+            "letters" -> {
+                fun one(i: Int) {
+                    if (i == rest.length) return then(300).let {}
+                    app.field.text.replace(app.field.selectionStart, app.field.selectionEnd, rest[i].toString())
+                    later.postDelayed({ one(i + 1) }, 150)
+                }
+                one(0)
+            }
+            // As a finger would, so many points in ten steps, up with a minus; the bar is told each.
+            "scroll" -> {
+                val by = rest.toInt() / 10
+                fun step(i: Int) {
+                    if (i == 10) return then(500).let {}
+                    val page = app.page ?: return then(0).let {}
+                    page.evaluateJavascript("scrollBy(0, $by); var e = document.scrollingElement || document.documentElement; scrollY + ' ' + (e.scrollHeight - innerHeight)") { said ->
+                        later.post {
+                            val (y, end) = said.trim('"').split(' ').map { it.toDoubleOrNull()?.toInt() ?: 0 } + listOf(0, 0)
+                            app.moved(y, end)
+                            later.postDelayed({ step(i + 1) }, 16)
+                        }
+                    }
+                }
+                step(0)
+            }
+            "set" -> {
+                val (name, value) = rest.split(" ", limit = 2)
+                app.set(name, when (value) { "on" -> true; "off" -> false; else -> value })
+                then(500)
+            }
+            "site" -> { Core.ask("add tile", "text" to rest); app.newTab.fill(); then(300) }
             "expect" -> check(step) { has ->
                 val (what, want) = (rest.split(" ", limit = 2) + "").let { it[0] to it[1] }
                 val is_ = when (what) {
@@ -53,6 +126,24 @@ class Script(private val app: MainActivity, script: String) {
                     "line" -> if (app.line.alpha > 0f) "on" else "off"
                     "shield" -> if (app.filter != null) "ready" else "none"
                     "core" -> Core.word(want)
+                    "grid" -> if (app.grid.visibility == View.VISIBLE) "on" else "off"
+                    "secret" -> if (app.front.secret) "on" else "off"
+                    "tabs" -> "${app.tabs.count { !it.secret }},${app.tabs.count { it.secret }}"
+                    "count" -> app.count.text.toString()
+                    "tiles" -> app.newTab.names
+                    "live" -> app.tabs.count { it.view != null }.toString()
+                    "title" -> app.front.name
+                    "saved" -> Core.ask("tabs").optJSONArray("tabs")?.let { all ->
+                        (0 until all.length()).joinToString(",") { all.getJSONObject(it).optString("url").substringAfter('#', "-").ifEmpty { "-" } }
+                    } ?: ""
+                    "screen" -> when (val top = app.layers.lastOrNull()) { null -> "page"; is Menu -> "menu"; is Sheet -> top.heading.text.toString(); else -> "question" }
+                    "entries" -> (app.layers.lastOrNull() as? Shelf)?.names?.joinToString(",") ?: "no list"
+                    "on" -> controls().filterIsInstance<Row>().filter { it.toggle?.on == true || it.isSelected }.joinToString(",") { it.title }
+                    "offers" -> if (app.offers.visibility == View.VISIBLE) app.offers.titles.joinToString(",") else "off"
+                    "small" -> if (app.small) "on" else "off"
+                    "note" -> Note.said
+                    "room" -> Measure.room(app.layers.lastOrNull() ?: app.dock)
+                    "place" -> Measure.place(app)
                     else -> "no such check"
                 }
                 has(is_, when (what) { "url" -> is_.contains(want); "ends" -> is_.endsWith(want) && is_.startsWith("…"); else -> is_ == want })
@@ -65,10 +156,24 @@ class Script(private val app: MainActivity, script: String) {
     private fun keyboard(): String {
         val tall = app.field.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
         val below = app.bar.rootView.height - IntArray(2).also(app.bar::getLocationInWindow)[1] - app.bar.height
-        return if (tall > 0 && below == tall) "on" else if (tall == 0 && app.bar.translationY == 0f) "off" else "$tall high, bar $below up"
+        return if (tall > 0 && below == tall) "on" else if (tall == 0 && app.dock.translationY == 0f) "off" else "$tall high, bar $below up"
     }
 
-    private fun check(step: String, until: Long = System.currentTimeMillis() + 60_000, ask: ((String, Boolean) -> Unit) -> Unit) {
+    /** What can be pressed on whatever is in front, in order. */
+    private fun controls(): List<View> {
+        val found = ArrayList<View>()
+        fun walk(v: View) {
+            if (v.visibility != View.VISIBLE) return
+            if (v.isClickable && v.isEnabled && name(v) != null) found += v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(app.layers.lastOrNull() ?: app.window.decorView)
+        return found
+    }
+
+    private fun name(v: View): String? = (v as? Row)?.title ?: v.contentDescription?.toString() ?: (v as? android.widget.TextView)?.text?.toString()?.takeIf { it.isNotEmpty() }
+
+    private fun check(step: String, until: Long = System.currentTimeMillis() + 90_000, ask: ((String, Boolean) -> Unit) -> Unit) {
         var answered = false
         fun end(is_: String, ok: Boolean) {
             if (answered) return

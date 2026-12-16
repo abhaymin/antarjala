@@ -1,6 +1,7 @@
 #!/bin/bash
 # Plays phone.test on a phone or emulator, and pulls a picture at each MARK.
-#   tools/selftest/run-android.sh <apk> <out-dir> [serial]      (needs adb, python3; `kill` needs an emulator's root)
+#   [TEST=phone-tabs.test] [KEEP=1, the app and what it saved] tools/selftest/run-android.sh <apk> <out-dir> [serial]
+#   (needs adb, python3; `kill` needs an emulator's root). The runs after the script are phone.test's own.
 set -u
 APK=$1; R=$2; D=$(cd "$(dirname "$0")" && pwd)
 A=${ADB:-$HOME/Android/Sdk/platform-tools/adb}; [ -n "${3:-}" ] && A="$A -s $3"
@@ -8,21 +9,21 @@ P=antarjala.phone; rm -rf "$R"; mkdir -p "$R"
 python3 -m http.server 8765 --bind 127.0.0.1 --directory "$D/phone" >/dev/null 2>&1 & WEB=$!
 trap 'kill $WEB 2>/dev/null' EXIT
 $A root >/dev/null 2>&1; $A wait-for-device
-$A uninstall $P >/dev/null 2>&1; $A install -r "$APK" >/dev/null || exit 1
+if [ -n "${KEEP:-}" ]; then $A shell am force-stop $P; else $A uninstall $P >/dev/null 2>&1; $A install -r "$APK" >/dev/null || exit 1; fi
 $A reverse tcp:8765 tcp:8765 >/dev/null
 [ -n "${NIGHT:-}" ] && $A shell cmd uimode night "$NIGHT" >/dev/null
 # An emulator takes the computer's keyboard for its own, and then keeps the one on its screen away.
 [ "$($A shell getprop ro.boot.qemu)" = 1 ] && $A shell settings put secure show_ime_with_hard_keyboard 1
 $A shell input keyevent HOME; sleep 2   # another app's open keyboard would shift the first layout
 $A logcat -c
-$A shell "am start -W -n $P/.MainActivity --es script '$(sed "s/'/'\\\\''/g" "$D/phone.test")'" </dev/null >/dev/null
+$A shell "am start -W -n $P/.MainActivity --es script '$(sed "s/'/'\\\\''/g" "$D/${TEST:-phone.test}")'" </dev/null >/dev/null
 while IFS= read -r line; do
   case "$line" in
     PASS*|FAIL*|DONE*) echo "$line" | tee -a "$R/report.txt";;
     TAP*) $A shell input tap ${line#TAP } </dev/null;;
     TYPE*) $A shell input text "'${line#TYPE }'" </dev/null;;
     "KEY enter") $A shell input keyevent 66 </dev/null;;
-    KILL*) $A shell "kill -9 \$(pidof $P:WPEWebProcess0 || ps -A -o PID,NAME | grep -i webprocess | awk '{print \$1}')" </dev/null;;
+    KILL*) $A shell "kill -9 \$(ps -A -o PID,NAME | grep -i webprocess | awk '{print \$1}')" </dev/null;;   # private tabs have a process of their own
     MARK*) m=${line#MARK }
       # The plain page is white by day and by night, and black once darkened: the pixel itself, for up to 3 seconds.
       case $m in light) want=white;; dark-page) want=black;; *) want=;; esac
@@ -36,6 +37,7 @@ while IFS= read -r line; do
   case "$line" in DONE*|"FATAL EXCEPTION"*) break;; esac
 done < <(exec timeout "${LIMIT:-300}" $A logcat -s AntarjalaTest:I AndroidRuntime:E -v raw </dev/null)
 kill $! 2>/dev/null
+if [ -z "${TEST:-}" ]; then
 # A name too long for the bar shows its end, which says whose site it is.
 $A shell "am start -n $P/.MainActivity -a android.intent.action.VIEW -d http://a-very-long-name-that-cannot-fit.in-the-bar.of-a-phone.fieldnotes.invalid/ --es script 'expect ends .fieldnotes.invalid'" >/dev/null 2>&1
 for i in $(seq 35); do sleep 2; n=$($A logcat -d -s AntarjalaTest:I -v raw | grep -c ^DONE); [ "$n" -ge 2 ] && break; done
@@ -59,6 +61,7 @@ if [ "$($A shell getprop ro.build.version.sdk)" -ge 33 ]; then
   $A logcat -d -s AntarjalaTest:I -v raw | grep ^DONE | sed -n 5p | grep -q "1 passed, 0 failed" && echo "PASS the page stays when the language changes" || echo "FAIL the page is lost when the language changes"
   $A shell cmd locale set-app-locales $P --locales "''"
 fi | tee -a "$R/report.txt"
+fi
 sleep 1; $A logcat -d > "$R/logcat.txt"
 grep -q "^FAIL" "$R/report.txt" 2>/dev/null && exit 1
 grep -q "DONE.* 0 failed" "$R/report.txt" 2>/dev/null || { [ -s "$R/report.txt" ] || echo "no report"; grep -E "E AndroidRuntime|F DEBUG" "$R/logcat.txt" | head -20; exit 1; }
