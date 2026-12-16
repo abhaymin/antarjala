@@ -402,5 +402,14 @@
  "{n} GB": "{n} GB",
  "{n} s": "{n} Sek.",
  "{h} h {m} min": "{h} Std. {m} Min.",
- "{whole}.{part}": "{whole},{part}"
+ "{whole}.{part}": "{whole},{part}",
+ "Saved the password for {who} on {site}": "Passwort für {who} auf {site} gespeichert",
+ "Undo": "Rückgängig",
+ "Removed the password for {who} on {site}": "Passwort für {who} auf {site} entfernt",
+ "Put back the old password for {who} on {site}": "Altes Passwort für {who} auf {site} wiederhergestellt",
+ "When you sign in": "Bei der Anmeldung",
+ "Save new and changed passwords on their own, with Undo, or ask each time": "Neue und geänderte Passwörter selbst speichern, mit Rückgängig, oder jedes Mal fragen",
+ "Save on its own": "Selbst speichern",
+ "Ask each time": "Jedes Mal fragen",
+ "Kept in your desktop keyring. {app} saves a sign-in once the page moves on, with Undo.": "Gespeichert im Schlüsselbund Ihres Desktops. {app} speichert eine Anmeldung, sobald die Seite weitergeht, mit Rückgängig."
 }

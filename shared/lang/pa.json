@@ -402,5 +402,14 @@
  "{n} GB": "{n} GB",
  "{n} s": "{n} ਸਕਿੰਟ",
  "{h} h {m} min": "{h} ਘੰਟੇ {m} ਮਿੰਟ",
- "{whole}.{part}": "{whole}.{part}"
+ "{whole}.{part}": "{whole}.{part}",
+ "Saved the password for {who} on {site}": "{site} ਉੱਤੇ {who} ਦਾ ਪਾਸਵਰਡ ਸੁਰੱਖਿਅਤ ਕੀਤਾ",
+ "Undo": "ਵਾਪਸ ਕਰੋ",
+ "Removed the password for {who} on {site}": "{site} ਉੱਤੇ {who} ਦਾ ਪਾਸਵਰਡ ਹਟਾਇਆ",
+ "Put back the old password for {who} on {site}": "{site} ਉੱਤੇ {who} ਦਾ ਪੁਰਾਣਾ ਪਾਸਵਰਡ ਵਾਪਸ ਰੱਖਿਆ",
+ "When you sign in": "ਸਾਈਨ ਇਨ ਕਰਨ ਵੇਲੇ",
+ "Save new and changed passwords on their own, with Undo, or ask each time": "ਨਵੇਂ ਅਤੇ ਬਦਲੇ ਪਾਸਵਰਡ ਆਪਣੇ ਆਪ ਸੁਰੱਖਿਅਤ ਕਰੋ, ਵਾਪਸ ਕਰਨ ਦੀ ਸਹੂਲਤ ਨਾਲ, ਜਾਂ ਹਰ ਵਾਰ ਪੁੱਛੋ",
+ "Save on its own": "ਆਪਣੇ ਆਪ ਸੁਰੱਖਿਅਤ ਕਰੋ",
+ "Ask each time": "ਹਰ ਵਾਰ ਪੁੱਛੋ",
+ "Kept in your desktop keyring. {app} saves a sign-in once the page moves on, with Undo.": "ਤੁਹਾਡੇ ਡੈਸਕਟਾਪ ਦੀ ਕੀਰਿੰਗ ਵਿੱਚ ਰੱਖਿਆ ਜਾਂਦਾ ਹੈ। ਪੰਨਾ ਅੱਗੇ ਵਧਣ ਉੱਤੇ {app} ਸਾਈਨ-ਇਨ ਸੁਰੱਖਿਅਤ ਕਰਦਾ ਹੈ, ਵਾਪਸ ਕਰਨ ਦੀ ਸਹੂਲਤ ਨਾਲ।"
 }

@@ -1488,15 +1488,19 @@ impl Browser {
                 .py(px(8.))
                 .child(offer.text.clone())
                 .when_some(yes, |d, (label, act)| {
+                    // Undo is for something already done, which goes by itself: no "Not now" beside it.
+                    let undo = label == "Undo";
                     d.child(button("offer-yes", &label, p, cx, move |b, w, cx| {
                         b.offer = None;
                         act(b, w, cx);
                         cx.notify();
                     }))
-                    .child(button("offer-no", "Not now", p, cx, |b, _, cx| {
-                        b.offer = None;
-                        cx.notify();
-                    }))
+                    .when(!undo, |d| {
+                        d.child(button("offer-no", "Not now", p, cx, |b, _, cx| {
+                            b.offer = None;
+                            cx.notify();
+                        }))
+                    })
                 }),
         )
     }
@@ -1752,7 +1756,7 @@ impl Browser {
                     .p(px(6.))
                     .text_size(px(12.))
                     .text_color(p.muted)
-                    .child(fill("Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on.", &[]))
+                    .child(fill(if self.settings.password_saving == "ask" { "Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on." } else { "Kept in your desktop keyring. {app} saves a sign-in once the page moves on, with Undo." }, &[]))
                     .into_any_element(),
             ),
             _ => None,
@@ -2235,7 +2239,11 @@ impl Browser {
         let keepers = [("browser", "This browser"), ("app", "A password manager app"), ("extension", "A password manager extension")].map(|(a, b)| (a.to_string(), b.to_string()));
         add("passwords", "Passwords", "Who keeps your passwords", "Choose a password manager to have it save and fill sign-ins instead", true, choices("keeper", &keepers, &s.passwords, p, cx, |b, v| b.settings.passwords = v));
         match crate::vault::keeper(&s) {
-            crate::vault::Keeper::Browser => add("passwords", "Passwords", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element()),
+            crate::vault::Keeper::Browser => {
+                let saving = [("save", "Save on its own"), ("ask", "Ask each time")].map(|(a, b)| (a.to_string(), b.to_string()));
+                add("passwords", "Passwords", "When you sign in", "Save new and changed passwords on their own, with Undo, or ask each time", true, choices("saving", &saving, &s.password_saving, p, cx, |b, v| b.settings.password_saving = v));
+                add("passwords", "Passwords", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element())
+            }
             crate::vault::Keeper::Extension => add("passwords", "Passwords", "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", false, button("pw-store", "Open the store", p, cx, |b, w, cx| {
                 let t = b.new_tab("https://chromewebstore.google.com/search/password%20manager", false, Some(b.active()));
                 b.select(t, w, cx);

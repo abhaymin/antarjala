@@ -1,3 +1,29 @@
+# Round 9: passwords held by default on the desktop (2026-12-16)
+
+The owner asked for the password manager to "hold by default". In the browser's own store (the desktop's
+keyring), a sign-in is now saved as soon as the page moves on, without asking. A bar says so, with Undo, for
+8 seconds. Undo removes a new password, or puts back the one a changed password replaced. The same password
+again is neither saved nor mentioned. Settings › Passwords › When you sign in: "Save on its own" (the default)
+or "Ask each time" (the old offer). Private tabs still save nothing.
+
+- Passwords kept by an app (Bitwarden through rbw, pass, your own adapter) are still asked about first: an
+  adapter has no way to delete, so a new one could not be undone.
+- Phones: unchanged. The iPhone and Android hand sign-ins to the phone's own password manager, which decides
+  when to save.
+- 9 new words, in all 25 languages.
+
+## Tests
+- New `tools/selftest/passwords-own.test`, with tools/selftest/login served on 127.0.0.1:8766: 12 passed,
+  0 failed. It writes selftest-dave@127.0.0.1 to the login keychain; it was removed afterwards.
+- `cargo test --bin antarjala` 19/0; core 12/0. One core run while the desktop tests ran failed
+  `site_keywords_go_where_they_say_and_nowhere_else`; 9 runs since passed. That test was not changed.
+- Desktop self-tests: full 26/0, input 39/0, split 19/0.
+
+## Not done
+- passwords.test (an app through rbw) needs Linux and a test Vaultwarden; not run, and the app path is
+  unchanged.
+- No pictures of the bar.
+
 # Round 8: the desktop's own download manager, in parts at once (2026-12-15)
 
 Downloads on the desktop now run in the browser itself (`src/fetch.rs`), as threads of the app: no

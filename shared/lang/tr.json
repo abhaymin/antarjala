@@ -402,5 +402,14 @@
  "{n} GB": "{n} GB",
  "{n} s": "{n} sn",
  "{h} h {m} min": "{h} sa {m} dk",
- "{whole}.{part}": "{whole},{part}"
+ "{whole}.{part}": "{whole},{part}",
+ "Saved the password for {who} on {site}": "{site} sitesindeki {who} parolası kaydedildi",
+ "Undo": "Geri al",
+ "Removed the password for {who} on {site}": "{site} sitesindeki {who} parolası kaldırıldı",
+ "Put back the old password for {who} on {site}": "{site} sitesindeki {who} için eski parola geri yüklendi",
+ "When you sign in": "Oturum açtığınızda",
+ "Save new and changed passwords on their own, with Undo, or ask each time": "Yeni ve değişen parolaları kendiliğinden kaydet, Geri al ile, ya da her seferinde sor",
+ "Save on its own": "Kendiliğinden kaydet",
+ "Ask each time": "Her seferinde sor",
+ "Kept in your desktop keyring. {app} saves a sign-in once the page moves on, with Undo.": "Masaüstünüzün anahtarlığında saklanır. Sayfa ilerleyince {app} oturum açma bilgisini kaydeder, Geri al ile."
 }

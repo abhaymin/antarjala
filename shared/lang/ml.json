@@ -402,5 +402,14 @@
  "{n} GB": "{n} GB",
  "{n} s": "{n} സെ",
  "{h} h {m} min": "{h} മ {m} മി",
- "{whole}.{part}": "{whole}.{part}"
+ "{whole}.{part}": "{whole}.{part}",
+ "Saved the password for {who} on {site}": "{site} ൽ {who} ന്റെ പാസ്‌വേഡ് സേവ് ചെയ്തു",
+ "Undo": "പഴയപടിയാക്കുക",
+ "Removed the password for {who} on {site}": "{site} ൽ {who} ന്റെ പാസ്‌വേഡ് നീക്കം ചെയ്തു",
+ "Put back the old password for {who} on {site}": "{site} ൽ {who} ന്റെ പഴയ പാസ്‌വേഡ് തിരികെ വച്ചു",
+ "When you sign in": "സൈൻ ഇൻ ചെയ്യുമ്പോൾ",
+ "Save new and changed passwords on their own, with Undo, or ask each time": "പുതിയതും മാറ്റിയതുമായ പാസ്‌വേഡുകൾ സ്വയം സേവ് ചെയ്യുക, പഴയപടിയാക്കാനുള്ള സൗകര്യത്തോടെ, അല്ലെങ്കിൽ ഓരോ തവണയും ചോദിക്കുക",
+ "Save on its own": "സ്വയം സേവ് ചെയ്യുക",
+ "Ask each time": "ഓരോ തവണയും ചോദിക്കുക",
+ "Kept in your desktop keyring. {app} saves a sign-in once the page moves on, with Undo.": "നിങ്ങളുടെ ഡെസ്ക്ടോപ്പ് കീറിങ്ങിൽ സൂക്ഷിക്കുന്നു. പേജ് മാറിയ ശേഷം {app} സൈൻ-ഇൻ സേവ് ചെയ്യും, പഴയപടിയാക്കാനുള്ള സൗകര്യത്തോടെ."
 }

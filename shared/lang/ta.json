@@ -402,5 +402,14 @@
  "{n} GB": "{n} GB",
  "{n} s": "{n} வி",
  "{h} h {m} min": "{h} மணி {m} நி",
- "{whole}.{part}": "{whole}.{part}"
+ "{whole}.{part}": "{whole}.{part}",
+ "Saved the password for {who} on {site}": "{site} இல் {who} க்கான கடவுச்சொல் சேமிக்கப்பட்டது",
+ "Undo": "செயல்தவிர்",
+ "Removed the password for {who} on {site}": "{site} இல் {who} க்கான கடவுச்சொல் அகற்றப்பட்டது",
+ "Put back the old password for {who} on {site}": "{site} இல் {who} க்கான பழைய கடவுச்சொல் மீண்டும் வைக்கப்பட்டது",
+ "When you sign in": "உள்நுழையும்போது",
+ "Save new and changed passwords on their own, with Undo, or ask each time": "புதிய மற்றும் மாற்றிய கடவுச்சொற்களைத் தானாகச் சேமிக்கவும், செயல்தவிர்க்கும் வசதியுடன், அல்லது ஒவ்வொரு முறையும் கேட்கவும்",
+ "Save on its own": "தானாகச் சேமி",
+ "Ask each time": "ஒவ்வொரு முறையும் கேள்",
+ "Kept in your desktop keyring. {app} saves a sign-in once the page moves on, with Undo.": "உங்கள் டெஸ்க்டாப் கீரிங்கில் வைக்கப்படும். பக்கம் மாறிய பிறகு {app} உள்நுழைவைச் சேமிக்கும், செயல்தவிர்க்கும் வசதியுடன்."
 }

@@ -118,6 +118,8 @@ pub struct Settings {
     /// The app, for "app": one of vault::APPS by name, or the full path of your own adapter.
     /// Set only from Settings: it is a command the browser runs.
     pub password_app: String,
+    /// For "browser": a sign-in that was sent is "save"d on its own (with Undo), or "ask"ed about first.
+    pub password_saving: String,
     /// On a phone: the bar at the "bottom" of the screen, or the "top".
     pub bar: String,
     /// A phone's private tabs: "dark", always, or "own", the look of the other tabs.
@@ -172,6 +174,7 @@ impl Default for Settings {
             shows_reading: true,
             passwords: "browser".into(),
             password_app: "rbw".into(),
+            password_saving: "save".into(),
             bar: "bottom".into(),
             private_look: "dark".into(),
             text_size: "phone".into(),

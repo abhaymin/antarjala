@@ -1006,13 +1006,18 @@ impl Browser {
     // ---- notes and offers ----
 
     pub fn offer(&mut self, text: &str, yes: Option<(&str, Act)>, cx: &mut Context<Self>) {
+        let wait = if yes.is_some() { None } else { Some(2200) };
+        self.offer_for(text, yes, wait, cx);
+    }
+
+    /// An offer that goes by itself after `wait` ms (None: it stays until it is answered or replaced).
+    pub fn offer_for(&mut self, text: &str, yes: Option<(&str, Act)>, wait: Option<u64>, cx: &mut Context<Self>) {
         self.stamp += 1;
         let stamp = self.stamp;
-        let lasting = yes.is_some();
         self.offer = Some(Offer { text: tr(text).into(), yes: yes.map(|(l, a)| (l.to_string(), a)), stamp });
-        if !lasting {
+        if let Some(wait) = wait {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(2200)).await;
+                cx.background_executor().timer(Duration::from_millis(wait)).await;
                 let _ = this.update(cx, |b, cx| {
                     if b.offer.as_ref().map_or(false, |o| o.stamp == stamp) {
                         b.offer = None;
