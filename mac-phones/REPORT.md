@@ -41,12 +41,20 @@ helper program and no service. Files from blob: or data: addresses are still lef
     round.
 - Core 12/12.
 
-## Not done
-- No pictures of the desktop panel: on the Mac the self-test logs where a picture belongs but takes
-  none.
-- Sizes and times on the desktop ("3.1 MB", "8 s") are written the English way in every language.
-- A download sent by a form (POST) is asked for again as a plain GET, which some sites refuse; the
-  reason is then shown.
+## Gaps closed after this round (same day)
+- **Sizes and times in every language.** "3,1 Mo", "16,8 MB", "1 Std. 2 Min.", "5 秒": the units and
+  the decimal sign come from each language's word list (7 new words in all 25 languages). A new unit
+  test checks English, French, German, Russian and Japanese from their own lists.
+- **Form downloads.** A page now says when it sends a form with POST (also `form.submit()` from a
+  script). A download that answers such a form, within 20 s, is left to the web engine: it still has
+  the form's fields. Such a download comes in one piece, without parts.
+- **Engine downloads on the Mac were listed without their file** (older bug): wry's "finished" on the
+  Mac never says where the file went. The browser now remembers where it told the engine to put each
+  one. This covers blob: and data: files too.
+- **Pictures on the Mac.** With `SEARCH_MARKS=<folder>` set, the self-test's `mark` holds still (up
+  to 2 minutes) until a file named after the mark appears in that folder, so a picture can be taken
+  in time. Without it, nothing changes.
+- `downloads.test` gains the form download (its SHA-256 checks the fields arrived): 12 passed.
 
 # Round 7: Downloads as a download manager on the iPhone (2026-12-15)
 

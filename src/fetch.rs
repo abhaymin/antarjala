@@ -460,24 +460,41 @@ impl Job {
     }
 }
 
-/// "3.1 MB"
+/// "3.1 MB", written as the chosen language writes sizes ("3,1 Mo" in French).
 pub fn size(n: u64) -> String {
-    let n = n as f64;
-    match n {
-        n if n >= 1e9 => format!("{:.1} GB", n / 1e9),
-        n if n >= 1e6 => format!("{:.1} MB", n / 1e6),
-        n if n >= 1e3 => format!("{:.0} KB", n / 1e3),
-        n => format!("{n} B"),
-    }
+    size_in(n, &crate::lang::fill)
 }
 
-/// "8 s", "3 min", "1 h 5 min"
+type Fill<'a> = &'a dyn Fn(&str, &[(&str, &str)]) -> String;
+
+fn size_in(n: u64, fill: Fill) -> String {
+    let n = n as f64;
+    let (word, v, tenths) = match n {
+        n if n >= 1e9 => ("{n} GB", n / 1e9, true),
+        n if n >= 1e6 => ("{n} MB", n / 1e6, true),
+        n if n >= 1e3 => ("{n} KB", n / 1e3, false),
+        n => ("{n} B", n, false),
+    };
+    let num = if tenths {
+        let t = (v * 10.).round() as u64;
+        fill("{whole}.{part}", &[("whole", &(t / 10).to_string()), ("part", &(t % 10).to_string())])
+    } else {
+        format!("{v:.0}")
+    };
+    fill(word, &[("n", &num)])
+}
+
+/// "8 s", "3 min", "1 h 5 min", in the chosen language.
 pub fn time(secs: f64) -> String {
+    time_in(secs, &crate::lang::fill)
+}
+
+fn time_in(secs: f64, fill: Fill) -> String {
     let s = secs.ceil() as u64;
     match s {
-        s if s < 60 => format!("{s} s"),
-        s if s < 3600 => format!("{} min", (s + 59) / 60),
-        s => format!("{} h {} min", s / 3600, (s % 3600) / 60),
+        s if s < 60 => fill("{n} s", &[("n", &s.to_string())]),
+        s if s < 3600 => fill("{n} min", &[("n", &((s + 59) / 60).to_string())]),
+        s => fill("{h} h {m} min", &[("h", &(s / 3600).to_string()), ("m", &((s % 3600) / 60).to_string())]),
     }
 }
 
@@ -720,8 +737,49 @@ mod tests {
         assert_eq!(p[0].start, 0);
         assert_eq!(p.last().unwrap().end, 13 * MB - 1);
         assert!(p.windows(2).all(|w| w[0].end + 1 == w[1].start));
-        assert_eq!(size(3_145_728), "3.1 MB");
-        assert_eq!(time(8.2), "9 s");
+    }
+
+    /// Sizes and times as each language writes them, from its own word list (the language in use is
+    /// left alone, as other tests run beside this one).
+    #[test]
+    fn sizes_and_times_in_the_language() {
+        let words = |code: &str| -> std::collections::HashMap<String, String> {
+            let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("shared/lang/{code}.json"));
+            serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+        };
+        let speak = |w: std::collections::HashMap<String, String>| {
+            move |en: &str, with: &[(&str, &str)]| {
+                let mut s = w.get(en).cloned().unwrap_or(en.to_string());
+                for (k, v) in with {
+                    s = s.replace(&format!("{{{k}}}"), v);
+                }
+                s
+            }
+        };
+        let en = |en: &str, with: &[(&str, &str)]| {
+            let mut s = en.to_string();
+            for (k, v) in with {
+                s = s.replace(&format!("{{{k}}}"), v);
+            }
+            s
+        };
+        assert_eq!(size_in(3_145_728, &en), "3.1 MB");
+        assert_eq!(size_in(999, &en), "999 B");
+        assert_eq!(size_in(2_000_000_000, &en), "2.0 GB");
+        assert_eq!(time_in(8.2, &en), "9 s");
+        assert_eq!(time_in(3725., &en), "1 h 2 min");
+        let fr = speak(words("fr"));
+        assert_eq!(size_in(3_145_728, &fr), "3,1 Mo");
+        assert_eq!(time_in(150., &fr), "3 min");
+        let de = speak(words("de"));
+        assert_eq!(size_in(16_777_216, &de), "16,8 MB");
+        assert_eq!(time_in(3725., &de), "1 Std. 2 Min.");
+        let ru = speak(words("ru"));
+        assert_eq!(size_in(12_000, &ru), "12 КБ");
+        assert_eq!(time_in(5., &ru), "5 с");
+        let ja = speak(words("ja"));
+        assert_eq!(size_in(3_145_728, &ja), "3.1 MB");
+        assert_eq!(time_in(5., &ja), "5 秒");
     }
 
     #[test]

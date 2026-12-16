@@ -21,6 +21,21 @@ pub const VEIL: &str = include_str!("../shared/veil.js");
 pub const FORMS: &str = include_str!("../shared/forms.js");
 pub const PAGE: &str = include_str!("../shared/page.js");
 pub const BRIDGE: &str = include_str!("../shared/bridge.js");
+/// Says when a form is sent with POST: a download that answers one is fetched again only by the engine,
+/// which still has the form's fields (the browser's own downloads would ask with a plain GET).
+const SENT: &str = r#"(function () {
+  if (window.__searchSent) return;
+  window.__searchSent = 1;
+  function note(f, by) {
+    try {
+      var m = ((by && by.getAttribute && by.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase();
+      if (m === 'post' && window.__searchPost) window.__searchPost('searchSent', String((by && by.formAction) || f.action || location.href));
+    } catch (e) {}
+  }
+  addEventListener('submit', function (e) { note(e.target, e.submitter); }, true);
+  var send = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function () { note(this); return send.apply(this, arguments); };
+})();"#;
 
 /// GPUI work queued from a web view's event.
 #[derive(Clone)]
@@ -139,7 +154,13 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
     // not at all when a password manager's extension keeps the passwords.
     let forms = crate::vault::keeper(&b.settings) != crate::vault::Keeper::Extension;
     let page_forms = if forms && !native::NATIVE_FORMS { FORMS } else { "" };
-    let setup = format!("{}\n{extensions}", setup_script(b));
+    let setup = format!("{}\n{SENT}\n{extensions}", setup_script(b));
+    // When this tab last sent a form with POST: set and read on the engine's own thread, as both come.
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
+    let sent2 = sent.clone();
+    // Where the engine was told to put each of its downloads: on the Mac its "finished" doesn't say.
+    let put = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, std::path::PathBuf)>::new()));
+    let put2 = put.clone();
     let builder = if private {
         wry::WebViewBuilder::new().with_incognito(true)
     } else {
@@ -155,6 +176,10 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
         .with_initialization_script_for_main_only(page_forms, true)
         .with_ipc_handler(move |req| {
             let body = req.body().clone();
+            if body.starts_with(r#"{"h":"searchSent""#) {
+                *sent.lock().unwrap() = Some(std::time::Instant::now());
+                return;
+            }
             l1.send(move |b, w, cx| message(b, id, &body, w, cx));
         })
         .with_document_title_changed_handler(move |title| {
@@ -184,12 +209,15 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or("download".into());
             *path = unique(&store::downloads(), &name);
             // A file from the web comes through the browser's own downloads, in parts and resumable; the
-            // engine keeps only what it alone can fetch (a page's blob: or data: file).
-            if url.starts_with("https://") || url.starts_with("http://") {
+            // engine keeps only what it alone can fetch (a page's blob: or data: file, a form's answer).
+            // A form's answer only the engine can ask for again, with the form's fields.
+            let posted = sent2.lock().unwrap().take().is_some_and(|t| t.elapsed() < Duration::from_secs(20));
+            if !posted && (url.starts_with("https://") || url.starts_with("http://")) {
                 let to = path.clone();
                 l5.send(move |b, _, cx| crate::fetch::start(b, id, url, to, private, cx));
                 return false;
             }
+            put.lock().unwrap().push((url.clone(), path.clone()));
             l5.send(move |b, _, cx| {
                 b.pill = Some(format!("↓ {name}"));
                 cx.notify();
@@ -197,7 +225,11 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
             true
         })
         .with_download_completed_handler(move |url, path, ok| {
-            let path = path.map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            let told = {
+                let mut put = put2.lock().unwrap();
+                put.iter().position(|(u, _)| *u == url).map(|i| put.remove(i).1)
+            };
+            let path = path.or(told).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
             l6.send(move |b, _, cx| {
                 let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 b.downloads.push(store::Download { url, path: path.clone(), done: ok, ..Default::default() });

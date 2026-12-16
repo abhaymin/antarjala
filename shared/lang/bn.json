@@ -395,5 +395,12 @@
  "Download paused: {why}": "ডাউনলোড থামানো হলো: {why}",
  "The link has expired or is no longer allowed": "লিঙ্কের মেয়াদ শেষ বা আর অনুমতি নেই",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} শেষ করা গেল না: {why}। এটি সরানো হয়েছে; এর পৃষ্ঠা থেকে আবার ডাউনলোড করুন।",
- "{n} parts": "{n}টি অংশ"
+ "{n} parts": "{n}টি অংশ",
+ "{n} B": "{n} B",
+ "{n} KB": "{n} KB",
+ "{n} MB": "{n} MB",
+ "{n} GB": "{n} GB",
+ "{n} s": "{n} সেকেন্ড",
+ "{h} h {m} min": "{h} ঘণ্টা {m} মিনিট",
+ "{whole}.{part}": "{whole}.{part}"
 }

@@ -395,5 +395,12 @@
  "Download paused: {why}": "ডাউনলোড ৰখোৱা হ'ল: {why}",
  "The link has expired or is no longer allowed": "লিংকটোৰ ম্যাদ উকলিছে বা আৰু অনুমতি নাই",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} সম্পূৰ্ণ হ'ব নোৱাৰিলে: {why}। ইয়াক আঁতৰোৱা হ'ল; ইয়াৰ পৃষ্ঠাৰ পৰা আকৌ ডাউনলোড কৰক।",
- "{n} parts": "{n}টা অংশ"
+ "{n} parts": "{n}টা অংশ",
+ "{n} B": "{n} B",
+ "{n} KB": "{n} KB",
+ "{n} MB": "{n} MB",
+ "{n} GB": "{n} GB",
+ "{n} s": "{n} ছেকেণ্ড",
+ "{h} h {m} min": "{h} ঘণ্টা {m} মিনিট",
+ "{whole}.{part}": "{whole}.{part}"
 }

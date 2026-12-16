@@ -14,8 +14,28 @@ class Pages(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    # A form's answer as a download: only a POST with its fields gets the file, as many sites do.
+    def do_POST(self):
+        if self.path.split("?")[0] != "/form.bin":
+            self.send_response(404)
+            self.end_headers()
+            return
+        got = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = b"posted:" + got
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Disposition", 'attachment; filename="form.bin"')
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path == "/form.bin":
+            self.send_response(405)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         # A link that serves once: asked again, or from part way, it has run out, as a signed link does.
         if path == "/expiring.bin" and (self.headers.get("Range") or "again" in self.path):
             self.send_response(410)

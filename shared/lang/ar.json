@@ -395,5 +395,12 @@
  "Download paused: {why}": "تم إيقاف التنزيل مؤقتًا: {why}",
  "The link has expired or is no longer allowed": "انتهت صلاحية الرابط أو لم يعد مسموحًا به",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "تعذّر إكمال {name}: {why}. أُزيل؛ نزّله مرة أخرى من صفحته.",
- "{n} parts": "{n} أجزاء"
+ "{n} parts": "{n} أجزاء",
+ "{n} B": "{n} بايت",
+ "{n} KB": "{n} ك.ب",
+ "{n} MB": "{n} م.ب",
+ "{n} GB": "{n} غ.ب",
+ "{n} s": "{n} ث",
+ "{h} h {m} min": "{h} س {m} د",
+ "{whole}.{part}": "{whole}.{part}"
 }

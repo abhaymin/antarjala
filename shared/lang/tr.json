@@ -395,5 +395,12 @@
  "Download paused: {why}": "İndirme duraklatıldı: {why}",
  "The link has expired or is no longer allowed": "Bağlantının süresi doldu veya artık izin verilmiyor",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} tamamlanamadı: {why}. Kaldırıldı; sayfasından yeniden indirin.",
- "{n} parts": "{n} parça"
+ "{n} parts": "{n} parça",
+ "{n} B": "{n} B",
+ "{n} KB": "{n} KB",
+ "{n} MB": "{n} MB",
+ "{n} GB": "{n} GB",
+ "{n} s": "{n} sn",
+ "{h} h {m} min": "{h} sa {m} dk",
+ "{whole}.{part}": "{whole},{part}"
 }

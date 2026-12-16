@@ -395,5 +395,12 @@
  "Download paused: {why}": "Download in pausa: {why}",
  "The link has expired or is no longer allowed": "Il link è scaduto o non è più consentito",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "Impossibile completare {name}: {why}. È stato rimosso; scaricalo di nuovo dalla sua pagina.",
- "{n} parts": "{n} parti"
+ "{n} parts": "{n} parti",
+ "{n} B": "{n} B",
+ "{n} KB": "{n} KB",
+ "{n} MB": "{n} MB",
+ "{n} GB": "{n} GB",
+ "{n} s": "{n} s",
+ "{h} h {m} min": "{h} h {m} min",
+ "{whole}.{part}": "{whole},{part}"
 }

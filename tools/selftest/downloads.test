@@ -23,4 +23,10 @@ wait 2500
 expect download refused.bin none
 expect told refused.bin couldn't finish
 mark downloads-told
+# A form's answer: sent with POST, so the engine fetches it with the form's fields, not the browser's own GET.
+go http://127.0.0.1:8765/phone.html
+js (function () { var f = document.createElement('form'); f.method = 'post'; f.action = '/form.bin'; var i = document.createElement('input'); i.name = 'word'; i.value = 'yes'; f.appendChild(i); document.body.appendChild(f); f.submit(); return 1 })()
+wait 3000
+expect download form.bin done
+expect sha form.bin d33fbdb1549d7ff28226c56b8a14ec039efe96b01516a312170024c8612beeb2
 quit

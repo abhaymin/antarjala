@@ -395,5 +395,12 @@
  "Download paused: {why}": "the connection went; it can be resumed",
  "The link has expired or is no longer allowed": "why a download could not go on",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "",
- "{n} parts": "a download coming in several pieces at once"
+ "{n} parts": "a download coming in several pieces at once",
+ "{n} B": "a file's size in bytes, short",
+ "{n} KB": "a file's size in kilobytes, short",
+ "{n} MB": "a file's size in megabytes, short",
+ "{n} GB": "a file's size in gigabytes, short",
+ "{n} s": "time left, in seconds, short",
+ "{h} h {m} min": "time left, in hours and minutes, short",
+ "{whole}.{part}": "a number with a fraction, as 3.1: put the separator your language writes between them"
 }

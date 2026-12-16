@@ -395,5 +395,12 @@
  "Download paused: {why}": "ダウンロードを一時停止しました: {why}",
  "The link has expired or is no longer allowed": "リンクの有効期限が切れたか、許可されなくなりました",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name}を完了できませんでした: {why}。削除しました。元のページからもう一度ダウンロードしてください。",
- "{n} parts": "{n}分割"
+ "{n} parts": "{n}分割",
+ "{n} B": "{n} B",
+ "{n} KB": "{n} KB",
+ "{n} MB": "{n} MB",
+ "{n} GB": "{n} GB",
+ "{n} s": "{n} 秒",
+ "{h} h {m} min": "{h} 時間 {m} 分",
+ "{whole}.{part}": "{whole}.{part}"
 }

@@ -395,5 +395,12 @@
  "Download paused: {why}": "డౌన్‌లోడ్ పాజ్ అయింది: {why}",
  "The link has expired or is no longer allowed": "లింక్ గడువు ముగిసింది లేదా ఇకపై అనుమతి లేదు",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} పూర్తి కాలేదు: {why}. అది తీసివేయబడింది; దాని పేజీ నుండి మళ్లీ డౌన్‌లోడ్ చేయండి.",
- "{n} parts": "{n} భాగాలు"
+ "{n} parts": "{n} భాగాలు",
+ "{n} B": "{n} B",
+ "{n} KB": "{n} KB",
+ "{n} MB": "{n} MB",
+ "{n} GB": "{n} GB",
+ "{n} s": "{n} సె",
+ "{h} h {m} min": "{h} గం {m} ని",
+ "{whole}.{part}": "{whole}.{part}"
 }

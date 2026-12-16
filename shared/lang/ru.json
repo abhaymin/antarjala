@@ -395,5 +395,12 @@
  "Download paused: {why}": "Загрузка приостановлена: {why}",
  "The link has expired or is no longer allowed": "Ссылка устарела или больше не разрешена",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "Не удалось завершить {name}: {why}. Файл удалён; скачайте его снова со страницы.",
- "{n} parts": "Частей: {n}"
+ "{n} parts": "Частей: {n}",
+ "{n} B": "{n} Б",
+ "{n} KB": "{n} КБ",
+ "{n} MB": "{n} МБ",
+ "{n} GB": "{n} ГБ",
+ "{n} s": "{n} с",
+ "{h} h {m} min": "{h} ч {m} мин",
+ "{whole}.{part}": "{whole},{part}"
 }

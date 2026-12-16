@@ -395,5 +395,12 @@
  "Download paused: {why}": "ડાઉનલોડ રોકાયું: {why}",
  "The link has expired or is no longer allowed": "લિંકની મુદત પૂરી થઈ છે અથવા હવે મંજૂરી નથી",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} પૂરું ન થઈ શક્યું: {why}. તે દૂર કરાયું; તેના પાના પરથી ફરી ડાઉનલોડ કરો.",
- "{n} parts": "{n} ભાગ"
+ "{n} parts": "{n} ભાગ",
+ "{n} B": "{n} B",
+ "{n} KB": "{n} KB",
+ "{n} MB": "{n} MB",
+ "{n} GB": "{n} GB",
+ "{n} s": "{n} સેકન્ડ",
+ "{h} h {m} min": "{h} કલાક {m} મિનિટ",
+ "{whole}.{part}": "{whole}.{part}"
 }

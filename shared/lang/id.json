@@ -395,5 +395,12 @@
  "Download paused: {why}": "Unduhan dijeda: {why}",
  "The link has expired or is no longer allowed": "Tautan sudah kedaluwarsa atau tidak diizinkan lagi",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} tidak dapat diselesaikan: {why}. File dihapus; unduh lagi dari halamannya.",
- "{n} parts": "{n} bagian"
+ "{n} parts": "{n} bagian",
+ "{n} B": "{n} B",
+ "{n} KB": "{n} KB",
+ "{n} MB": "{n} MB",
+ "{n} GB": "{n} GB",
+ "{n} s": "{n} dtk",
+ "{h} h {m} min": "{h} j {m} mnt",
+ "{whole}.{part}": "{whole},{part}"
 }

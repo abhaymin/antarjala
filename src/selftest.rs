@@ -55,6 +55,8 @@ pub struct SelfTest {
     pub answer: Option<String>,
     passed: usize,
     failed: usize,
+    /// Half-seconds a "mark" has waited for its picture.
+    held: u32,
 }
 
 /// Starts the script named by SEARCH_TEST, if any, once the window is up.
@@ -67,7 +69,7 @@ pub fn start(b: &mut Browser, cx: &mut Context<Browser>) {
     let steps = text.lines().map(|l| l.split('#').next().unwrap_or("").trim().to_string()).filter(|l| !l.is_empty()).collect();
     let report = crate::store::home().join("test-report.txt");
     let _ = std::fs::write(&report, format!("Antarjāla self-test on {} ({})\n", std::env::consts::OS, std::env::consts::ARCH));
-    b.selftest = Some(SelfTest { steps, next: 0, report, answer: None, passed: 0, failed: 0 });
+    b.selftest = Some(SelfTest { steps, next: 0, report, answer: None, passed: 0, failed: 0, held: 0 });
     b.link.later(Duration::from_millis(1500), |b, w, cx| step(b, w, cx));
     cx.notify();
 }
@@ -192,9 +194,29 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             None => judge(b, &line, false, "not an extension's store page".into()),
         },
         "mark" => {
-            log(b, &format!("MARK {rest}"));
-            // Long enough for an outside screenshot; Windows' screenshot task starts slowly.
-            pause = if cfg!(windows) { 8000 } else { 3000 };
+            // With SEARCH_MARKS set (the Mac, where the app can't be pictured from a script), the test holds
+            // still until "<SEARCH_MARKS>/<name>" appears, up to two minutes, so a picture is taken in time.
+            let held = b.selftest.as_ref().map_or(0, |t| t.held);
+            if held == 0 {
+                log(b, &format!("MARK {rest}"));
+            }
+            match std::env::var("SEARCH_MARKS").map(|d| std::path::Path::new(&d).join(&rest)) {
+                Ok(flag) if !flag.exists() && held < 240 => {
+                    if let Some(t) = b.selftest.as_mut() {
+                        t.held += 1;
+                        t.next -= 1;
+                    }
+                    pause = 500;
+                }
+                Ok(flag) => {
+                    let _ = std::fs::remove_file(flag);
+                    if let Some(t) = b.selftest.as_mut() {
+                        t.held = 0;
+                    }
+                }
+                // Long enough for an outside screenshot; Windows' screenshot task starts slowly.
+                Err(_) => pause = if cfg!(windows) { 8000 } else { 3000 },
+            }
         }
         "click" | "dblclick" | "rclick" | "hover" => match part(&rest) {
             Some(b2) => {

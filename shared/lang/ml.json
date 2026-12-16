@@ -395,5 +395,12 @@
  "Download paused: {why}": "ഡൗൺലോഡ് താൽക്കാലികമായി നിർത്തി: {why}",
  "The link has expired or is no longer allowed": "ലിങ്കിന്റെ കാലാവധി കഴിഞ്ഞു അല്ലെങ്കിൽ ഇനി അനുവദിക്കില്ല",
  "{name} couldn't finish: {why}. It was removed; download it again from its page.": "{name} പൂർത്തിയാക്കാനായില്ല: {why}. അത് നീക്കം ചെയ്തു; അതിന്റെ പേജിൽ നിന്ന് വീണ്ടും ഡൗൺലോഡ് ചെയ്യുക.",
- "{n} parts": "{n} ഭാഗങ്ങൾ"
+ "{n} parts": "{n} ഭാഗങ്ങൾ",
+ "{n} B": "{n} B",
+ "{n} KB": "{n} KB",
+ "{n} MB": "{n} MB",
+ "{n} GB": "{n} GB",
+ "{n} s": "{n} സെ",
+ "{h} h {m} min": "{h} മ {m} മി",
+ "{whole}.{part}": "{whole}.{part}"
 }
