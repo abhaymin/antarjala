@@ -475,7 +475,7 @@ page's host (the same host, or one under the other), and checks again before fil
 - [x] Ad blocker (shared/shield.json; WebKit rule lists on Linux/macOS, `rules.rs` on Windows), paused per site
 - [x] Hide elements (picker, per-site sheet), reading mode (shared/reader.js), find
 - [x] Private tabs, splits of up to four pages (resizable), spaces
-- [x] Passwords: offered for saving once a sign-in moves on, saved accounts listed under the field
+- [x] Passwords: saved once a sign-in moves on, with Undo (or offered first, Settings › Passwords › When you sign in), saved accounts listed under the field
 - [x] Darken light pages (inversion), float video (Linux: own window; macOS/Windows: the OS's picture in picture), wall behind the blank tab
 - [x] Tab groups; dragging tabs to reorder, pin, unpin and group them
 - [x] Site keywords

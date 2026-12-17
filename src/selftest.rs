@@ -55,6 +55,8 @@ pub struct SelfTest {
     pub answer: Option<String>,
     passed: usize,
     failed: usize,
+    /// Half-seconds a "mark" has waited for its picture.
+    held: u32,
 }
 
 /// Starts the script named by SEARCH_TEST, if any, once the window is up.
@@ -67,7 +69,7 @@ pub fn start(b: &mut Browser, cx: &mut Context<Browser>) {
     let steps = text.lines().map(|l| l.split('#').next().unwrap_or("").trim().to_string()).filter(|l| !l.is_empty()).collect();
     let report = crate::store::home().join("test-report.txt");
     let _ = std::fs::write(&report, format!("Antarjāla self-test on {} ({})\n", std::env::consts::OS, std::env::consts::ARCH));
-    b.selftest = Some(SelfTest { steps, next: 0, report, answer: None, passed: 0, failed: 0 });
+    b.selftest = Some(SelfTest { steps, next: 0, report, answer: None, passed: 0, failed: 0, held: 0 });
     b.link.later(Duration::from_millis(1500), |b, w, cx| step(b, w, cx));
     cx.notify();
 }
@@ -192,9 +194,29 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             None => judge(b, &line, false, "not an extension's store page".into()),
         },
         "mark" => {
-            log(b, &format!("MARK {rest}"));
-            // Long enough for an outside screenshot; Windows' screenshot task starts slowly.
-            pause = if cfg!(windows) { 8000 } else { 3000 };
+            // With SEARCH_MARKS set (the Mac, where the app can't be pictured from a script), the test holds
+            // still until "<SEARCH_MARKS>/<name>" appears, up to two minutes, so a picture is taken in time.
+            let held = b.selftest.as_ref().map_or(0, |t| t.held);
+            if held == 0 {
+                log(b, &format!("MARK {rest}"));
+            }
+            match std::env::var("SEARCH_MARKS").map(|d| std::path::Path::new(&d).join(&rest)) {
+                Ok(flag) if !flag.exists() && held < 240 => {
+                    if let Some(t) = b.selftest.as_mut() {
+                        t.held += 1;
+                        t.next -= 1;
+                    }
+                    pause = 500;
+                }
+                Ok(flag) => {
+                    let _ = std::fs::remove_file(flag);
+                    if let Some(t) = b.selftest.as_mut() {
+                        t.held = 0;
+                    }
+                }
+                // Long enough for an outside screenshot; Windows' screenshot task starts slowly.
+                Err(_) => pause = if cfg!(windows) { 8000 } else { 3000 },
+            }
         }
         "click" | "dblclick" | "rclick" | "hover" => match part(&rest) {
             Some(b2) => {
@@ -327,6 +349,32 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     let (i, j) = (at(x), at(y));
                     (matches!((i, j), (Some(i), Some(j)) if i < j), format!("{i:?} {j:?}"))
                 }
+                // A download: "<name> going|paused|done|none", and for one coming, at least two parts at once.
+                "download" => {
+                    let (name, state) = want.rsplit_once(' ').unwrap_or((want, ""));
+                    let path = crate::store::downloads().join(name).to_string_lossy().to_string();
+                    let seen = crate::fetch::seen(b, &path);
+                    let listed = b.downloads.iter().find(|d| d.path == path);
+                    let now = match (&seen, listed) {
+                        (Some(s), _) if s.state == crate::fetch::State::Going => format!("going {}", s.parts.len()),
+                        (Some(_), _) => "paused".to_string(),
+                        (None, Some(d)) if d.done => "done".into(),
+                        (None, Some(_)) => "stopped".into(),
+                        (None, None) => "none".into(),
+                    };
+                    (now.split(' ').next() == Some(state), now)
+                }
+                // The file's SHA-256, to know it came whole and in order.
+                "sha" => {
+                    use sha2::Digest;
+                    let (name, hex) = want.rsplit_once(' ').unwrap_or((want, ""));
+                    let got = std::fs::read(crate::store::downloads().join(name)).map(|d| sha2::Sha256::digest(&d).iter().map(|x| format!("{x:02x}")).collect::<String>()).unwrap_or("none".into());
+                    (got == hex, got)
+                }
+                "told" => {
+                    let t = b.told.first().cloned().unwrap_or_default();
+                    (t.contains(want), t)
+                }
                 "nooffer" => (b.offer.is_none(), b.offer.as_ref().map(|o| o.text.clone()).unwrap_or_default()),
                 "offer" => {
                     let t = b.offer.as_ref().map(|o| o.text.clone()).unwrap_or_default();
@@ -378,6 +426,12 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                 step(b, w, cx);
             });
             return;
+        }
+        // A download by its file's name: paused, gone on with.
+        "dlpause" | "dlresume" => {
+            let path = crate::store::downloads().join(&rest).to_string_lossy().to_string();
+            if verb == "dlpause" { crate::fetch::pause(b, &path, cx) } else { crate::fetch::resume(b, &path, cx) }
+            pause = 800;
         }
         "quit" => return finish(b, cx),
         _ => judge(b, &line, false, "unknown step".into()),

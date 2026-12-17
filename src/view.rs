@@ -1488,15 +1488,19 @@ impl Browser {
                 .py(px(8.))
                 .child(offer.text.clone())
                 .when_some(yes, |d, (label, act)| {
+                    // Undo is for something already done, which goes by itself: no "Not now" beside it.
+                    let undo = label == "Undo";
                     d.child(button("offer-yes", &label, p, cx, move |b, w, cx| {
                         b.offer = None;
                         act(b, w, cx);
                         cx.notify();
                     }))
-                    .child(button("offer-no", "Not now", p, cx, |b, _, cx| {
-                        b.offer = None;
-                        cx.notify();
-                    }))
+                    .when(!undo, |d| {
+                        d.child(button("offer-no", "Not now", p, cx, |b, _, cx| {
+                            b.offer = None;
+                            cx.notify();
+                        }))
+                    })
                 }),
         )
     }
@@ -1752,7 +1756,7 @@ impl Browser {
                     .p(px(6.))
                     .text_size(px(12.))
                     .text_color(p.muted)
-                    .child(fill("Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on.", &[]))
+                    .child(fill(if self.settings.password_saving == "ask" { "Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on." } else { "Kept in your desktop keyring. {app} saves a sign-in once the page moves on, with Undo." }, &[]))
                     .into_any_element(),
             ),
             _ => None,
@@ -1791,18 +1795,81 @@ impl Browser {
     }
 
     fn download_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        self.downloads
+        use crate::fetch::{self, State};
+        // What could not be finished, and why, until closed.
+        let mut rows: Vec<AnyElement> = self
+            .told
             .iter()
-            .rev()
-            .filter(|d| matches(q, &d.path))
             .enumerate()
-            .map(|(i, d)| {
-                let name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                let (file, dir) = (d.path.clone(), std::path::Path::new(&d.path).parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default());
-                let show = button(("show-d", i), "Show in Folder", p, cx, move |_, _, cx| cx.open_url(&format!("file://{dir}")));
-                list_row(("d", i), &name, &format!("{} · {}", tr(if d.done { "Done" } else { "Stopped" }), address::host(&d.url)), vec![show.into_any_element()], p, cx, move |_, _, cx| cx.open_url(&format!("file://{file}")))
+            .map(|(i, said)| {
+                let shut = button(("told-x", i), "Close", p, cx, move |b, _, cx| {
+                    if i < b.told.len() {
+                        b.told.remove(i);
+                    }
+                    cx.notify();
+                });
+                div().px(px(10.)).py(px(6.)).rounded(px(8.)).bg(p.wash).flex().items_center().gap(px(8.)).child(div().flex_1().text_size(px(12.)).child(said.clone())).child(shut).into_any_element()
             })
-            .collect()
+            .collect();
+        rows.extend(self.downloads.iter().rev().filter(|d| matches(q, &d.path)).enumerate().map(|(i, d)| {
+            let name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let (file, dir) = (d.path.clone(), std::path::Path::new(&d.path).parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default());
+            let seen = fetch::seen(self, &d.path);
+            let path = d.path.clone();
+            let mut buttons: Vec<AnyElement> = vec![];
+            let host = address::host(&d.url);
+            let of = |got: u64, all: u64| if all > 0 { fill("{got} of {all}", &[("got", &fetch::size(got)), ("all", &fetch::size(all))]) } else { fetch::size(got) };
+            let sub = match &seen {
+                Some(s) if s.state == State::Going => {
+                    let mut said = vec![of(s.got, s.size)];
+                    if s.speed > 1. {
+                        said.push(fill("{speed}/s", &[("speed", &fetch::size(s.speed as u64))]));
+                        if s.size > s.got {
+                            said.push(fill("{time} left", &[("time", &fetch::time((s.size - s.got) as f64 / s.speed))]));
+                        }
+                    }
+                    if s.parts.len() > 1 {
+                        said.push(fill("{n} parts", &[("n", &s.parts.len().to_string())]));
+                    }
+                    // A bar for each part, as wide as its share of the file, filled as far as it has come.
+                    let bar = div().w(px(140.)).h(px(6.)).flex().gap(px(2.)).children(s.parts.iter().map(|&(share, done)| {
+                        div().h_full().flex_basis(px(0.)).flex_grow(share.max(0.01)).rounded(px(2.)).bg(p.faint).child(div().h_full().w(relative(done.clamp(0., 1.))).rounded(px(2.)).bg(p.ink))
+                    }));
+                    buttons.push(bar.into_any_element());
+                    buttons.push(button(("pause-d", i), "Pause", p, cx, move |b, _, cx| fetch::pause(b, &path, cx)).into_any_element());
+                    said.join(" · ")
+                }
+                Some(s) => {
+                    buttons.push(button(("resume-d", i), "Resume", p, cx, move |b, _, cx| fetch::resume(b, &path, cx)).into_any_element());
+                    format!("{} · {}", tr("Paused"), of(s.got, s.size))
+                }
+                None if d.done => {
+                    buttons.push(button(("show-d", i), "Show in Folder", p, cx, move |_, _, cx| cx.open_url(&format!("file://{dir}"))).into_any_element());
+                    [tr("Done").to_string(), if d.size > 0 { fetch::size(d.size) } else { String::new() }, host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
+                }
+                None if fetch::can_resume(std::path::Path::new(&d.path)) => {
+                    buttons.push(button(("resume-d", i), "Resume", p, cx, move |b, _, cx| fetch::resume(b, &path, cx)).into_any_element());
+                    [tr("Paused").to_string(), host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
+                }
+                None => {
+                    if !d.url.is_empty() {
+                        buttons.push(button(("again-d", i), "Try again", p, cx, move |b, _, cx| fetch::resume(b, &path, cx)).into_any_element());
+                    }
+                    [tr("Stopped").to_string(), host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
+                }
+            };
+            if seen.as_ref().map_or(true, |s| s.state != State::Going) {
+                let gone = d.path.clone();
+                buttons.push(button(("remove-d", i), "Remove from list", p, cx, move |b, _, cx| fetch::remove(b, &gone, cx)).into_any_element());
+            }
+            let done = d.done;
+            list_row(("d", i), &name, &sub, buttons, p, cx, move |_, _, cx| {
+                if done {
+                    cx.open_url(&format!("file://{file}"))
+                }
+            })
+        }));
+        rows
     }
 
     fn password_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -2172,7 +2239,11 @@ impl Browser {
         let keepers = [("browser", "This browser"), ("app", "A password manager app"), ("extension", "A password manager extension")].map(|(a, b)| (a.to_string(), b.to_string()));
         add("passwords", "Passwords", "Who keeps your passwords", "Choose a password manager to have it save and fill sign-ins instead", true, choices("keeper", &keepers, &s.passwords, p, cx, |b, v| b.settings.passwords = v));
         match crate::vault::keeper(&s) {
-            crate::vault::Keeper::Browser => add("passwords", "Passwords", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element()),
+            crate::vault::Keeper::Browser => {
+                let saving = [("save", "Save on its own"), ("ask", "Ask each time")].map(|(a, b)| (a.to_string(), b.to_string()));
+                add("passwords", "Passwords", "When you sign in", "Save new and changed passwords on their own, with Undo, or ask each time", true, choices("saving", &saving, &s.password_saving, p, cx, |b, v| b.settings.password_saving = v));
+                add("passwords", "Passwords", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element())
+            }
             crate::vault::Keeper::Extension => add("passwords", "Passwords", "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", false, button("pw-store", "Open the store", p, cx, |b, w, cx| {
                 let t = b.new_tab("https://chromewebstore.google.com/search/password%20manager", false, Some(b.active()));
                 b.select(t, w, cx);

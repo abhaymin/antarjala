@@ -128,6 +128,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         eased()
         home.map(wear)   // the window was dressed before its settings were read
         Downloads.shared.say = { [weak self] in self?.note($0) }
+        Downloads.shared.page = { [weak self] secret in self?.fetcher(secret) }
 
         let last = Core.ask("tabs")
         tabs = (last["tabs"] as? [[String: Any]] ?? []).map { Tab(kept: $0) }
@@ -178,6 +179,20 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     // MARK: Tabs
 
     private func touch(_ tab: Tab) { clock += 1; tab.used = clock }
+
+    /// A page never shown, to ask for a file with when no tab is: a private one keeps to the private tabs' store.
+    private var fetchers: [Bool: WKWebView] = [:]
+    private func fetcher(_ secret: Bool) -> WKWebView {
+        if let view = fetchers[secret] { return view }
+        let setup = WKWebViewConfiguration()
+        if secret {
+            apart = apart ?? .nonPersistent()
+            setup.websiteDataStore = apart!
+        }
+        let view = WKWebView(frame: .zero, configuration: setup)
+        fetchers[secret] = view
+        return view
+    }
 
     private func make(_ tab: Tab, _ given: WKWebViewConfiguration? = nil) -> WKWebView {
         let setup = given ?? WKWebViewConfiguration()
@@ -318,7 +333,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         guard let at = tabs.firstIndex(where: { $0 === tab }) else { return }
         tabs.remove(at: at)
         drop(tab)
-        if !tabs.contains(where: \.secret) { apart = nil }   // its cookies and caches go with it
+        if !tabs.contains(where: \.secret) { apart = nil; fetchers[true] = nil }   // its cookies and caches go with it
         if tab === front {
             // The next of its kind, else the one before; after the last private tab, the one last used.
             let next = tabs[at...].first { $0.secret == tab.secret } ?? tabs[..<at].last { $0.secret == tab.secret } ?? tabs.max { $0.used < $1.used }
@@ -1189,7 +1204,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func webView(_ view: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo, completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {
         guard let url = element.linkURL, url.scheme == "http" || url.scheme == "https", let from = tab(view) else { return completionHandler(nil) }
         completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { given in
-            var mine = [UIAction(title: Core.word("Open in a private tab")) { [weak self] _ in self?.open(url, secret: true) }]
+            var mine = [UIAction(title: Core.word("Open in a private tab")) { [weak self] _ in self?.open(url, secret: true) },
+                        UIAction(title: Core.word("Download linked file"), image: Look.downloads) { _ in Downloads.shared.fetch(url, secret: from.secret, from: view) }]
             if !from.secret { mine.insert(UIAction(title: Core.word("Open in a new tab")) { [weak self] _ in self?.open(url, secret: false) }, at: 0) }
             return UIMenu(children: mine + given)
         })

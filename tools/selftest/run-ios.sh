@@ -3,7 +3,7 @@
 #   ios/build.sh --selftest && [TEST=phone-tabs.test] [KEEP=1, the app and what it saved] [ARGS="-AppleLanguages (ur)"] tools/selftest/run-ios.sh <out-dir>
 set -u
 R=$1; D=$(cd "$(dirname "$0")" && pwd); P=antarjala.phone; rm -rf "$R"; mkdir -p "$R"
-python3 -m http.server 8765 --bind 127.0.0.1 --directory "$D/phone" >/dev/null 2>&1 & WEB=$!
+python3 -I "$D/serve.py" 8765 "$D/phone" >/dev/null 2>&1 & WEB=$!
 trap 'kill $WEB 2>/dev/null; xcrun simctl terminate booted $P 2>/dev/null' EXIT
 [ -n "${KEEP:-}" ] || xcrun simctl uninstall booted $P 2>/dev/null
 xcrun simctl install booted "$D/../../ios/build/Antarjala.app" || exit 1

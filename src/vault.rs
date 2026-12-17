@@ -339,11 +339,34 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
             if lookup(&host, &user).as_deref() == Some(pass.as_str()) {
                 return;
             }
-            let save: Act = Rc::new(move |b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
-                let ok = keep(&host, &user, &pass);
-                b.note(if ok { "Saved to your keyring" } else { "The keyring didn't take it" }, cx);
+            if b.settings.password_saving == "ask" {
+                let save: Act = Rc::new(move |b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
+                    let ok = keep(&host, &user, &pass);
+                    b.note(if ok { "Saved to your keyring" } else { "The keyring didn't take it" }, cx);
+                });
+                b.offer(&fill("Save the password for {who} on {site}?", &[("who", &who), ("site", &site)]), Some(("Save", save)), cx);
+                return;
+            }
+            // Held by default: saved now, and Undo puts back what was there before.
+            let old = lookup(&host, &user);
+            if !keep(&host, &user, &pass) {
+                return b.note("The keyring didn't take it", cx);
+            }
+            let told = fill("Saved the password for {who} on {site}", &[("who", &who), ("site", &site)]);
+            let undo: Act = Rc::new(move |b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
+                let words = [("who", who.as_str()), ("site", site.as_str())];
+                match &old {
+                    Some(was) => {
+                        keep(&host, &user, was);
+                        b.note(&fill("Put back the old password for {who} on {site}", &words), cx);
+                    }
+                    None => {
+                        forget(&host, &user);
+                        b.note(&fill("Removed the password for {who} on {site}", &words), cx);
+                    }
+                }
             });
-            b.offer(&fill("Save the password for {who} on {site}?", &[("who", &who), ("site", &site)]), Some(("Save", save)), cx);
+            b.offer_for(&told, Some(("Undo", undo)), Some(8000), cx);
         }
         Keeper::App => {
             let url = format!("https://{host}/");

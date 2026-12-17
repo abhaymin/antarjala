@@ -1,0 +1,72 @@
+# Downloads as a download manager: how far, how fast, paused and gone on with from where it stopped, a link
+# pasted or held to keep, and what can be done with a file. slow.bin: 3 MB at about 256 KB a second.
+expect shield ready
+tap field
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+
+# From a page: it comes in, its progress and speed shown; paused, it holds; gone on with, it finishes whole.
+js (location.href = '/slow.bin', 1) => 1
+expect note Downloading slow.bin
+tap menu
+choose Downloads
+expect load slow.bin going
+expect summary 1 downloading
+mark downloads-going
+pause slow.bin
+expect load slow.bin paused
+expect summary 
+mark downloads-paused
+resume slow.bin
+expect load slow.bin going
+expect load slow.bin done
+expect sha slow.bin a1feacf0d812ba4d0b0e463ed45bbd583cea1de55c54693116754b30b5794745
+expect here slow.bin 3072
+expect room ok
+mark downloads-done
+
+# Nothing goes on behind other apps or a locked phone: put away, a download is paused where it is, and
+# coming back says so. It goes on from there when resumed.
+fetch http://127.0.0.1:8765/slow.bin?away
+expect load slow 2.bin going
+away
+expect load slow 2.bin paused
+back
+expect note Downloads were paused while Antarjāla was away. Resume them in Downloads.
+resume slow 2.bin
+expect load slow 2.bin done
+expect sha slow 2.bin a1feacf0d812ba4d0b0e463ed45bbd583cea1de55c54693116754b30b5794745
+
+# A link that runs out, as signed links do: paused, then refused when it would go on. Cleared, the part
+# that came too, and the reader told why, at the top of Downloads until it is closed.
+fetch http://127.0.0.1:8765/expiring.bin
+expect load expiring.bin going
+pause expiring.bin
+expect load expiring.bin paused
+resume expiring.bin
+expect load expiring.bin none
+expect here expiring.bin none
+expect told expiring.bin couldn't finish
+expect room ok
+mark downloads-expired
+# Refused from the start: never kept, the reader told.
+fetch http://127.0.0.1:8765/refused.bin
+expect told refused.bin couldn't finish
+expect load refused.bin none
+
+# A link pasted in the field: offered first, alone, as nothing on the list has it in its name; kept when
+# tapped, the field emptied for the list again.
+find http://127.0.0.1:8765/notes.bin
+expect entries http://127.0.0.1:8765/notes.bin
+mark downloads-paste
+row 1
+expect load notes.bin done
+expect entries notes.bin,slow 2.bin,slow.bin
+
+# Clear finished: off the list, the files stay.
+choose Clear finished
+expect entries 
+expect here notes.bin 5
+expect here slow.bin 3072
+choose Back

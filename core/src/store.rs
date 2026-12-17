@@ -118,6 +118,8 @@ pub struct Settings {
     /// The app, for "app": one of vault::APPS by name, or the full path of your own adapter.
     /// Set only from Settings: it is a command the browser runs.
     pub password_app: String,
+    /// For "browser": a sign-in that was sent is "save"d on its own (with Undo), or "ask"ed about first.
+    pub password_saving: String,
     /// On a phone: the bar at the "bottom" of the screen, or the "top".
     pub bar: String,
     /// A phone's private tabs: "dark", always, or "own", the look of the other tabs.
@@ -172,6 +174,7 @@ impl Default for Settings {
             shows_reading: true,
             passwords: "browser".into(),
             password_app: "rbw".into(),
+            password_saving: "save".into(),
             bar: "bottom".into(),
             private_look: "dark".into(),
             text_size: "phone".into(),
@@ -257,7 +260,18 @@ pub struct Download {
     pub url: String,
     pub path: String,
     pub done: bool,
+    /// A phone's: the file's whole size in bytes, when it is known.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub size: u64,
+    /// A phone's: when it began, in seconds since 1970.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub when: u64,
+    /// A phone's: stopped by the reader, to go on from where it was.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
+
+fn is_zero(n: &u64) -> bool { *n == 0 }
 
 /// Whether a list of sites holds `host`, or the site it is under.
 pub fn holds(sites: &[String], host: &str) -> bool {

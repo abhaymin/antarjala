@@ -1,0 +1,32 @@
+# The browser's own downloads: a file in parts at once, paused and gone on with, whole at the end; a link
+# that runs out is cleared and said. Needs tools/selftest/serve.py on 127.0.0.1:8765 with its 16 MB file.
+# Started from the page, as a link would: "go" itself waits for a page to load, and a download never does.
+go http://127.0.0.1:8765/phone.html
+js location.href = '/big.bin'
+wait 2500
+expect download big.bin going
+dlpause big.bin
+wait 1500
+expect download big.bin paused
+key Downloads
+wait 800
+mark downloads-paused
+dlresume big.bin
+wait 1000
+expect download big.bin going
+mark downloads-going
+wait 30000
+expect download big.bin done
+expect sha big.bin 9952b57f5db1f04c941c5934a9e67c7505ca5e1033215371221f5d1572079f73
+js location.href = '/refused.bin'
+wait 2500
+expect download refused.bin none
+expect told refused.bin couldn't finish
+mark downloads-told
+# A form's answer: sent with POST, so the engine fetches it with the form's fields, not the browser's own GET.
+go http://127.0.0.1:8765/phone.html
+js (function () { var f = document.createElement('form'); f.method = 'post'; f.action = '/form.bin'; var i = document.createElement('input'); i.name = 'word'; i.value = 'yes'; f.appendChild(i); document.body.appendChild(f); f.submit(); return 1 })()
+wait 3000
+expect download form.bin done
+expect sha form.bin d33fbdb1549d7ff28226c56b8a14ec039efe96b01516a312170024c8612beeb2
+quit

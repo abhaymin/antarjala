@@ -299,6 +299,11 @@ pub struct Browser {
     pub bookmarks: Vec<Bookmark>,
     pub hidden: HiddenBySite,
     pub downloads: Vec<Download>,
+    /// Downloads coming now, in the app's own threads.
+    pub fetches: Vec<std::sync::Arc<crate::fetch::Job>>,
+    pub fetch_ticking: bool,
+    /// What could not be finished, and why, kept at the top of Downloads until closed.
+    pub told: Vec<String>,
     pub pill: Option<String>,
     pub system_dark: bool,
     pub saving: bool,
@@ -444,6 +449,9 @@ impl Browser {
             bookmarks: store::load("bookmarks.json"),
             hidden: store::load("hidden.json"),
             downloads: store::load("downloads.json"),
+            fetches: vec![],
+            fetch_ticking: false,
+            told: vec![],
             pill: None,
             system_dark,
             saving: false,
@@ -998,13 +1006,18 @@ impl Browser {
     // ---- notes and offers ----
 
     pub fn offer(&mut self, text: &str, yes: Option<(&str, Act)>, cx: &mut Context<Self>) {
+        let wait = if yes.is_some() { None } else { Some(2200) };
+        self.offer_for(text, yes, wait, cx);
+    }
+
+    /// An offer that goes by itself after `wait` ms (None: it stays until it is answered or replaced).
+    pub fn offer_for(&mut self, text: &str, yes: Option<(&str, Act)>, wait: Option<u64>, cx: &mut Context<Self>) {
         self.stamp += 1;
         let stamp = self.stamp;
-        let lasting = yes.is_some();
         self.offer = Some(Offer { text: tr(text).into(), yes: yes.map(|(l, a)| (l.to_string(), a)), stamp });
-        if !lasting {
+        if let Some(wait) = wait {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_millis(2200)).await;
+                cx.background_executor().timer(Duration::from_millis(wait)).await;
                 let _ = this.update(cx, |b, cx| {
                     if b.offer.as_ref().map_or(false, |o| o.stamp == stamp) {
                         b.offer = None;

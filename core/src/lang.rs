@@ -134,7 +134,7 @@ mod tests {
     fn every_word_asked_for_is_listed() {
         let en: Words = serde_json::from_str(include_str!("../../shared/lang/en.json")).unwrap();
         let mut bad = vec![];
-        for text in [include_str!("../../src/view.rs"), include_str!("../../src/browser.rs"), include_str!("../../src/web.rs"), include_str!("../../src/ext.rs"), include_str!("../../src/vault.rs"), include_str!("../../src/native.rs"), include_str!("address.rs"), include_str!("phone.rs")] {
+        for text in [include_str!("../../src/view.rs"), include_str!("../../src/browser.rs"), include_str!("../../src/web.rs"), include_str!("../../src/ext.rs"), include_str!("../../src/vault.rs"), include_str!("../../src/native.rs"), include_str!("../../src/fetch.rs"), include_str!("address.rs"), include_str!("phone.rs")] {
             for ask in ["tr(\"", "fill(\"", ".note(\"", "Err(\"", "ok_or(\"", "placeholder(\""] {
                 for part in text.split(ask).skip(1) {
                     let Some(word) = part.split('"').next() else { continue };

@@ -56,6 +56,9 @@ enum Look {
     static let share = icon(24, [[(8, 10), (8, 2.5)], [(4.8, 5.4), (8, 2.2), (11.2, 5.4)], [(3, 9.5), (3, 13.5), (13, 13.5), (13, 9.5)]])
     static let reader = icon(24, [[(3, 4), (13, 4)], [(3, 7), (13, 7)], [(3, 10), (10, 10)], [(3, 13), (8, 13)]])
     static let downloads = icon(24, [[(8, 2.5), (8, 10)], [(4.8, 7.2), (8, 10.4), (11.2, 7.2)], [(3, 13.5), (13, 13.5)]])
+    static let pause = icon(24, [[(5.5, 3.5), (5.5, 12.5)], [(10.5, 3.5), (10.5, 12.5)]])
+    static let play = icon(24, [[(5, 3), (12.5, 8), (5, 13), (5, 3)]], filled: true).imageFlippedForRightToLeftLayoutDirection()
+    static let folder = icon(24, [[(2.5, 4), (6.5, 4), (8, 5.5), (13.5, 5.5), (13.5, 12.5), (2.5, 12.5), (2.5, 4)]])
     private static let band: [(CGFloat, CGFloat)] = [(4.5, 2.5), (11.5, 2.5), (11.5, 13.5), (8, 11), (4.5, 13.5), (4.5, 2.5)]
     static let bookmark = icon(24, [band])
     static let ribbon = icon(16, [band])

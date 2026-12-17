@@ -1,3 +1,128 @@
+# Round 9: passwords held by default on the desktop (2026-12-16)
+
+The owner asked for the password manager to "hold by default". In the browser's own store (the desktop's
+keyring), a sign-in is now saved as soon as the page moves on, without asking. A bar says so, with Undo, for
+8 seconds. Undo removes a new password, or puts back the one a changed password replaced. The same password
+again is neither saved nor mentioned. Settings › Passwords › When you sign in: "Save on its own" (the default)
+or "Ask each time" (the old offer). Private tabs still save nothing.
+
+- Passwords kept by an app (Bitwarden through rbw, pass, your own adapter) are still asked about first: an
+  adapter has no way to delete, so a new one could not be undone.
+- Phones: unchanged. The iPhone and Android hand sign-ins to the phone's own password manager, which decides
+  when to save.
+- 9 new words, in all 25 languages.
+
+## Tests
+- New `tools/selftest/passwords-own.test`, with tools/selftest/login served on 127.0.0.1:8766: 12 passed,
+  0 failed. It writes selftest-dave@127.0.0.1 to the login keychain; it was removed afterwards.
+- `cargo test --bin antarjala` 19/0; core 12/0. One core run while the desktop tests ran failed
+  `site_keywords_go_where_they_say_and_nowhere_else`; 9 runs since passed. That test was not changed.
+- Desktop self-tests: full 26/0, input 39/0, split 19/0.
+
+## Not done
+- passwords.test (an app through rbw) needs Linux and a test Vaultwarden; not run, and the app path is
+  unchanged.
+- No pictures of the bar.
+
+# Round 8: the desktop's own download manager, in parts at once (2026-12-15)
+
+Downloads on the desktop now run in the browser itself (`src/fetch.rs`), as threads of the app: no
+helper program and no service. Files from blob: or data: addresses are still left to the engine.
+
+- **In parts at once.** The first request asks for the whole file from byte 0. If the server answers in
+  ranges, the file is split into up to 6 parts of at least 2 MB each, and each part is asked for on
+  its own connection. The first part reuses that first answer. A server without ranges sends the file
+  in one piece.
+- **Pause and resume** pick up each part where it stopped. What's needed to go on is kept beside the
+  file ("name.part.json", never for a private tab's), so a download also resumes after the app is
+  closed. Resuming sends If-Range, so a file that changed on the server isn't stitched together.
+- **Signed in.** The page's cookies go with the download, so files behind a sign-in still come.
+- **Certificates** are checked against the system's own trust store (rustls-platform-verifier), as
+  the pages are. TLS uses ring, which the project already had. aws-lc was avoided: it would have
+  needed a C library built on every system. rustls marks ring as lacking the newer post-quantum key
+  exchange; connections are otherwise as safe.
+- **Links that run out.** A refusal (401, 403, 404, 410, 412, 416), or a whole file sent where one part
+  was asked for, clears the file and its entry. The reason stays at the top of Downloads until closed.
+  A connection that drops is retried 4 times, then the file is paused.
+- **The panel:** "8.2 MB of 16.8 MB · 1.5 MB/s · 6 s left · 6 parts". A bar for each part, as wide as
+  its share of the file. Pause, Resume, Try again, Show in Folder, and Remove from list.
+- **New crates** (the owner approved the download): ureq 3.6, ureq-proto, utf8-zero,
+  rustls-platform-verifier, its Android part, jni, webpki-roots and two small ones. No existing crate
+  changed version.
+- **Words:** "{n} parts", in all 25 languages.
+
+## Tests
+- `src/fetch.rs`, 5 new unit tests against a small server inside the test:
+  - a 9 MB file arrives in 4 parts on 4 connections at once;
+  - paused, then resumed as if after a restart, it comes out whole and in order;
+  - a server without ranges sends it in one piece;
+  - an expiring link and a refused one are cleared;
+  - a private download keeps nothing on disk.
+- `tools/selftest/downloads.test` (new), in the real app: 9 passed. It downloads 16 MB from a page,
+  pauses and resumes it, checks the file's SHA-256, then checks that a refused link is cleared and its
+  reason kept. `serve.py` gains `/big.bin` for it.
+- Desktop unit tests 18/18. Self-tests: full 26, extensions 8, input 39, inspect 4, split 19.
+  - Split failed once (5 passed, 17 failed) while other test windows were on screen. The commit
+    before this round failed the same way (6 passed, 16 failed). Alone, it passes. Not caused by this
+    round.
+- Core 12/12.
+
+## Gaps closed after this round (same day)
+- **Sizes and times in every language.** "3,1 Mo", "16,8 MB", "1 Std. 2 Min.", "5 秒": the units and
+  the decimal sign come from each language's word list (7 new words in all 25 languages). A new unit
+  test checks English, French, German, Russian and Japanese from their own lists.
+- **Form downloads.** A page now says when it sends a form with POST (also `form.submit()` from a
+  script). A download that answers such a form, within 20 s, is left to the web engine: it still has
+  the form's fields. Such a download comes in one piece, without parts.
+- **Engine downloads on the Mac were listed without their file** (older bug): wry's "finished" on the
+  Mac never says where the file went. The browser now remembers where it told the engine to put each
+  one. This covers blob: and data: files too.
+- **Pictures on the Mac.** With `SEARCH_MARKS=<folder>` set, the self-test's `mark` holds still (up
+  to 2 minutes) until a file named after the mark appears in that folder, so a picture can be taken
+  in time. Without it, nothing changes.
+- `downloads.test` gains the form download (its SHA-256 checks the fields arrived): 12 passed.
+
+# Round 7: Downloads as a download manager on the iPhone (2026-12-15)
+
+Merged main (c5f3580) first, as f534662: no conflicts, everything passed again.
+
+- **Each row:** the file's type, its name, a progress bar, "950 KB of 3.1 MB · 265 KB/s · 8s left", and one
+  button: pause, resume or try again. Above the list: "1 downloading · 265 KB/s".
+- **Pause and resume** go on from where the file stopped (WebKit's resume data, kept on disk; private
+  downloads keep it in memory only). Without it, the file starts over from its link.
+- **Only on screen.** Nothing downloads behind other apps or a locked phone, and no time is asked of
+  iOS for it (the owner's call: Apple or Google may question it). Put away, every download is paused
+  where it is; back, a note says so. The screen locks as usual.
+- **Links that run out.** If the server refuses (403, 410), or a resumed file comes back empty or short,
+  the file and its entry are removed. The reason stays at the top of Downloads until closed, and is
+  also said in a note. When iOS resumes from saved data it never shows the app the server's reply, so
+  an empty or short file after resuming counts as refused. A dropped connection that can go on becomes
+  Paused instead.
+- **More ways in.** Paste a link in the field to download it. Long-press a link on a page for
+  "Download linked file". "Clear finished" takes finished entries off the list; their files stay.
+- **A row's menu:** Open, Share, Save to Files, Show in Files, Copy download link, Download again,
+  Remove from list, Delete file (asks first).
+- **Core:** `download` takes `size` and `paused`, and keeps an entry's place and `when`. New op
+  `downloads_tidy`. The core test that compared the exact JSON now checks fields, because each entry
+  now carries `when`. That is a stated change of expected output.
+- **Words:** 23 new, in all 25 languages.
+- **Test server:** `tools/selftest/serve.py` replaces `http.server`. It adds `/slow.bin` (3 MB at about
+  256 KB/s, with Range and ETag), `/expiring.bin` (410 on any resume) and `/refused.bin` (403).
+
+## Tests
+- phone-downloads.test (new): 32 passed. It covers a download from a page, pause and resume with the
+  file's SHA-256 checked, being put away mid-download, an expiring link, a refused one, a pasted link,
+  and Clear finished.
+- All 17 earlier runs pass (groups 42, ease 34, phone 44, tabs 45, menu 57 and at the largest text,
+  settings 58 light and dark, place in English and Urdu, look ×5, speed). Core 12/12. Desktop
+  `cargo check` passes.
+
+## Not done
+- Desktop: a download manager with parallel parts, inside the app. It needs a Rust HTTP library, and
+  that is a download waiting for the owner's yes.
+- Android: taken by the Linux session; it waits for this push for the core and the words.
+- Passwords saved by default: not started.
+
 # Round 6: tab groups, themes for tabs, and easier reading (2026-12-15)
 
 - Tab groups on the iPhone, kept in the desktop's own session format (`groups`, and each tab's `group`), with the

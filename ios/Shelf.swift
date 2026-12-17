@@ -4,12 +4,15 @@ import UIKit
 /// The bookmarks, the history and the downloads: a list, with a field to look in it.
 final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, QLPreviewControllerDataSource {
     enum Kind { case bookmarks, history, downloads }
-    private struct Entry { var url = "", title = "", note = "", file = "", done = true; var last = Date.distantPast }
+    private struct Entry {
+        var url = "", title = "", note = "", file = "", done = true; var last = Date.distantPast
+        var state = Downloads.State.gone, paste: URL?   // a download's; a link pasted to keep
+    }
     private struct Day { var name = "", from = Date.distantPast, entries: [Entry] }
 
     private let app: Screen, kind: Kind
     let list = UITableView(frame: .zero, style: .plain), field = UITextField(), empty = UILabel()
-    private let clear = UIButton(type: .system), top = UIStackView()
+    private let clear = UIButton(type: .system), top = UIStackView(), sum = UILabel(), told = UIStackView()
     private var days: [Day] = [], asked = 0, looking: URL?
     private let locale = Locale(identifier: Speech.now)
 
@@ -21,10 +24,12 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
     required init?(coder: NSCoder) { fatalError() }
 
     var names: [String] { days.flatMap { $0.entries.map(\.title) } }
+    /// For the test: what the line above the downloads says.
+    var sumText: String { sum.isHidden ? "" : sum.text ?? "" }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        field.placeholder = kind == .bookmarks ? Core.word("Search bookmarks") : kind == .history ? Core.word("Search history") : Core.word("Search downloads")
+        field.placeholder = kind == .bookmarks ? Core.word("Search bookmarks") : kind == .history ? Core.word("Search history") : Core.word("Search downloads or paste a link")
         field.attributedPlaceholder = NSAttributedString(string: field.placeholder ?? "", attributes: [.foregroundColor: Look.quiet])
         field.accessibilityLabel = field.placeholder
         field.font = Look.font(.body)
@@ -50,8 +55,21 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         top.insetsLayoutMarginsFromSafeArea = false
         top.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
         for part in [heading, field] { top.addArrangedSubview(part) }
-        if kind == .history {
-            clear.setTitle(Core.word("Clear history"), for: .normal)
+        if kind == .downloads {
+            // All that is coming, together: how many, how fast.
+            sum.font = Look.font(.footnote)
+            sum.adjustsFontForContentSizeCategory = true
+            sum.textColor = Look.quiet
+            sum.numberOfLines = 0
+            sum.isHidden = true
+            top.addArrangedSubview(sum)
+            top.setCustomSpacing(8, after: field)
+            told.axis = .vertical
+            told.spacing = 8
+            top.addArrangedSubview(told)
+        }
+        if kind != .bookmarks {
+            clear.setTitle(kind == .history ? Core.word("Clear history") : Core.word("Clear finished"), for: .normal)
             clear.setTitleColor(Look.ink, for: .normal)
             clear.setTitleColor(Look.quiet, for: .disabled)
             clear.titleLabel?.font = Look.font(.body)
@@ -78,6 +96,7 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         list.rowHeight = UITableView.automaticDimension
         list.estimatedRowHeight = 60
         list.register(Cell.self, forCellReuseIdentifier: "cell")
+        list.register(Fetched.self, forCellReuseIdentifier: "load")
         empty.font = Look.font(.callout)
         empty.adjustsFontForContentSizeCategory = true
         empty.textColor = Look.quiet
@@ -95,7 +114,10 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
             empty.topAnchor.constraint(equalTo: list.topAnchor, constant: 220),
         ])
         list.tableHeaderView = top
-        if kind == .downloads { Downloads.shared.onChange = { [weak self] in self?.fill() } }
+        if kind == .downloads {
+            Downloads.shared.onChange = { [weak self] in self?.fill() }
+            Downloads.shared.onTick = { [weak self] in self?.tick() }
+        }
         fill()
     }
 
@@ -137,18 +159,75 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
     }
 
     private func files(_ text: String) -> [Day] {
-        let sizes = ByteCountFormatter()
-        sizes.countStyle = .file
-        let files = (Core.ask("downloads")["files"] as? [[String: Any]] ?? []).compactMap { f -> Entry? in
-            let name = f["path"] as? String ?? "", done = f["done"] as? Bool ?? false
+        var files = (Core.ask("downloads")["files"] as? [[String: Any]] ?? []).compactMap { f -> Entry? in
+            let name = f["path"] as? String ?? "", url = f["url"] as? String ?? ""
             guard text.isEmpty || name.localizedCaseInsensitiveContains(text) else { return nil }
-            let size = (try? FileManager.default.attributesOfItem(atPath: Downloads.folder.appendingPathComponent(name).path)[.size] as? Int64) ?? nil
-            let part = Downloads.shared.part(name)
-            let host = Core.ask("host", ["url": f["url"] as? String ?? ""])["text"] as? String ?? ""
-            let state = part.map { $0.formatted(.percent.precision(.fractionLength(0)).locale(locale)) } ?? (done ? size.map(sizes.string) : Core.word("Stopped"))
-            return Entry(title: name, note: [state, host.isEmpty ? nil : host].compactMap { $0 }.joined(separator: " · "), file: name, done: done && size != nil)
+            let state = Downloads.shared.state(name, done: f["done"] as? Bool ?? false, url: url, size: (f["size"] as? NSNumber)?.int64Value ?? 0, paused: f["paused"] as? Bool ?? false)
+            let host = Core.ask("host", ["url": url])["text"] as? String ?? ""
+            return Entry(url: url, title: name, note: host, file: name, done: { if case .done = state { return true }; return false }(), state: state)
+        }
+        // A link pasted in the field: the first thing on the list is to keep it.
+        if let link = URL(string: text.trimmingCharacters(in: .whitespaces)), ["http", "https"].contains(link.scheme?.lowercased() ?? ""), link.host != nil {
+            files.insert(Entry(url: link.absoluteString, title: link.absoluteString, paste: link), at: 0)
         }
         return files.isEmpty ? [] : [Day(entries: files)]
+    }
+
+    /// How far the ones coming have come, in the rows on screen; nothing else moves.
+    private func tick() {
+        for at in list.indexPathsForVisibleRows ?? [] {
+            guard days.indices.contains(at.section), days[at.section].entries.indices.contains(at.row) else { continue }
+            var one = days[at.section].entries[at.row]
+            guard one.paste == nil else { continue }
+            one.state = Downloads.shared.state(one.file, done: one.done, url: one.url)
+            days[at.section].entries[at.row] = one
+            (list.cellForRow(at: at) as? Fetched)?.show(one.file, host: one.note, one.state) { [weak self] in self?.act(one, $0) }
+        }
+        summed()
+    }
+
+    /// What could not be finished, and why: each until it is closed.
+    private func tell() {
+        told.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, said) in Downloads.shared.told.enumerated() {
+            let words = UILabel(), shut = UIButton(type: .system), line = UIStackView(arrangedSubviews: [words, shut])
+            words.text = said
+            words.font = Look.font(.footnote)
+            words.adjustsFontForContentSizeCategory = true
+            words.textColor = Look.ink
+            words.numberOfLines = 0
+            shut.setImage(Look.grow(Look.close), for: .normal)
+            shut.tintColor = Look.quiet
+            shut.accessibilityLabel = Core.word("Close")
+            shut.addAction(UIAction { _ in Downloads.shared.read(i) }, for: .touchUpInside)
+            NSLayoutConstraint.activate([shut.widthAnchor.constraint(equalToConstant: Look.touch), shut.heightAnchor.constraint(greaterThanOrEqualToConstant: Look.touch)])
+            line.alignment = .center
+            line.spacing = 8
+            line.backgroundColor = Look.wash
+            line.layer.cornerRadius = 12
+            line.isLayoutMarginsRelativeArrangement = true
+            line.directionalLayoutMargins = .init(top: 4, leading: 12, bottom: 4, trailing: 2)
+            line.accessibilityElements = [words, shut]
+            told.addArrangedSubview(line)
+        }
+        told.isHidden = told.arrangedSubviews.isEmpty
+        view.setNeedsLayout()
+    }
+
+    private func summed() {
+        let now = Downloads.shared.now
+        sum.isHidden = now.count == 0
+        sum.text = now.count == 0 ? nil : [Core.fill("{n} downloading", ["n": now.count.formatted(.number.locale(locale))]),
+                                           now.speed > 1 ? Core.fill("{speed}/s", ["speed": Fetched.size(Int64(now.speed))]) : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The button on a row: pause what is coming, go on with what is paused, try again what stopped.
+    private func act(_ one: Entry, _ state: Downloads.State) {
+        switch state {
+        case .going: Downloads.shared.pause(one.file)
+        case .paused, .stopped: Downloads.shared.resume(one.file)
+        default: break
+        }
     }
 
     private func show(_ now: [Day], _ text: String) {
@@ -158,14 +237,18 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         empty.isHidden = !now.isEmpty
         empty.text = !text.isEmpty ? Core.fill("Nothing matches “{words}”", ["words": text])
             : kind == .bookmarks ? Core.word("No bookmarks yet") : kind == .history ? Core.word("No history yet") : Core.word("No downloads yet")
-        guard kind == .downloads, Downloads.shared.busy else { return }
-        let was = asked
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in if self?.asked == was, self?.view.window != nil { self?.fill() } }
+        if kind == .downloads {
+            clear.isEnabled = now.contains { $0.entries.contains { $0.done || $0.state == .gone } }
+            summed()
+            tell()
+        }
     }
 
     // MARK: Taking away
 
     private func clearAll() {
+        // The files stay where they are: only the list is tidied, so nothing is asked.
+        if kind == .downloads { return Downloads.shared.tidy() }
         ask(Core.word("Clear history"), yes: Core.word("Delete"), destructive: true) { [weak self] _ in self?.forget(["from": 0]) }
     }
 
@@ -202,7 +285,13 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
     func tableView(_: UITableView, numberOfRowsInSection n: Int) -> Int { days[n].entries.count }
 
     func tableView(_ list: UITableView, cellForRowAt at: IndexPath) -> UITableViewCell {
-        let cell = list.dequeueReusableCell(withIdentifier: "cell", for: at) as! Cell, one = days[at.section].entries[at.row]
+        let one = days[at.section].entries[at.row]
+        if kind == .downloads {
+            let cell = list.dequeueReusableCell(withIdentifier: "load", for: at) as! Fetched
+            if let link = one.paste { cell.offer(link.absoluteString) } else { cell.show(one.file, host: one.note, one.state) { [weak self] in self?.act(one, $0) } }
+            return cell
+        }
+        let cell = list.dequeueReusableCell(withIdentifier: "cell", for: at) as! Cell
         cell.show(one.title, one.note, url: kind == .downloads ? nil : one.url, time: kind == .history ? time.string(from: one.last) : nil)
         return cell
     }
@@ -247,11 +336,17 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         list.deselectRow(at: at, animated: true)
         let one = days[at.section].entries[at.row]
         if kind == .downloads {
-            guard one.done else { return }
-            looking = Downloads.folder.appendingPathComponent(one.file)
-            let look = QLPreviewController()
-            look.dataSource = self
-            present(look, animated: true)
+            if let link = one.paste {
+                field.text = ""
+                field.resignFirstResponder()
+                Downloads.shared.fetch(link)
+                return fill()
+            }
+            switch one.state {
+            case .done: look(one.file)
+            case .paused, .stopped: act(one, one.state)
+            default: break
+            }
         } else if let url = URL(string: one.url) {
             presentingViewController?.dismiss(animated: true)
             app.load(url)
@@ -266,8 +361,8 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
     }
 
     func tableView(_: UITableView, contextMenuConfigurationForRowAt at: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-        guard kind != .downloads else { return nil }
         let one = days[at.section].entries[at.row]
+        if kind == .downloads { return one.paste == nil ? fileMenu(one, at) : nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
             let open = { (secret: Bool) in UIAction { [weak self] _ in
@@ -287,6 +382,61 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
     }
 
     func textFieldShouldReturn(_ field: UITextField) -> Bool { field.resignFirstResponder() }
+
+    // MARK: A download's
+
+    private func look(_ file: String) {
+        looking = Downloads.folder.appendingPathComponent(file)
+        let look = QLPreviewController()
+        look.dataSource = self
+        present(look, animated: true)
+    }
+
+    /// What can be done with a file, as it stands now.
+    private func fileMenu(_ one: Entry, _ at: IndexPath) -> UIContextMenuConfiguration {
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            let file = Downloads.folder.appendingPathComponent(one.file), link = URL(string: one.url)
+            var now: [UIMenuElement] = []
+            switch one.state {
+            case .done:
+                now = [
+                    UIAction(title: Core.word("Open"), image: Look.downloads) { [weak self] _ in self?.look(one.file) },
+                    UIAction(title: Core.word("Share"), image: Look.share) { [weak self] _ in self?.share(file, at) },
+                    UIAction(title: Core.word("Save to Files"), image: Look.folder) { [weak self] _ in
+                        self?.present(UIDocumentPickerViewController(forExporting: [file], asCopy: true), animated: true)
+                    },
+                ]
+            case .going: now = [UIAction(title: Core.word("Pause"), image: Look.pause) { _ in Downloads.shared.pause(one.file) }]
+            case .paused: now = [UIAction(title: Core.word("Resume"), image: Look.play) { _ in Downloads.shared.resume(one.file) }]
+            case .stopped(true): now = [UIAction(title: Core.word("Try again"), image: Look.reload) { _ in Downloads.shared.resume(one.file) }]
+            default: break
+            }
+            // The Files app, open at this app's own folder.
+            if let files = URL(string: "shareddocuments://" + Downloads.folder.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!) {
+                now.append(UIAction(title: Core.word("Show in Files"), image: Look.folder) { _ in UIApplication.shared.open(files) })
+            }
+            var from: [UIMenuElement] = []
+            if let link, !one.url.isEmpty {
+                from = [
+                    UIAction(title: Core.word("Copy download link")) { _ in UIPasteboard.general.url = link },
+                    UIAction(title: Core.word("Download again"), image: Look.downloads) { _ in Downloads.shared.fetch(link) },
+                ]
+            }
+            var away: [UIMenuElement] = [UIAction(title: Core.word("Remove from list")) { _ in Downloads.shared.forget(one.file) }]
+            away.append(UIAction(title: Core.word("Delete file"), attributes: .destructive) { [weak self] _ in
+                self?.ask(one.file, yes: Core.word("Delete"), destructive: true) { _ in Downloads.shared.remove(one.file) }
+            })
+            if case .done = one.state {} else { away.removeFirst() }   // only a finished one leaves its file behind
+            return UIMenu(children: [UIMenu(options: .displayInline, children: now), UIMenu(options: .displayInline, children: from), UIMenu(options: .displayInline, children: away)])
+        }
+    }
+
+    private func share(_ file: URL, _ at: IndexPath) {
+        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = list.cellForRow(at: at) ?? list
+        present(sheet, animated: true)
+    }
     func numberOfPreviewItems(in _: QLPreviewController) -> Int { looking == nil ? 0 : 1 }
     func previewController(_: QLPreviewController, previewItemAt _: Int) -> QLPreviewItem { looking! as NSURL }
 
