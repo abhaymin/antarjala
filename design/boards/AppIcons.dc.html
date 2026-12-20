@@ -15,40 +15,321 @@ body{margin:0}
 </helmet>
 <div style="width: 1280px; height: 820px; box-sizing: border-box; padding: 48px 56px; background: #FAFAFA; font-family: Inter, system-ui, sans-serif; color: #171717; display: flex; flex-direction: column; gap: 28px">
 <div style="display: flex; flex-direction: column; gap: 6px">
-<h1 style="margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.01em">Two names, two icons</h1>
-<p style="margin: 0; font-size: 14px; color: #5C5C5C">Each port gets a Sanskrit name and a mark of its own. Both hold up at 16 px: a few heavy shapes, from the same pastel and noir palette as the backgrounds. One dark, one green, so they are told apart at a glance.</p>
+<h1 style="margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.02em">Two names, two icons</h1>
+<p style="margin: 0; font-size: 14px; color: #5C5C5C">Each port carries its own Sanskrit name and mark, drawn from the browser's pastel and noir palettes. Obsidian and emerald separate them at a glance, down to 16 px.</p>
 </div>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; flex: 1; min-height: 0">
 
-<section style="border: 1px solid #E8E8E8; border-radius: 16px; background: #FFFFFF; padding: 32px; display: flex; flex-direction: column; gap: 22px">
+<section style="border: 1px solid #E4E4E4; border-radius: 16px; background: #FFFFFF; padding: 32px; display: flex; flex-direction: column; gap: 24px">
 <div style="display: flex; align-items: center; gap: 28px">
-<svg role="img" aria-label="Antarjala icon: a net of nine jewels" width="224" height="224" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#131313"></rect><g stroke="#7799A5" stroke-width="6" stroke-linecap="round"><path d="M64 64h128M64 128h128M64 192h128M64 64v128M128 64v128M192 64v128M64 64l128 128M192 64 64 192"></path></g><g fill="#FFA62B"><circle cx="64" cy="64" r="12"></circle><circle cx="128" cy="64" r="12"></circle><circle cx="192" cy="64" r="12"></circle><circle cx="64" cy="128" r="12"></circle><circle cx="192" cy="128" r="12"></circle><circle cx="64" cy="192" r="12"></circle><circle cx="128" cy="192" r="12"></circle><circle cx="192" cy="192" r="12"></circle></g><circle cx="128" cy="128" r="22" fill="#FEDAB8" stroke="#131313" stroke-width="6"></circle></svg>
-<div style="display: flex; flex-direction: column; gap: 14px">
-<svg aria-hidden="true" width="64" height="64" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#131313"></rect><g stroke="#7799A5" stroke-width="8" stroke-linecap="round"><path d="M64 64h128M64 128h128M64 192h128M64 64v128M128 64v128M192 64v128"></path></g><g fill="#FFA62B"><circle cx="64" cy="64" r="15"></circle><circle cx="192" cy="64" r="15"></circle><circle cx="64" cy="192" r="15"></circle><circle cx="192" cy="192" r="15"></circle></g><circle cx="128" cy="128" r="26" fill="#FEDAB8"></circle></svg>
-<svg aria-hidden="true" width="32" height="32" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#131313"></rect><g stroke="#7799A5" stroke-width="14" stroke-linecap="round"><path d="M64 128h128M128 64v128"></path></g><circle cx="128" cy="128" r="34" fill="#FEDAB8"></circle></svg>
-<svg aria-hidden="true" width="16" height="16" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#131313"></rect><circle cx="128" cy="128" r="52" fill="#FEDAB8"></circle></svg>
+<svg width="224" height="224" role="img" aria-label="Antarjala icon: Indra's net with nine lit jewels" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="af_plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22272C"/>
+      <stop offset="48%" stop-color="#14171B"/>
+      <stop offset="100%" stop-color="#0B0D0F"/>
+    </linearGradient>
+    <linearGradient id="af_rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.35"/>
+    </linearGradient>
+    <radialGradient id="af_aura" cx="0.5" cy="0.5" r="0.46">
+      <stop offset="0%" stop-color="#7799A5" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#3E616D" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#131619" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="af_coreHalo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#FEDAB8" stop-opacity="0.36"/>
+      <stop offset="48%" stop-color="#FFA62B" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFA62B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="af_threadMain" gradientUnits="userSpaceOnUse" x1="56" y1="56" x2="200" y2="200">
+      <stop offset="0%" stop-color="#9AC0CD"/>
+      <stop offset="50%" stop-color="#7395A1"/>
+      <stop offset="100%" stop-color="#4E6E79"/>
+    </linearGradient>
+    <linearGradient id="af_threadDiag" gradientUnits="userSpaceOnUse" x1="56" y1="200" x2="200" y2="56">
+      <stop offset="0%" stop-color="#53727D" stop-opacity="0.62"/>
+      <stop offset="50%" stop-color="#8CB2C0" stop-opacity="0.86"/>
+      <stop offset="100%" stop-color="#53727D" stop-opacity="0.62"/>
+    </linearGradient>
+    <radialGradient id="af_jewel" cx="0.37" cy="0.33" r="0.68">
+      <stop offset="0%" stop-color="#FFECC0"/>
+      <stop offset="44%" stop-color="#FFA62B"/>
+      <stop offset="86%" stop-color="#D46B0B"/>
+      <stop offset="100%" stop-color="#9A4504"/>
+    </radialGradient>
+    <radialGradient id="af_hero" cx="0.38" cy="0.34" r="0.68">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="46%" stop-color="#FEDAB8"/>
+      <stop offset="86%" stop-color="#E5A264"/>
+      <stop offset="100%" stop-color="#C47838"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="256" height="256" rx="58" fill="url(#af_plate)"/>
+  <rect width="256" height="256" rx="58" fill="url(#af_aura)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="url(#af_rim)" stroke-width="2"/>
+
+  <!-- Soft central warmth cast onto the lattice -->
+  <circle cx="128" cy="128" r="82" fill="url(#af_coreHalo)"/>
+
+  <!-- Fine diagonal gossamer filaments -->
+  <g stroke="url(#af_threadDiag)" stroke-width="3.75" stroke-linecap="round">
+    <path d="M62 62 194 194"/>
+    <path d="M194 62 62 194"/>
+    <path d="M128 62 62 128"/>
+    <path d="M128 62 194 128"/>
+    <path d="M62 128 128 194"/>
+    <path d="M194 128 128 194"/>
+  </g>
+
+  <!-- Primary cardinal lattice threads (userSpaceOnUse so flat H/V paths render) -->
+  <g stroke="url(#af_threadMain)" stroke-width="6.5" stroke-linecap="round">
+    <path d="M62 62h132"/>
+    <path d="M62 128h132"/>
+    <path d="M62 194h132"/>
+    <path d="M62 62v132"/>
+    <path d="M128 62v132"/>
+    <path d="M194 62v132"/>
+  </g>
+
+  <!-- Subtle dark shadows under outer jewels -->
+  <g fill="#060809" opacity="0.52">
+    <circle cx="62" cy="65" r="14.5"/>
+    <circle cx="128" cy="65" r="13.5"/>
+    <circle cx="194" cy="65" r="14.5"/>
+    <circle cx="62" cy="131" r="13.5"/>
+    <circle cx="194" cy="131" r="13.5"/>
+    <circle cx="62" cy="197" r="14.5"/>
+    <circle cx="128" cy="197" r="13.5"/>
+    <circle cx="194" cy="197" r="14.5"/>
+  </g>
+
+  <!-- Outer amber jewels -->
+  <g fill="url(#af_jewel)" stroke="#111417" stroke-width="2.5">
+    <circle cx="62" cy="62" r="13.5"/>
+    <circle cx="128" cy="62" r="12.5"/>
+    <circle cx="194" cy="62" r="13.5"/>
+    <circle cx="62" cy="128" r="12.5"/>
+    <circle cx="194" cy="128" r="12.5"/>
+    <circle cx="62" cy="194" r="13.5"/>
+    <circle cx="128" cy="194" r="12.5"/>
+    <circle cx="194" cy="194" r="13.5"/>
+  </g>
+
+  <!-- Hero central pearl jewel (the active page) -->
+  <circle cx="128" cy="131" r="28.5" fill="#060809" opacity="0.58"/>
+  <circle cx="128" cy="128" r="27" fill="url(#af_hero)" stroke="#121518" stroke-width="6.5"/>
+</svg>
+<div style="display: flex; flex-direction: column; gap: 14px; align-items: center">
+<svg width="64" height="64" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="a64_plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22272C"/>
+      <stop offset="100%" stop-color="#0C0E10"/>
+    </linearGradient>
+    <radialGradient id="a64_aura" cx="0.5" cy="0.5" r="0.48">
+      <stop offset="0%" stop-color="#7799A5" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#131619" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="a64_jewel" cx="0.36" cy="0.32" r="0.68">
+      <stop offset="0%" stop-color="#FFEDBE"/>
+      <stop offset="48%" stop-color="#FFA62B"/>
+      <stop offset="100%" stop-color="#B85606"/>
+    </radialGradient>
+    <radialGradient id="a64_hero" cx="0.37" cy="0.33" r="0.68">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="48%" stop-color="#FEDAB8"/>
+      <stop offset="100%" stop-color="#D18848"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#a64_plate)"/>
+  <rect width="256" height="256" rx="58" fill="url(#a64_aura)"/>
+  <rect x="2.5" y="2.5" width="251" height="251" rx="55.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.11" stroke-width="3"/>
+  <g stroke="#7CA0AD" stroke-width="10" stroke-linecap="round">
+    <path d="M62 62h132M62 128h132M62 194h132M62 62v132M128 62v132M194 62v132"/>
+  </g>
+  <g fill="url(#a64_jewel)" stroke="#111417" stroke-width="4">
+    <circle cx="62" cy="62" r="18"/>
+    <circle cx="194" cy="62" r="18"/>
+    <circle cx="62" cy="194" r="18"/>
+    <circle cx="194" cy="194" r="18"/>
+  </g>
+  <circle cx="128" cy="128" r="32" fill="url(#a64_hero)" stroke="#111417" stroke-width="7"/>
+</svg>
+<svg width="32" height="32" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="a32_plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22272C"/>
+      <stop offset="100%" stop-color="#0D0F12"/>
+    </linearGradient>
+    <radialGradient id="a32_hero" cx="0.38" cy="0.34" r="0.68">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="48%" stop-color="#FEDAB8"/>
+      <stop offset="100%" stop-color="#D98A42"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#a32_plate)"/>
+  <g stroke="#7CA2B0" stroke-width="16" stroke-linecap="round">
+    <path d="M56 128h144M128 56v144"/>
+  </g>
+  <g fill="#FFA62B">
+    <circle cx="62" cy="62" r="17"/>
+    <circle cx="194" cy="62" r="17"/>
+    <circle cx="62" cy="194" r="17"/>
+    <circle cx="194" cy="194" r="17"/>
+  </g>
+  <circle cx="128" cy="128" r="39" fill="url(#a32_hero)" stroke="#111417" stroke-width="8"/>
+</svg>
+<svg width="16" height="16" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="58" fill="#14171A"/>
+  <g stroke="#85AAB8" stroke-width="26" stroke-linecap="round">
+    <path d="M52 128h152M128 52v152"/>
+  </g>
+  <circle cx="128" cy="128" r="54" fill="#FFA62B" stroke="#14171A" stroke-width="12"/>
+  <circle cx="128" cy="128" r="26" fill="#FEE6CC"/>
+</svg>
 </div>
 </div>
-<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; flex-direction: column; gap: 8px">
 <h2 style="margin: 0; font-size: 24px; font-weight: 600">Antarjāla <span style="font-family: 'Noto Sans Devanagari', sans-serif; font-weight: 500; color: #254A50">अन्तर्जाल</span></h2>
-<p style="margin: 0; font-size: 14px; color: #5C5C5C">“The net between”: the Internet. The Rust port, on GPUI, for Linux, macOS and Windows.</p>
-<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #262626">The mark is Indra's net: a lattice with a jewel at every knot, each one reflecting the others. Noir ground, lagoon threads, amber jewels; the pale one in the middle is the page you are on.</p>
+<p style="margin: 0; font-size: 14px; color: #5C5C5C">“The net between”: the Rust port on GPUI for Linux, macOS, Windows, iOS and Android.</p>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #262626">Indra's net, sculpted on an obsidian plate. Lagoon filaments link eight lit amber jewels around a pearl center for the active page. At 16 px the cross-threads stay visible behind the jewel.</p>
 </div>
 </section>
 
-<section style="border: 1px solid #E8E8E8; border-radius: 16px; background: #FFFFFF; padding: 32px; display: flex; flex-direction: column; gap: 22px">
+<section style="border: 1px solid #E4E4E4; border-radius: 16px; background: #FFFFFF; padding: 32px; display: flex; flex-direction: column; gap: 24px">
 <div style="display: flex; align-items: center; gap: 28px">
-<svg role="img" aria-label="Jnanadvara icon: an arched doorway with a lamp" width="224" height="224" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#0F3D33"></rect><path d="M100 204v-88a28 28 0 0 1 56 0v88z" fill="#F4E9D0" opacity="0.14"></path><path d="M72 204V114a56 56 0 0 1 112 0v90" fill="none" stroke="#F4E9D0" stroke-width="14" stroke-linecap="round"></path><path d="M52 204h152" stroke="#F4E9D0" stroke-width="14" stroke-linecap="round"></path><path d="M128 104c9 11 14 18 14 27a14 14 0 0 1-28 0c0-9 5-16 14-27z" fill="#FFA62B"></path></svg>
-<div style="display: flex; flex-direction: column; gap: 14px">
-<svg aria-hidden="true" width="64" height="64" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#0F3D33"></rect><path d="M72 204V114a56 56 0 0 1 112 0v90" fill="none" stroke="#F4E9D0" stroke-width="18" stroke-linecap="round"></path><path d="M52 204h152" stroke="#F4E9D0" stroke-width="18" stroke-linecap="round"></path><path d="M128 100c10 12 16 20 16 30a16 16 0 0 1-32 0c0-10 6-18 16-30z" fill="#FFA62B"></path></svg>
-<svg aria-hidden="true" width="32" height="32" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#0F3D33"></rect><path d="M72 204V114a56 56 0 0 1 112 0v90" fill="none" stroke="#F4E9D0" stroke-width="24" stroke-linecap="round"></path><circle cx="128" cy="138" r="22" fill="#FFA62B"></circle></svg>
-<svg aria-hidden="true" width="16" height="16" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#0F3D33"></rect><path d="M76 200V116a52 52 0 0 1 104 0v84" fill="none" stroke="#F4E9D0" stroke-width="34" stroke-linecap="round"></path></svg>
+<svg width="224" height="224" role="img" aria-label="Jnanadvara icon: emerald doorway with a lit diya lamp" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="jf_plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1C6756"/>
+      <stop offset="48%" stop-color="#0F3D33"/>
+      <stop offset="100%" stop-color="#07211B"/>
+    </linearGradient>
+    <linearGradient id="jf_rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F4E9D0" stop-opacity="0.20"/>
+      <stop offset="45%" stop-color="#F4E9D0" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.35"/>
+    </linearGradient>
+    <radialGradient id="jf_sanctumGlow" cx="0.5" cy="0.62" r="0.56">
+      <stop offset="0%" stop-color="#FFC65C" stop-opacity="0.46"/>
+      <stop offset="45%" stop-color="#F2A33A" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0F3D33" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="jf_niche" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#092922"/>
+      <stop offset="65%" stop-color="#124237"/>
+      <stop offset="100%" stop-color="#195245"/>
+    </linearGradient>
+    <linearGradient id="jf_arch" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFBF0"/>
+      <stop offset="55%" stop-color="#F3E5C8"/>
+      <stop offset="100%" stop-color="#CEB88E"/>
+    </linearGradient>
+    <linearGradient id="jf_sill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAF0DA"/>
+      <stop offset="100%" stop-color="#BBA376"/>
+    </linearGradient>
+    <linearGradient id="jf_flameOuter" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE490"/>
+      <stop offset="58%" stop-color="#FFA62B"/>
+      <stop offset="100%" stop-color="#D96B08"/>
+    </linearGradient>
+    <linearGradient id="jf_flameCore" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="58%" stop-color="#FFF3C6"/>
+      <stop offset="100%" stop-color="#FFC145"/>
+    </linearGradient>
+    <linearGradient id="jf_bowl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F2CE85"/>
+      <stop offset="100%" stop-color="#A87224"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="256" height="256" rx="58" fill="url(#jf_plate)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="url(#jf_rim)" stroke-width="2"/>
+
+  <!-- Subtle arch drop shadow -->
+  <path d="M68 197V114a60 60 0 0 1 120 0v83z" fill="#041511" opacity="0.42"/>
+
+  <!-- Inner sanctuary niche bathed from within -->
+  <path d="M80 194V114a48 48 0 0 1 96 0v80z" fill="url(#jf_niche)"/>
+  <path d="M80 194V114a48 48 0 0 1 96 0v80z" fill="url(#jf_sanctumGlow)"/>
+
+  <!-- Sculpted architectural doorway arch (flat base seated flush on the sill) -->
+  <path fill="url(#jf_arch)" d="M62 194V114a66 66 0 0 1 132 0v80h-19v-80a47 47 0 0 0-94 0v80z"/>
+
+  <!-- Solid beveled threshold sill -->
+  <rect x="44" y="191" width="168" height="19" rx="6" fill="url(#jf_sill)"/>
+  <rect x="46" y="192" width="164" height="2.5" rx="1.25" fill="#FFFDF5" opacity="0.55"/>
+
+  <!-- Grounded wick connecting flame to bowl -->
+  <rect x="126.5" y="158" width="3" height="11" rx="1.5" fill="#5A3912"/>
+
+  <!-- Minimalist golden diya lamp bowl grounded inside the doorway -->
+  <path d="M99 169h58a29 20 0 0 1-58 0z" fill="url(#jf_bowl)"/>
+  <ellipse cx="128" cy="169" rx="29" ry="3.5" fill="#FFE8B0" opacity="0.9"/>
+
+  <!-- Multi-layered luminous flame seated right above the wick -->
+  <path d="M128 106c14 18 22 30 22 42a22 22 0 0 1-44 0c0-12 8-24 22-42z" fill="url(#jf_flameOuter)"/>
+  <path d="M128 126c7.5 10 11.5 16.5 11.5 23.5a11.5 11.5 0 0 1-23 0c0-7 4-13.5 11.5-23.5z" fill="url(#jf_flameCore)"/>
+</svg>
+<div style="display: flex; flex-direction: column; gap: 14px; align-items: center">
+<svg width="64" height="64" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="j64_plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1C6756"/>
+      <stop offset="100%" stop-color="#07221C"/>
+    </linearGradient>
+    <radialGradient id="j64_glow" cx="0.5" cy="0.58" r="0.52">
+      <stop offset="0%" stop-color="#FFC65C" stop-opacity="0.44"/>
+      <stop offset="100%" stop-color="#0F3D33" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="j64_arch" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFBF0"/>
+      <stop offset="100%" stop-color="#D7C39A"/>
+    </linearGradient>
+    <linearGradient id="j64_flame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE69A"/>
+      <stop offset="100%" stop-color="#E57B0E"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#j64_plate)"/>
+  <rect x="2.5" y="2.5" width="251" height="251" rx="55.5" fill="none" stroke="#F4E9D0" stroke-opacity="0.14" stroke-width="3"/>
+  <path d="M80 194V114a48 48 0 0 1 96 0v80z" fill="#0B2E26"/>
+  <path d="M80 194V114a48 48 0 0 1 96 0v80z" fill="url(#j64_glow)"/>
+  <path fill="url(#j64_arch)" d="M60 194V114a68 68 0 0 1 136 0v80h-22v-80a46 46 0 0 0-92 0v80z"/>
+  <rect x="44" y="190" width="168" height="22" rx="7" fill="url(#j64_arch)"/>
+  <path d="M100 170h56a28 18 0 0 1-56 0z" fill="#D59D44"/>
+  <path d="M128 104c15 19 23 31 23 44a23 23 0 0 1-46 0c0-13 8-25 23-44z" fill="url(#j64_flame)"/>
+  <path d="M128 128c7.5 10 11.5 16 11.5 22.5a11.5 11.5 0 0 1-23 0c0-6.5 4-12.5 11.5-22.5z" fill="#FFF8DC"/>
+</svg>
+<svg width="32" height="32" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="j32_plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#195E4F"/>
+      <stop offset="100%" stop-color="#08241E"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#j32_plate)"/>
+  <path fill="#F4E9D0" d="M58 194V116a70 70 0 0 1 140 0v78h-28v-78a42 42 0 0 0-84 0v78z"/>
+  <rect x="44" y="190" width="168" height="26" rx="9" fill="#F4E9D0"/>
+  <path d="M128 98c16 20 25 34 25 48a25 25 0 0 1-50 0c0-14 9-28 25-48z" fill="#FFA62B"/>
+</svg>
+<svg width="16" height="16" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="58" fill="#0F3D33"/>
+  <path fill="#F4E9D0" d="M52 204V118a76 76 0 0 1 152 0v86h-36v-86a40 40 0 0 0-80 0v86z"/>
+  <circle cx="128" cy="144" r="28" fill="#FFA62B"/>
+</svg>
 </div>
 </div>
-<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; flex-direction: column; gap: 8px">
 <h2 style="margin: 0; font-size: 24px; font-weight: 600">Jñānadvāra <span style="font-family: 'Noto Sans Devanagari', sans-serif; font-weight: 500; color: #1F5A4B">ज्ञानद्वार</span></h2>
-<p style="margin: 0; font-size: 14px; color: #5C5C5C">“Gateway to knowledge”. The V port, on GTK, for Linux: under 2 MB.</p>
-<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #262626">The mark is a doorway with a lamp lit inside it: an arch on its threshold, deep green, the flame in amber. At 16 px only the arch is left, and still reads as a door.</p>
+<p style="margin: 0; font-size: 14px; color: #5C5C5C">“Gateway to knowledge”: the Linux-only V port on GTK3 and WebKitGTK.</p>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #262626">A warm ivory doorway resting on a beveled sill, lit from within by a diya flame over a golden bowl. At 16 px the arch and amber spark keep reading as a doorway.</p>
 </div>
 </section>
 </div>

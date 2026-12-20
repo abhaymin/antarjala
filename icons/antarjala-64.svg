@@ -1,1 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#131313"/><g stroke="#7799A5" stroke-width="8" stroke-linecap="round"><path d="M64 64h128M64 128h128M64 192h128M64 64v128M128 64v128M192 64v128"/></g><g fill="#FFA62B"><circle cx="64" cy="64" r="15"/><circle cx="192" cy="64" r="15"/><circle cx="64" cy="192" r="15"/><circle cx="192" cy="192" r="15"/></g><circle cx="128" cy="128" r="26" fill="#FEDAB8"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22272C"/>
+      <stop offset="100%" stop-color="#0C0E10"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="0.5" cy="0.5" r="0.48">
+      <stop offset="0%" stop-color="#7799A5" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#131619" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="jewel" cx="0.36" cy="0.32" r="0.68">
+      <stop offset="0%" stop-color="#FFEDBE"/>
+      <stop offset="48%" stop-color="#FFA62B"/>
+      <stop offset="100%" stop-color="#B85606"/>
+    </radialGradient>
+    <radialGradient id="hero" cx="0.37" cy="0.33" r="0.68">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="48%" stop-color="#FEDAB8"/>
+      <stop offset="100%" stop-color="#D18848"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#plate)"/>
+  <rect width="256" height="256" rx="58" fill="url(#aura)"/>
+  <rect x="2.5" y="2.5" width="251" height="251" rx="55.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.11" stroke-width="3"/>
+  <g stroke="#7CA0AD" stroke-width="10" stroke-linecap="round">
+    <path d="M62 62h132M62 128h132M62 194h132M62 62v132M128 62v132M194 62v132"/>
+  </g>
+  <g fill="url(#jewel)" stroke="#111417" stroke-width="4">
+    <circle cx="62" cy="62" r="18"/>
+    <circle cx="194" cy="62" r="18"/>
+    <circle cx="62" cy="194" r="18"/>
+    <circle cx="194" cy="194" r="18"/>
+  </g>
+  <circle cx="128" cy="128" r="32" fill="url(#hero)" stroke="#111417" stroke-width="7"/>
+</svg>

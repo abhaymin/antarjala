@@ -1,1 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#131313"/><g stroke="#7799A5" stroke-width="14" stroke-linecap="round"><path d="M64 128h128M128 64v128"/></g><circle cx="128" cy="128" r="34" fill="#FFA62B"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22272C"/>
+      <stop offset="100%" stop-color="#0D0F12"/>
+    </linearGradient>
+    <radialGradient id="hero" cx="0.38" cy="0.34" r="0.68">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="48%" stop-color="#FEDAB8"/>
+      <stop offset="100%" stop-color="#D98A42"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#plate)"/>
+  <g stroke="#7CA2B0" stroke-width="16" stroke-linecap="round">
+    <path d="M56 128h144M128 56v144"/>
+  </g>
+  <g fill="#FFA62B">
+    <circle cx="62" cy="62" r="17"/>
+    <circle cx="194" cy="62" r="17"/>
+    <circle cx="62" cy="194" r="17"/>
+    <circle cx="194" cy="194" r="17"/>
+  </g>
+  <circle cx="128" cy="128" r="39" fill="url(#hero)" stroke="#111417" stroke-width="8"/>
+</svg>

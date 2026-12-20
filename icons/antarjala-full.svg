@@ -1,1 +1,101 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="58" fill="#131313"/><g stroke="#7799A5" stroke-width="6" stroke-linecap="round"><path d="M64 64h128M64 128h128M64 192h128M64 64v128M128 64v128M192 64v128M64 64l128 128M192 64 64 192"/></g><g fill="#FFA62B"><circle cx="64" cy="64" r="12"/><circle cx="128" cy="64" r="12"/><circle cx="192" cy="64" r="12"/><circle cx="64" cy="128" r="12"/><circle cx="192" cy="128" r="12"/><circle cx="64" cy="192" r="12"/><circle cx="128" cy="192" r="12"/><circle cx="192" cy="192" r="12"/></g><circle cx="128" cy="128" r="22" fill="#FEDAB8" stroke="#131313" stroke-width="6"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22272C"/>
+      <stop offset="48%" stop-color="#14171B"/>
+      <stop offset="100%" stop-color="#0B0D0F"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.35"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="0.5" cy="0.5" r="0.46">
+      <stop offset="0%" stop-color="#7799A5" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#3E616D" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#131619" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="coreHalo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#FEDAB8" stop-opacity="0.36"/>
+      <stop offset="48%" stop-color="#FFA62B" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFA62B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="threadMain" gradientUnits="userSpaceOnUse" x1="56" y1="56" x2="200" y2="200">
+      <stop offset="0%" stop-color="#9AC0CD"/>
+      <stop offset="50%" stop-color="#7395A1"/>
+      <stop offset="100%" stop-color="#4E6E79"/>
+    </linearGradient>
+    <linearGradient id="threadDiag" gradientUnits="userSpaceOnUse" x1="56" y1="200" x2="200" y2="56">
+      <stop offset="0%" stop-color="#53727D" stop-opacity="0.62"/>
+      <stop offset="50%" stop-color="#8CB2C0" stop-opacity="0.86"/>
+      <stop offset="100%" stop-color="#53727D" stop-opacity="0.62"/>
+    </linearGradient>
+    <radialGradient id="jewel" cx="0.37" cy="0.33" r="0.68">
+      <stop offset="0%" stop-color="#FFECC0"/>
+      <stop offset="44%" stop-color="#FFA62B"/>
+      <stop offset="86%" stop-color="#D46B0B"/>
+      <stop offset="100%" stop-color="#9A4504"/>
+    </radialGradient>
+    <radialGradient id="hero" cx="0.38" cy="0.34" r="0.68">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="46%" stop-color="#FEDAB8"/>
+      <stop offset="86%" stop-color="#E5A264"/>
+      <stop offset="100%" stop-color="#C47838"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="256" height="256" rx="58" fill="url(#plate)"/>
+  <rect width="256" height="256" rx="58" fill="url(#aura)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="url(#rim)" stroke-width="2"/>
+
+  <!-- Soft central warmth cast onto the lattice -->
+  <circle cx="128" cy="128" r="82" fill="url(#coreHalo)"/>
+
+  <!-- Fine diagonal gossamer filaments -->
+  <g stroke="url(#threadDiag)" stroke-width="3.75" stroke-linecap="round">
+    <path d="M62 62 194 194"/>
+    <path d="M194 62 62 194"/>
+    <path d="M128 62 62 128"/>
+    <path d="M128 62 194 128"/>
+    <path d="M62 128 128 194"/>
+    <path d="M194 128 128 194"/>
+  </g>
+
+  <!-- Primary cardinal lattice threads (userSpaceOnUse so flat H/V paths render) -->
+  <g stroke="url(#threadMain)" stroke-width="6.5" stroke-linecap="round">
+    <path d="M62 62h132"/>
+    <path d="M62 128h132"/>
+    <path d="M62 194h132"/>
+    <path d="M62 62v132"/>
+    <path d="M128 62v132"/>
+    <path d="M194 62v132"/>
+  </g>
+
+  <!-- Subtle dark shadows under outer jewels -->
+  <g fill="#060809" opacity="0.52">
+    <circle cx="62" cy="65" r="14.5"/>
+    <circle cx="128" cy="65" r="13.5"/>
+    <circle cx="194" cy="65" r="14.5"/>
+    <circle cx="62" cy="131" r="13.5"/>
+    <circle cx="194" cy="131" r="13.5"/>
+    <circle cx="62" cy="197" r="14.5"/>
+    <circle cx="128" cy="197" r="13.5"/>
+    <circle cx="194" cy="197" r="14.5"/>
+  </g>
+
+  <!-- Outer amber jewels -->
+  <g fill="url(#jewel)" stroke="#111417" stroke-width="2.5">
+    <circle cx="62" cy="62" r="13.5"/>
+    <circle cx="128" cy="62" r="12.5"/>
+    <circle cx="194" cy="62" r="13.5"/>
+    <circle cx="62" cy="128" r="12.5"/>
+    <circle cx="194" cy="128" r="12.5"/>
+    <circle cx="62" cy="194" r="13.5"/>
+    <circle cx="128" cy="194" r="12.5"/>
+    <circle cx="194" cy="194" r="13.5"/>
+  </g>
+
+  <!-- Hero central pearl jewel (the active page) -->
+  <circle cx="128" cy="131" r="28.5" fill="#060809" opacity="0.58"/>
+  <circle cx="128" cy="128" r="27" fill="url(#hero)" stroke="#121518" stroke-width="6.5"/>
+</svg>
