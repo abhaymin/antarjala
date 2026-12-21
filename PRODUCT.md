@@ -24,7 +24,7 @@ The browser an agent can drive while you watch: an MCP server, a local API and a
 - WebKit only, on every system (WinCairo on Windows, WPE on Android). No Chromium, WebView2 or Gecko.
 - Ad blocking, page dark mode and Chrome extensions on every system where the engine allows.
 - 25 interface languages, international and Indic, with right-to-left mirroring.
-- Sync (decided 15 Dec 2026): one locked copy per device, in a place the user chooses: a cloud drive folder, the phone's own file picker (iCloud Drive, or Android's picker reaching Drive, Dropbox, Nextcloud), or a direct WebDAV link to a NAS. The user picks; all are offered.
+- Sync (expanded 21 Dec 2026): encrypted, user-owned storage chosen in Settings. Direct Google Drive, OneDrive and Dropbox APIs; iCloud Drive through supported OS/file-provider access; NAS via SFTP (SSH), FTPS/explicit legacy FTP, SMB, NFS and WebDAV; and local folders. No project-operated server. See `SYNC.md` for requirements, platform limitations and acceptance gates.
 - Password manager (decided 15 Dec 2026): Antarjāla's own vault, locked by a master password and opened with Touch ID, Windows Hello, the desktop keyring or the phone's unlock. It syncs, locked, with everything else. It replaces "passwords never leave this device". The existing links to Bitwarden (rbw), KeePassXC and the OS keychain stay as import sources or alternatives.
 - Agent connector (decided 15 Dec 2026): desktops only for now (Linux, macOS, Windows). Off until switched on, each agent approved once with a scope, private tabs, passwords, Settings and extension pages never shown, page content handed over as untrusted text. Phones show an agent's tab group through Sync but cannot be driven.
 - No server operated by the project; no account to create.
