@@ -232,7 +232,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
             let path = path.or(told).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
             l6.send(move |b, _, cx| {
                 let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                b.downloads.push(store::Download { url, path: path.clone(), done: ok, ..Default::default() });
+                b.downloads.push(store::Download { private, url: if private { String::new() } else { url }, path: path.clone(), done: ok, ..Default::default() });
                 b.pill = Some(if ok { format!("✓ {name}") } else { fill("Stopped: {name}", &[("name", &name)]) });
                 b.save_soon(cx);
                 b.link.later(Duration::from_secs(4), |b, _, cx| {

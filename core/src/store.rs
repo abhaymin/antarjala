@@ -280,6 +280,9 @@ pub type HiddenBySite = BTreeMap<String, Vec<Hidden>>;
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Download {
+    /// A desktop private download is shown during this run, never saved.
+    #[serde(skip)]
+    pub private: bool,
     pub url: String,
     pub path: String,
     pub done: bool,
@@ -292,6 +295,11 @@ pub struct Download {
     /// A phone's: stopped by the reader, to go on from where it was.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+}
+
+/// Persist regular downloads only, including when saving while a private download runs.
+pub fn downloads_for_disk(downloads: &[Download]) -> Vec<Download> {
+    downloads.iter().filter(|d| !d.private).cloned().collect()
 }
 
 fn is_zero(n: &u64) -> bool { *n == 0 }
@@ -405,6 +413,15 @@ mod tests {
         let mut restored: Vec<SavedTab> = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(restored.pop().unwrap().url, "https://example.org/104");
         assert_eq!(closed_for_disk(&restored), restored);
+    }
+
+    #[test]
+    fn private_downloads_are_not_persisted() {
+        let normal = Download { url: "https://example.org/file".into(), path: "normal.bin".into(), ..Default::default() };
+        let private = Download { url: String::new(), path: "private.bin".into(), private: true, ..Default::default() };
+        let saved = downloads_for_disk(&[normal.clone(), private]);
+        assert_eq!(saved, vec![normal]);
+        assert!(!serde_json::to_string(&saved).unwrap().contains("private.bin"));
     }
 
     // search-v/store_test.v reads the same text and checks the same things.

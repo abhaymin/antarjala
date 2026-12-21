@@ -1704,6 +1704,17 @@ impl Browser {
                     }))
                     .into_any_element(),
             ),
+            "downloads" => Some(
+                div()
+                    .flex()
+                    .p(px(6.))
+                    .child(button("clear-finished-downloads", "Clear finished", p, cx, |b, _, cx| {
+                        b.downloads.retain(|d| !d.done);
+                        b.save_now();
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ),
             "hidden" => {
                 let h = host.to_string();
                 Some(

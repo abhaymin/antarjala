@@ -515,7 +515,7 @@ pub fn start(b: &mut Browser, tab: u64, url: String, path: PathBuf, private: boo
     let job = Job::new(&url, path.clone(), cookie, private);
     let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // A private tab's file keeps no address it came from.
-    b.downloads.push(store::Download { url: if private { String::new() } else { url }, path: path.to_string_lossy().to_string(), when, ..Default::default() });
+    b.downloads.push(store::Download { private, url: if private { String::new() } else { url }, path: path.to_string_lossy().to_string(), when, ..Default::default() });
     b.pill = Some(format!("↓ {}", job.name()));
     job.go();
     b.fetches.push(job);

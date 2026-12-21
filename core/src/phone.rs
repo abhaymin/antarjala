@@ -225,6 +225,7 @@ fn answer(request: &str) -> Result<Value, String> {
             if let Some(done) = r["done"].as_bool() {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
                 let one = store::Download {
+                    private: false,
                     url: arg("url")?.into(),
                     path: path.into(),
                     done,
