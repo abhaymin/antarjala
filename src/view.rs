@@ -1664,7 +1664,8 @@ impl Browser {
                     .p(px(6.))
                     .child(button("clear-history", "Clear History", p, cx, |b, _, cx| {
                         b.history.clear();
-                        b.save_soon(cx);
+                        b.closed.clear();
+                        b.save_now();
                         b.close_panel(cx);
                         b.note("History cleared", cx);
                     }))
