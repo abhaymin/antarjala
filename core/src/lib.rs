@@ -5,3 +5,4 @@ pub mod lang;
 pub mod phone;
 pub mod rules;
 pub mod store;
+pub mod sync;

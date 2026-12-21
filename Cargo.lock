@@ -326,8 +326,10 @@ dependencies = [
 name = "antarjala-core"
 version = "0.3.0"
 dependencies = [
+ "base64 0.22.1",
  "jni 0.21.1",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "sys-locale",

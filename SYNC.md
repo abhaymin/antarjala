@@ -47,3 +47,27 @@ iCloud+ is the subscription tier; the relevant storage service is iCloud Drive. 
 - Microsoft: https://learn.microsoft.com/en-us/graph/onedrive-sharepoint-appfolder
 - Dropbox: https://developers.dropbox.com/oauth-guide
 - Apple: https://support.apple.com/en-in/118443 and https://developer.apple.com/documentation/uikit/providing-access-to-directories
+
+## Experimental implementation increment
+
+The Rust core now includes a bookmark-only versioned manifest, logical revisions,
+explicit deletion tombstones and deterministic merge. The opt-in
+`sync-crypto` feature adds an authenticated AES-256-GCM envelope with per-object
+random HKDF salt and nonce, plus immutable publication to an explicitly selected
+local directory using hard links (unsupported filesystems fail closed). Stage 2
+preparation adds randomized OAuth S256 PKCE/state generation and provider
+binding. The VLang catalog mirrors the Rust provider identifiers and transport
+categories; it is not yet connected to Rust through FFI.
+
+**Not production ready:** no account registration, authorization URL/callback or
+token exchange, cloud requests, keyring/password KDF, key recovery, sync worker,
+remote discovery, replay detection, live browser capture or settings UI. The
+folder prototype requires a trusted directory, does not guarantee crash
+durability or support every mounted filesystem, and does not mount NAS/cloud
+shares. It does not accept passwords as vault keys. No provider has passed the
+acceptance gates; no live data is synchronized. Future capture must enforce
+private-data and sensitive URL exclusions separately.
+
+Verification to run: `cargo test -p antarjala-core --features sync-crypto --locked`
+from Antarjāla and `v test sync_provider_test.v` from Jñānadvāra.
+Tests were authored but not executed in the development environment.
