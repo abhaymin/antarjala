@@ -54,7 +54,7 @@ The full plan, with reasons, lives in this file's history; each track ends in so
 3. **Security** (permissions, addresses, tracking, extension permissions, sandbox, supply chain; one test per rule in `SECURITY.md`).
 4. **Core features equal everywhere**: ad blocking, dark mode, full Chrome extensions (a ten-extension pass list).
 5. **The agent connector**: MCP over stdio, a local API and a CLI, off until switched on, per-client approval, agents in their own tab group with a Stop bar.
-6. **Sync** through one encrypted sync folder (cloud drive or NAS; rclone mount where a drive has no Linux app). Passwords never sync.
+6. **Sync** through user-owned encrypted storage: Google Drive, OneDrive, iCloud Drive, Dropbox, SFTP, FTPS/opt-in legacy FTP, SMB, NFS, WebDAV and local folders. Vault sync is separately encrypted and opt-in after security review. Implement and validate adapters in the order in `SYNC.md`; unsupported platform routes remain explicitly unavailable.
 7. **Phones**: the Rust core with a native shell each (Swift / Kotlin, the system web view).
 
 Order of the later tracks: 5, 3, 4, 6, 7, each announced before it starts.
