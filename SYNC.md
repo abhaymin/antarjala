@@ -47,3 +47,28 @@ iCloud+ is the subscription tier; the relevant storage service is iCloud Drive. 
 - Microsoft: https://learn.microsoft.com/en-us/graph/onedrive-sharepoint-appfolder
 - Dropbox: https://developers.dropbox.com/oauth-guide
 - Apple: https://support.apple.com/en-in/118443 and https://developer.apple.com/documentation/uikit/providing-access-to-directories
+
+## Compatibility of the experimental bookmark bridge
+
+The desktop and phone clients continue to use the existing `sync`, `sync_cloud`
+and `sync_nas` modules with per-device `.enc` snapshots. Their configuration,
+credential handling and on-disk format are unchanged.
+
+The optional `sync_generations` module is a separate bookmark-only prototype.
+Its `.sync` files use random names and keys. They cannot be imported as
+`.enc` snapshots. Use a separate test directory and vault. There is no automatic
+migration or fallback between formats. The VLang bridge targets only this
+prototype. Enabling it does not change the active browser's credential storage.
+
+- `sync-crypto` enables manifests, encryption and bounded reconciliation.
+- `sync-network` adds Google Drive, OneDrive Personal, Dropbox and HTTPS WebDAV.
+- `sync-keyring` stores the prototype vault key in the OS keyring.
+- `sync-ffi` exposes vault creation and mounted-folder sync to trusted native callers.
+
+Run `cargo test -p antarjala-core --features sync-network,sync-ffi --locked`
+and build the shared library with
+`cargo rustc -p antarjala-core --features sync-ffi --lib --crate-type cdylib --locked`.
+The caller must serialize profile writes, enforce privacy exclusions, and run
+blocking calls off the UI thread. Mounted folders require hard links. The engine
+stops above 128 generations. Key recovery, compaction, replay protection and
+live provider testing remain outstanding for the prototype.
