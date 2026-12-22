@@ -472,6 +472,10 @@ page's host (the same host, or one under the other), and checks again before fil
 - "Find a setting" searches every section's titles and lines; matches are grouped by section.
 - Tabs and The page are chosen by pictures of the window they give. About names Search as the idea this browser began from.
 
+## Synchronization (planned)
+
+User-owned encrypted storage must support Google Drive, OneDrive, iCloud Drive, Dropbox, NAS via SSH/SFTP, FTP/FTPS, SMB, NFS and WebDAV, and local folders. The shared contract and release gates are in `SYNC.md`; no adapter is claimed implemented yet.
+
 ## Features and where they stand (both ports)
 
 - [x] Look: column, pins, rows, + New tab, door, lights; tabs across the top; fold; light/dark; Glass

@@ -380,6 +380,29 @@ pub struct SavedTab {
     pub group: u64,
 }
 
+// Recently closed tabs are stored oldest first, separately from the live session.
+pub const CLOSED_TAB_LIMIT: usize = 100;
+
+pub fn remember_closed(tabs: &mut Vec<SavedTab>, url: &str, title: &str, private: bool) {
+    if private || url.is_empty() {
+        return;
+    }
+    tabs.push(SavedTab { url: url.into(), title: title.into(), pinned: false, group: 0 });
+    if tabs.len() > CLOSED_TAB_LIMIT {
+        tabs.drain(..tabs.len() - CLOSED_TAB_LIMIT);
+    }
+}
+
+/// Preserve ordinary web addresses only. Internal pages, local files and data URLs
+/// can still be reopened during this run, but are never written to recovery storage.
+pub fn closed_for_disk(tabs: &[SavedTab]) -> Vec<SavedTab> {
+    let mut kept: Vec<_> = tabs.iter().filter(|t| t.url.starts_with("https://") || t.url.starts_with("http://")).cloned().collect();
+    if kept.len() > CLOSED_TAB_LIMIT {
+        kept.drain(..kept.len() - CLOSED_TAB_LIMIT);
+    }
+    kept
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct SavedGroup {
@@ -548,6 +571,27 @@ fn walk(node: &serde_json::Value, folder: &str, out: &mut Vec<Bookmark>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_tab_recovery_is_bounded_and_excludes_private_and_non_web_pages() {
+        let mut tabs = Vec::new();
+        remember_closed(&mut tabs, "https://private.example/", "Private", true);
+        remember_closed(&mut tabs, "", "Blank", false);
+        assert!(tabs.is_empty());
+        for i in 0..105 {
+            remember_closed(&mut tabs, &format!("https://example.org/{i}"), "Page", false);
+        }
+        assert_eq!(tabs.len(), CLOSED_TAB_LIMIT);
+        assert_eq!(tabs[0].url, "https://example.org/5");
+        remember_closed(&mut tabs, "file:///home/user/document", "Local", false);
+        remember_closed(&mut tabs, "search://settings", "Settings", false);
+        let saved = closed_for_disk(&tabs);
+        assert_eq!(saved.len(), CLOSED_TAB_LIMIT - 2);
+        assert_eq!(saved.last().unwrap().url, "https://example.org/104");
+        let mut restored: Vec<SavedTab> = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(restored.pop().unwrap().url, "https://example.org/104");
+        assert_eq!(closed_for_disk(&restored), restored);
+    }
 
     // search-v/store_test.v reads the same text and checks the same things.
     #[test]

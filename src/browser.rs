@@ -479,7 +479,7 @@ impl Browser {
             spaces: vec![],
             space: 0,
             next: 1,
-            closed: vec![],
+            closed: store::closed_for_disk(&store::load::<Vec<SavedTab>>("closed-tabs.json")),
             settings: store::load("settings.json"),
             history: store::load("history.json"),
             bookmarks: store::load("bookmarks.json"),
@@ -691,6 +691,7 @@ impl Browser {
         store::save("session.json", &self.session());
         store::save("settings.json", &self.settings);
         store::save("history.json", &self.history);
+        store::save("closed-tabs.json", &store::closed_for_disk(&self.closed));
         store::save("bookmarks.json", &self.bookmarks);
         store::save("hidden.json", &self.hidden);
         store::save("downloads.json", &self.downloads);
@@ -940,9 +941,7 @@ impl Browser {
         } else {
             Some(s.active)
         };
-        if !tab.private && !tab.url.is_empty() {
-            self.closed.push(SavedTab { url: tab.url.clone(), title: tab.title.clone(), pinned: false, group: 0 });
-        }
+        store::remember_closed(&mut self.closed, &tab.url, &tab.title, tab.private);
         drop(tab);
         self.reading.retain(|r| *r != id);
         crate::ext::broadcast(self, "tabs.onRemoved", serde_json::json!([id, { "windowId": 1, "isWindowClosing": false }]));
