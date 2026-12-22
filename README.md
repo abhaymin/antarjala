@@ -1,18 +1,18 @@
 # Antarjāla
 
-A calm, WebKit-based browser for **Linux, Windows, macOS, Android, and iOS** built around a shared Rust core (`core/`), with a Zen-style collapsible sidebar, a built-in encrypted password vault, direct zero-plugin Bitwarden / Vaultwarden sign-in, zero-server encrypted sync, a built-in MCP server for AI agents, and an optional local-first AI assistant.
+A WebKit-based browser for Linux, Windows, macOS, Android, and iOS built on a shared Rust core (`core/`). It includes a collapsible sidebar, a local encrypted password vault, direct Bitwarden and Vaultwarden sign-in, encrypted sync across 10 backends, a built-in MCP server, and an optional AI assistant.
 
 ## Highlights
 
-- **Calm desktop layout:** Page-as-a-card, Wheat/Melon/Lagoon/Tide/Seaweed/Noir backgrounds, Glass blur, resizable **Split View** (up to 4 panes), **Spaces** (`Alt+1–9`), colour-coded **Tab Groups**, and **Link Peek** (`Shift+click`).
-- **Collapsible sidebar:** Switch between **Expanded (232 px)**, **56 px Compact Icons-Only Rail** (`Ctrl+Alt+S` / `Cmd+Option+S`), and **Folded Auto-Hide** (`Ctrl+S` / `Cmd+S`) with an 8 px edge pill.
-- **Built-in vault & direct Bitwarden / Vaultwarden:** Encrypted local `vault.enc` (Argon2id + AES-256-CBC + HMAC-SHA256) plus native Bitwarden / Vaultwarden REST + crypto sync with no extension required.
-- **Zero-server encrypted sync:** Sync bookmarks, keywords, hidden elements, open tabs across devices, and (optionally) `vault.enc` via **Google Drive** (`appDataFolder`), **OneDrive** (`approot`), **iCloud+ Drive**, **Dropbox**, any synced **Folder** (Syncthing, Nextcloud), **WebDAV**, or local NAS via **SSH/SFTP**, **FTP/FTPS**, **SMB**, or **NFS**. All payloads are encrypted on-device (Argon2id + CipherString Type 2) before leaving disk; tokens and passwords stay in private `0o600` `sync.key`.
-- **Native MCP server (`antarjala --mcp`):** Off by default. Connects Claude Code, Cursor, Codex, OpenCode, Zed, or Antigravity to **background tabs** across **15 tools** (`browser_run`, `browser_snapshot`, `browser_read`, `browser_grep`, `browser_wait`, `browser_act` batch+diff, `browser_download`, `browser_screenshot`, etc.) with a live Agent Banner, human-takeover protection, idle tab cleanup, and a strict secret firewall blocking private tabs, Settings, extension pages, and password/payment fields.
-- **Optional BYOK / Local AI Assistant (`Ctrl+Shift+A`):** Off by default. Summarize pages, ask multi-turn follow-up questions, compare open tabs, or tidy tabs via local Ollama or your own Gemini, OpenAI, Anthropic, or OpenRouter key (kept in a private `0600` file).
-- **Daily-driver controls:** Single-instance URL handoff, per-Space cookie containers, optional always-visible sidebar URL bar, address-bar command palette (`>sync`, `>ai`, `>compact`, `>split`), built-in ad blocker, Reading Mode, Dusk dark pages, Chrome extensions runtime, and **25 interface languages** (including Indic scripts and RTL).
+- Page-as-a-card desktop layout with Wheat, Melon, Lagoon, Tide, Seaweed, and Noir backgrounds, Glass blur, resizable Split View (up to 4 panes), Spaces (`Alt+1–9`), colour-coded Tab Groups, and Link Peek (`Shift+click`).
+- Collapsible sidebar with three modes: Expanded (232 px), 56 px compact icon rail (`Ctrl+Alt+S` / `Cmd+Option+S`), and auto-hide folded (`Ctrl+S` / `Cmd+S`) with an 8 px edge pill.
+- Encrypted local vault (`vault.enc`, Argon2id + AES-256-CBC + HMAC-SHA256) plus direct Bitwarden and Vaultwarden REST and crypto sync without extensions.
+- Encrypted sync for bookmarks, keywords, hidden elements, open tabs across devices, and optionally `vault.enc` via Google Drive (`appDataFolder`), OneDrive (`approot`), iCloud+ Drive, Dropbox, synced Folder (Syncthing, Nextcloud), WebDAV, SSH/SFTP, FTP/FTPS, SMB, or NFS. Payloads are encrypted on-device before leaving disk; credentials stay in owner-only `sync.key`.
+- Built-in MCP server (`antarjala --mcp`), off by default. Connects Claude Code, Cursor, Codex, OpenCode, Zed, or Antigravity to background tabs across 15 tools (`browser_run`, `browser_snapshot`, `browser_read`, `browser_grep`, `browser_wait`, `browser_act` batch+diff, `browser_download`, `browser_screenshot`, and others) with a live agent banner, human-takeover protection, idle tab cleanup, and a secret firewall blocking private tabs, Settings, extension pages, and password or payment fields.
+- Optional AI assistant (`Ctrl+Shift+A`), off by default. Summarize pages, ask multi-turn follow-up questions, compare open tabs, or tidy tabs via local Ollama or your own Gemini, OpenAI, Anthropic, or OpenRouter key (kept in an owner-only file).
+- Single-instance URL handoff, per-Space cookie containers, optional always-visible sidebar URL bar, address-bar command palette (`>sync`, `>ai`, `>compact`, `>split`), built-in ad blocker, Reading Mode, Dusk dark pages, Chrome extensions runtime, and 25 interface languages including Indic scripts and RTL.
 
-## Build from Source
+## Build from source
 
 ### Linux
 Requires `libwebkit2gtk-4.1-dev`, `libsecret-1-dev`, and Vulkan dev libraries.
@@ -21,7 +21,7 @@ cargo test --workspace --offline
 cargo build --release --offline
 ./install.sh
 ```
-To make it your default browser on Linux:
+To set it as your default browser on Linux:
 ```bash
 xdg-settings set default-web-browser antarjala.desktop
 ```
@@ -36,9 +36,9 @@ CARGO_TARGET_DIR=target/win cargo xwin build --profile wincross --target x86_64-
 ./android/build.sh arm64-v8a Release
 ```
 
-## MCP Configuration
+## MCP configuration
 
-Enable **Settings › AI & Agent › Enable MCP server**, then add Antarjāla to your MCP client:
+Turn on Settings › AI & Agent › Enable MCP server, then add Antarjāla to your MCP client:
 
 ```json
 {
@@ -51,7 +51,7 @@ Enable **Settings › AI & Agent › Enable MCP server**, then add Antarjāla to
 }
 ```
 
-## Keyboard Shortcuts
+## Keyboard shortcuts
 
 | Action | Linux / Windows | macOS |
 | :--- | :--- | :--- |

@@ -228,19 +228,19 @@ impl Browser {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(ag.client.clone()))
+                        .child(div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(ag.client.clone()))
                         .when(!ag.session.is_empty(), |d| {
-                            d.child(div().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.ink).child(ag.session.clone()))
+                            d.child(div().flex_none().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.ink).child(ag.session.clone()))
                         })
                         .when(ag.bg_tabs > 0, |d| {
-                            d.child(div().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.muted).child(fill("{n} bg", &[("n", &ag.bg_tabs.to_string())])))
+                            d.child(div().flex_none().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.muted).child(fill("{n} background", &[("n", &ag.bg_tabs.to_string())])))
                         })
-                        .child(div().text_size(px(12.)).text_color(p.muted).truncate().child(ag.last_action.clone())),
+                        .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(p.muted).truncate().child(ag.last_action.clone())),
                 )
                 .when(ag.bg_tabs > 0, |d| {
                     d.child(button("agent-inspect", "Inspect", p, cx, |b, w, cx| b.inspect_agent_tab(w, cx)))
                 })
-                .child(button("agent-stop", "Stop", p, cx, |b, _, cx| b.stop_agent(cx)))
+                .child(button("agent-stop", "Stop", p, cx, |b, _, cx| b.stop_agent(cx)).text_color(p.danger))
                 .into_any_element(),
         )
     }
@@ -2244,6 +2244,31 @@ impl Browser {
 
     fn ai_panel_rows(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows: Vec<AnyElement> = vec![];
+        if !self.settings.ai_enabled {
+            rows.push(
+                div()
+                    .px(px(14.))
+                    .py(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.muted)
+                            .child(tr("Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.")),
+                    )
+                    .child(
+                        div().flex().child(button("ai-open-settings", "Open AI settings", p, cx, |b, w, cx| {
+                            b.settings_section = "ai".into();
+                            b.open_panel("settings", w, cx);
+                        })),
+                    )
+                    .into_any_element(),
+            );
+            return rows;
+        }
+        let has_output = !self.ai_history.is_empty() || !self.ai_answer.is_empty();
         rows.push(
             div()
                 .px(px(10.))
@@ -2251,25 +2276,40 @@ impl Browser {
                 .flex()
                 .flex_wrap()
                 .gap(px(6.))
+                .when(self.ai_busy, |d| d.opacity(0.55))
                 .child(icon_button("ai-sum", "sparkles", "Summarize page", p, cx, |b, _, cx| b.ai_summarize(cx)))
-                .child(icon_button("ai-cmp", "tabs", "Compare tabs", p, cx, |b, _, cx| b.ai_compare_tabs(cx)))
-                .child(icon_button("ai-tidy", "tabs", "Tidy tabs", p, cx, |b, _, cx| b.ai_tidy_tabs(cx)))
-                .child(icon_button(
-                    "ai-scope",
-                    "globe",
-                    if self.ai_all_tabs { "All open tabs" } else { "This tab" },
-                    p,
-                    cx,
-                    |b, _, cx| {
-                        b.ai_all_tabs = !b.ai_all_tabs;
-                        cx.notify();
-                    },
-                ))
-                .when(!self.ai_history.is_empty(), |d| {
+                .child(icon_button("ai-cmp", "compare", "Compare tabs", p, cx, |b, _, cx| b.ai_compare_tabs(cx)))
+                .child(icon_button("ai-tidy", "tidy", "Tidy tabs", p, cx, |b, _, cx| b.ai_tidy_tabs(cx)))
+                .when(has_output, |d| {
                     d.child(icon_button("ai-clear", "trash", "Clear chat", p, cx, |b, _, cx| b.ai_clear_chat(cx)))
                 })
                 .into_any_element(),
         );
+        let scope_label = if self.ai_all_tabs { "All open tabs" } else { "This tab" };
+        let scope_chip = keyed(div().id("ai-scope"), p)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(9.))
+            .py(px(3.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if self.ai_all_tabs { rgb(LAGOON).into() } else { p.faint })
+            .bg(p.wash)
+            .text_size(px(12.))
+            .text_color(if self.ai_all_tabs { rgb(LAGOON).into() } else { p.muted })
+            .hover(|st| st.bg(p.faint))
+            .relative()
+            .child(probe(format!("button {scope_label}")))
+            .child(div().flex_none().child(icon("globe", 13.)))
+            .child(tr(scope_label).to_string())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|b, _, _, cx| {
+                b.ai_all_tabs = !b.ai_all_tabs;
+                cx.notify();
+            }));
         rows.push(
             div()
                 .px(px(10.))
@@ -2280,6 +2320,7 @@ impl Browser {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .h(px(34.))
                         .px(px(10.))
                         .rounded(px(8.))
@@ -2290,6 +2331,7 @@ impl Browser {
                         .items_center()
                         .child(Input::new(&self.ai_input).appearance(false).small()),
                 )
+                .child(scope_chip)
                 .child(button("ai-ask", "Ask", p, cx, |b, _, cx| b.ai_ask(cx)))
                 .into_any_element(),
         );
@@ -2302,11 +2344,54 @@ impl Browser {
                     .py(px(10.))
                     .border_t_1()
                     .border_color(p.hairline)
-                    .text_size(px(13.))
-                    .text_color(p.danger)
-                    .child(self.ai_error.clone())
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(13.)).text_color(p.danger).child(self.ai_error.clone()))
+                    .child(
+                        div().flex().child(button("ai-err-settings", "Open AI settings", p, cx, |b, w, cx| {
+                            b.settings_section = "ai".into();
+                            b.open_panel("settings", w, cx);
+                        })),
+                    )
                     .into_any_element(),
             );
+        } else if !self.ai_history.is_empty() {
+            let last_assistant = self.ai_history.iter().rev().find(|t| t.role != "user").map(|t| t.content.clone());
+            for turn in &self.ai_history {
+                let is_user = turn.role == "user";
+                rows.push(
+                    div()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .border_t_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .when(is_user, |d| {
+                            d.child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(turn.content.clone()))
+                        })
+                        .when(!is_user, |d| {
+                            d.child(div().text_size(px(13.)).text_color(p.ink).child(turn.content.clone()))
+                        })
+                        .into_any_element(),
+                );
+            }
+            if let Some(copy_text) = last_assistant {
+                rows.push(
+                    div()
+                        .px(px(12.))
+                        .pb(px(10.))
+                        .flex()
+                        .justify_end()
+                        .child(icon_button("ai-copy", "copy", "Copy", p, cx, move |b, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                            b.note("Copied", cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
         } else if !self.ai_answer.is_empty() {
             let answer_copy = self.ai_answer.clone();
             rows.push(
@@ -2326,15 +2411,6 @@ impl Browser {
                             b.note("Copied", cx);
                         })),
                     )
-                    .into_any_element(),
-            );
-        } else if !self.settings.ai_enabled {
-            rows.push(
-                div()
-                    .px(px(12.))
-                    .py(px(10.))
-                    .text_color(p.muted)
-                    .child(tr("Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions."))
                     .into_any_element(),
             );
         } else {
@@ -3447,7 +3523,7 @@ impl Browser {
                 match s.sync_mode.as_str() {
                     "gdrive" | "onedrive" | "dropbox" => tr("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.").to_string(),
                     "icloud" => tr("Uses your local iCloud+ Drive folder (leave path blank to auto-detect on Mac/Windows).").to_string(),
-                    "sftp" => tr("Syncs over SSH/SFTP using OpenSSH and your SSH key or password (never stored in settings.json).").to_string(),
+                    "sftp" => tr("Syncs over SSH/SFTP using your SSH key or password. Credentials stay private on this device.").to_string(),
                     "ftp" => tr("Connects directly over explicit FTPS (TLS) or FTP on trusted LANs.").to_string(),
                     "smb" => tr("Auto-detects mounted SMB shares or connects with smbclient / Windows UNC.").to_string(),
                     "nfs" => tr("Auto-detects mounted NFS exports or uses the local mount path you enter.").to_string(),
@@ -3540,7 +3616,7 @@ impl Browser {
             ai_form = ai_form.child(ai_acts);
             add("ai", "AI Assistant", "Connection", "Your API key is kept on this device where only you can read it. It's never synced.", true, ai_form.into_any_element());
         }
-        add("ai", "Agent / MCP", "Enable MCP server", "Lets Claude Code, Cursor, or Antigravity drive visible tabs via `antarjala --mcp`", false, toggle("set-mcp", s.mcp_enabled, p, cx, |b, _, _| {
+        add("ai", "Agent / MCP", "Enable MCP server", "Lets Claude Code, Cursor, or Antigravity work in background tabs via antarjala --mcp", false, toggle("set-mcp", s.mcp_enabled, p, cx, |b, _, _| {
             b.settings.mcp_enabled = !b.settings.mcp_enabled;
             if b.settings.mcp_enabled {
                 crate::mcp::start_live_server();
@@ -3553,9 +3629,9 @@ impl Browser {
             "ai",
             "Agent / MCP",
             "Client config",
-            "Paste into Claude Code, Cursor, or Antigravity to connect via `antarjala --mcp`",
+            "Paste into Claude Code, Cursor, or Antigravity to connect via antarjala --mcp",
             false,
-            icon_button("mcp-copy", "check", "Copy MCP config", p, cx, |b, _, cx| {
+            icon_button("mcp-copy", "copy", "Copy MCP config", p, cx, |b, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(Browser::mcp_config_snippet()));
                 b.note("MCP config copied", cx);
             })
@@ -3863,9 +3939,11 @@ pub fn icon(name: &str, size: f32) -> Icon {
         "forward" => r#"<path d="M5.96 12.08L10.04 8L5.96 3.92"/>"#,
         "reload" => r#"<path d="M13.4 8A5.4 5.4 0 1 1 8 2.6C9.512 2.6 10.958 3.2 12.044 4.244L13.4 5.6M13.4 2.6L13.4 5.6L10.4 5.6"/>"#,
         "split" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM8 2.6L8 13.4"/>"#,
-        "sparkles" => r#"<path d="M8 2.2L9.4 6.6L13.8 8L9.4 9.4L8 13.8L6.6 9.4L2.2 8L6.6 6.6Z"/>"#,
-        "bot" => r#"<path d="M4 6.2L12 6.2A1.4 1.4 0 0 1 13.4 7.6L13.4 12A1.4 1.4 0 0 1 12 13.4L4 13.4A1.4 1.4 0 0 1 2.6 12L2.6 7.6A1.4 1.4 0 0 1 4 6.2ZM8 6.2L8 3.2M6 3.2L10 3.2M5.8 9.6L5.81 9.6M10.2 9.6L10.21 9.6"/>"#,
-        "cloud" => r#"<path d="M4.6 12.6L11.8 12.6A2.6 2.6 0 0 0 12.2 7.4A3.8 3.8 0 0 0 5.1 6.1A3.3 3.3 0 0 0 4.6 12.6Z"/>"#,
+        "sparkles" => r#"<path d="M7.41 2.488A0.6 0.6 0 0 1 8.59 2.488L9.22 5.823A1.2 1.2 0 0 0 10.177 6.78L13.512 7.41A0.6 0.6 0 0 1 13.512 8.59L10.177 9.22A1.2 1.2 0 0 0 9.22 10.177L8.59 13.512A0.6 0.6 0 0 1 7.41 13.512L6.78 10.177A1.2 1.2 0 0 0 5.823 9.22L2.488 8.59A0.6 0.6 0 0 1 2.488 7.41L5.823 6.78A1.2 1.2 0 0 0 6.78 5.823ZM12.8 2L12.8 4.4M14 3.2L11.6 3.2M4.4 12.8A1.2 1.2 0 1 1 2 12.8A1.2 1.2 0 1 1 4.4 12.8Z"/>"#,
+        "bot" => r#"<path d="M8 5.6L8 3.2L5.6 3.2M4.4 5.6L11.6 5.6A1.2 1.2 0 0 1 12.8 6.8L12.8 11.6A1.2 1.2 0 0 1 11.6 12.8L4.4 12.8A1.2 1.2 0 0 1 3.2 11.6L3.2 6.8A1.2 1.2 0 0 1 4.4 5.6ZM2 9.2L3.2 9.2M12.8 9.2L14 9.2M9.8 8.6L9.8 9.8M6.2 8.6L6.2 9.8"/>"#,
+        "cloud" => r#"<path d="M11.3 12.2L6.2 12.2A4.2 4.2 0 1 1 10.226 6.8L11.3 6.8A2.7 2.7 0 1 1 11.3 12.2Z"/>"#,
+        "compare" => r#"<path d="M5.6 4.4A1.8 1.8 0 1 1 2 4.4A1.8 1.8 0 1 1 5.6 4.4ZM8 4.4L11 4.4A1.2 1.2 0 0 1 12.2 5.6L12.2 9.8M9.8 6.2L8 4.4L9.8 2.6M14 11.6A1.8 1.8 0 1 1 10.4 11.6A1.8 1.8 0 1 1 14 11.6ZM8 11.6L5 11.6A1.2 1.2 0 0 1 3.8 10.4L3.8 6.2M6.2 9.8L8 11.6L6.2 13.4"/>"#,
+        "tidy" => r#"<path d="M3.2 2.6L6.2 2.6A0.6 0.6 0 0 1 6.8 3.2L6.8 6.2A0.6 0.6 0 0 1 6.2 6.8L3.2 6.8A0.6 0.6 0 0 1 2.6 6.2L2.6 3.2A0.6 0.6 0 0 1 3.2 2.6ZM9.8 2.6L12.8 2.6A0.6 0.6 0 0 1 13.4 3.2L13.4 6.2A0.6 0.6 0 0 1 12.8 6.8L9.8 6.8A0.6 0.6 0 0 1 9.2 6.2L9.2 3.2A0.6 0.6 0 0 1 9.8 2.6ZM9.8 9.2L12.8 9.2A0.6 0.6 0 0 1 13.4 9.8L13.4 12.8A0.6 0.6 0 0 1 12.8 13.4L9.8 13.4A0.6 0.6 0 0 1 9.2 12.8L9.2 9.8A0.6 0.6 0 0 1 9.8 9.2ZM3.2 9.2L6.2 9.2A0.6 0.6 0 0 1 6.8 9.8L6.8 12.8A0.6 0.6 0 0 1 6.2 13.4L3.2 13.4A0.6 0.6 0 0 1 2.6 12.8L2.6 9.8A0.6 0.6 0 0 1 3.2 9.2Z"/>"#,
         "sidebar" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM6.2 2.6L6.2 13.4"/>"#,
         "sidebar-right" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM9.8 2.6L9.8 13.4"/>"#,
         "plus" => r#"<path d="M3.24 8L12.76 8M8 3.24L8 12.76"/>"#,

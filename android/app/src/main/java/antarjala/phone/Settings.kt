@@ -396,7 +396,7 @@ class Settings(private val app: MainActivity) {
                 st.optBoolean("configured") -> st.optString("device_name")
                 isOAuth -> Core.word("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.")
                 mode == "icloud" -> Core.word("Uses your local iCloud+ Drive folder (leave path blank to auto-detect on Mac/Windows).")
-                mode == "sftp" -> Core.word("Syncs over SSH/SFTP using OpenSSH and your SSH key or password (never stored in settings.json).")
+                mode == "sftp" -> Core.word("Syncs over SSH/SFTP using your SSH key or password. Credentials stay private on this device.")
                 mode == "ftp" -> Core.word("Connects directly over explicit FTPS (TLS) or FTP on trusted LANs.")
                 mode == "smb" -> Core.word("Auto-detects mounted SMB shares or connects with smbclient / Windows UNC.")
                 mode == "nfs" -> Core.word("Auto-detects mounted NFS exports or uses the local mount path you enter.")
