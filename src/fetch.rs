@@ -427,29 +427,41 @@ impl Job {
     /// A part has ended. The last to end decides how the file stands.
     fn ended(&self, _ok: bool) {
         let mut i = self.inner.lock().unwrap();
-        i.running = i.running.saturating_sub(1);
-        if i.running > 0 {
+        if i.running > 1 {
+            i.running -= 1;
             return;
         }
+        // Count the final worker until filesystem changes are visible. This keeps
+        // pause/resume and observers from racing cleanup or the last checkpoint.
         let whole = !i.parts.is_empty() && i.parts.iter().all(|p| p.left() == 0);
-        if let Some(why) = i.refused.clone() {
-            i.state = State::Failed(why);
-            drop(i);
+        let refused = i.refused.clone();
+        let trouble = i.trouble.clone();
+        drop(i);
+        let state = if let Some(why) = refused {
             let _ = std::fs::remove_file(part_file(&self.path));
             let _ = std::fs::remove_file(kept_file(&self.path));
+            State::Failed(why)
         } else if whole {
-            drop(i);
-            let _ = std::fs::rename(part_file(&self.path), &self.path);
-            let _ = std::fs::remove_file(kept_file(&self.path));
-            if let Ok(size) = std::fs::metadata(&self.path).map(|m| m.len()) {
-                self.got.store(size, Ordering::SeqCst);
+            match std::fs::rename(part_file(&self.path), &self.path) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(kept_file(&self.path));
+                    if let Ok(size) = std::fs::metadata(&self.path).map(|m| m.len()) {
+                        self.got.store(size, Ordering::SeqCst);
+                    }
+                    State::Done
+                }
+                Err(error) => {
+                    self.keep();
+                    State::Paused(Some(error.to_string()))
+                }
             }
-            self.inner.lock().unwrap().state = State::Done;
         } else {
-            i.state = State::Paused(i.trouble.clone());
-            drop(i);
             self.keep();
-        }
+            State::Paused(trouble)
+        };
+        let mut i = self.inner.lock().unwrap();
+        i.running = 0;
+        i.state = state;
     }
 
     /// Off the list for good: stopped, and what came of it deleted.
@@ -832,6 +844,31 @@ mod tests {
         let s = wait(&job, |s| matches!(s.state, State::Failed(_)));
         assert!(matches!(s.state, State::Failed(_)));
         assert!(!part_file(&path).exists());
+    }
+
+    #[test]
+    fn failed_rename_preserves_the_partial_download_for_retry() {
+        let path = place("blocked-destination");
+        std::fs::create_dir_all(&path).unwrap();
+        let job = Job::new("https://example.org/file", path.clone(), String::new(), false);
+        std::fs::write(part_file(&path), b"abc").unwrap();
+        {
+            let mut inner = job.inner.lock().unwrap();
+            inner.parts = vec![Part { start: 0, end: 2, got: 3 }];
+            inner.ranges = true;
+            inner.running = 1;
+            inner.size = 3;
+            inner.state = State::Going;
+        }
+        job.ended(true);
+        assert!(matches!(job.seen().state, State::Paused(Some(_))));
+        assert!(can_resume(&path));
+        std::fs::remove_dir(&path).unwrap();
+        job.go();
+        let finished = wait(&job, |s| s.state == State::Done);
+        assert_eq!(finished.state, State::Done);
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+        assert!(!kept_file(&path).exists());
     }
 
     #[test]
