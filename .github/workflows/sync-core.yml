@@ -1,0 +1,23 @@
+name: Sync core tests
+on:
+  push:
+    branches: [development/sync-core]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'core/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - '.github/workflows/sync-core.yml'
+permissions:
+  contents: read
+jobs:
+  sync-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test base core
+        run: cargo test -p antarjala-core --locked
+      - name: Test encrypted and network features
+        run: cargo test -p antarjala-core --features sync-network --locked
