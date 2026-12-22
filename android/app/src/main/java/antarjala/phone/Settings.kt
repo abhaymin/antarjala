@@ -592,6 +592,32 @@ class Settings(private val app: MainActivity) {
                         }
                     })
                 },
+                Row(app, R.drawable.tabs, Core.word("Tidy tabs")) {
+                    val tabArr = org.json.JSONArray()
+                    app.tabs.filter { !it.secret && (it.url.startsWith("http://") || it.url.startsWith("https://")) }.forEachIndexed { idx, t ->
+                        tabArr.put(org.json.JSONObject().put("id", idx + 1).put("title", t.title).put("url", t.url))
+                    }
+                    if (tabArr.length() == 0) {
+                        page.say(Core.word("No open web tabs to tidy"))
+                    } else {
+                        page.say(Core.word("Thinking…"))
+                        Thread {
+                            val r = Core.ask("ai_tidy_tabs", "tabs" to tabArr)
+                            app.runOnUiThread {
+                                val sugs = r.optJSONArray("suggestions")
+                                val msg = if (sugs != null) {
+                                    (0 until sugs.length()).joinToString("\n") { i ->
+                                        val s = sugs.getJSONObject(i)
+                                        "• ${s.optString("group")}: ${s.optString("clean_title")}"
+                                    }.ifEmpty { Core.word("No open web tabs to tidy") }
+                                } else {
+                                    r.optString("error")
+                                }
+                                app.lay(Page(app, { Core.word("Tidy tabs") }) { listOf(card(app, listOf(Page.block(app, Core.word("Tidy tabs"), msg)))) })
+                            }
+                        }.start()
+                    }
+                },
             )))
         }
         cards

@@ -496,9 +496,9 @@ User-owned encrypted storage must support Google Drive, OneDrive, iCloud Drive, 
 - [x] Chrome extensions, with the limits above
 - [x] The page as a card, the top band's back / forward / reload, the drawn icon set
 
-- [x] Zero-server E2E encrypted Sync (Folder, Google Drive `appDataFolder`, OneDrive `approot`, iCloud+ Drive, Dropbox, WebDAV, SSH/SFTP, FTP/FTPS, SMB, and NFS; Argon2id + CipherString Type 2, tombstones, open-tab handoff, optional `vault.enc` sync, secrets exclusively in `0o600` `sync.key`)
-- [x] Built-in MCP server (`antarjala --mcp` stdio bridge + live `mcp.sock`, dedicated `"Agent"` tab group + Stop banner, secret firewall)
-- [x] Calm BYOK / local-first AI Assistant (`Ctrl+Shift+A` / `Cmd+Shift+A`, Ollama / Gemini / OpenAI / Anthropic / OpenRouter, `0o600` `ai.key`, untrusted-page framing, Summarize / Ask / Tidy Tabs)
+- [x] Zero-server E2E encrypted Sync (Folder, Google Drive `appDataFolder`, OneDrive `approot`, iCloud+ Drive, Dropbox, WebDAV, SSH/SFTP, FTP/FTPS, SMB, and NFS; Argon2id + CipherString Type 2, tombstones, open-tab handoff, optional `vault.enc` sync, periodic auto-sync interval, secrets exclusively in `0o600` `sync.key`)
+- [x] Built-in MCP server (`antarjala --mcp` stdio bridge + live `mcp.sock` on Unix / authenticated `mcp.port` loopback TCP on Windows, 15 tools including background-first `browser_tab_open`/`navigate`, `browser_name_session`, `browser_snapshot`, `browser_read`, `browser_grep`, `browser_wait`, `browser_act` batch+diff, `browser_run`, `browser_download`, `browser_screenshot`, idle agent tab auto-cleanup, dedicated session tab group + Stop banner, secret firewall)
+- [x] Calm BYOK / local-first AI Assistant (`Ctrl+Shift+A` / `Cmd+Shift+A`, Ollama / Gemini / OpenAI / Anthropic / OpenRouter, `0o600` `ai.key`, `<untrusted_page_content>` framing, Summarize / Multi-turn Ask / Compare tabs / Tidy Tabs)
 - [x] Single-instance URL handoff IPC (Unix socket / Windows authenticated loopback TCP)
 - [x] Per-Space cookie containers (`space_containers`), optional always-visible sidebar URL bar (`show_address_bar`), and address-bar command palette (`>cmd` and exact aliases)
 - [x] Zen-style collapsible sidebar (Expanded 232 px / 56 px Compact Icons-Only Rail / Folded Auto-Hide with 8 px edge pill)

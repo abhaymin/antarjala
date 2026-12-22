@@ -33,8 +33,12 @@ pub struct Tab {
     pub bg: Option<Rgba>,
     /// How far down its page you are, nought to one (the live row fills with it).
     pub read: f32,
-    /// Page loads finished in this tab (the self-test waits on it).
+    /// Page loads finished in this tab (the self-test and MCP settle wait on it).
     pub loads: u32,
+    /// Tab created/claimed by an MCP agent (runs in background without stealing focus).
+    pub agent_owned: bool,
+    /// Set to true if the user selects an agent-owned tab directly.
+    pub human_took_over: bool,
 }
 
 impl Tab {
@@ -55,6 +59,8 @@ impl Tab {
             bg: None,
             read: 0.,
             loads: 0,
+            agent_owned: false,
+            human_took_over: false,
         }
     }
 
@@ -361,11 +367,14 @@ pub struct Browser {
     pub agent_active: Option<crate::mcp::AgentBanner>,
     /// AI Assistant panel state.
     pub ai_busy: bool,
+    pub ai_all_tabs: bool,
     pub ai_answer: String,
     pub ai_error: String,
+    pub ai_history: Vec<antarjala_core::ai::ChatTurn>,
     pub ai_input: Entity<InputState>,
     /// Sync UI status line & cached peer devices.
     pub sync_status_msg: String,
+    pub last_auto_sync: u64,
     pub other_devices: Vec<antarjala_core::sync::OtherDevice>,
     pub dragging: Option<&'static str>,
     /// Where the pages are, as last drawn: a split's lines are dragged against it.
@@ -525,10 +534,13 @@ impl Browser {
             vault_reveal: Default::default(),
             agent_active: None,
             ai_busy: false,
+            ai_all_tabs: false,
             ai_answer: String::new(),
             ai_error: String::new(),
+            ai_history: vec![],
             ai_input,
             sync_status_msg: String::new(),
+            last_auto_sync: store::now(),
             other_devices: antarjala_core::sync::other_devices(),
             dragging: None,
             stage_at: Default::default(),
@@ -559,10 +571,14 @@ impl Browser {
             }
         })
         .detach();
-        // Tabs not looked at for a while give their page back.
+        // Tabs not looked at for a while give their page back; also auto-sync & clean idle agent tabs.
         cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(60)).await;
-            if this.update_in(cx, |b, _, cx| b.sleep_idle(cx)).is_err() {
+            if this.update_in(cx, |b, w, cx| {
+                b.sleep_idle(cx);
+                b.maybe_auto_sync(cx);
+                b.cleanup_idle_agent_tabs(w, cx);
+            }).is_err() {
                 break;
             }
         })
@@ -825,6 +841,9 @@ impl Browser {
         s.active = id;
         if let Some(t) = self.tab_mut(id) {
             t.used = store::now();
+            if t.agent_owned {
+                t.human_took_over = true;
+            }
         }
         if self.tab(id).map_or(false, |t| t.url == SETTINGS_URL) {
             self.ensure_settings_inputs(window, cx);
@@ -915,6 +934,63 @@ impl Browser {
             }
         }
         self.select(id, window, cx);
+    }
+
+    /// Loads `url` in `id` without changing the active foreground tab or stealing focus.
+    /// Used by MCP agents so the user keeps browsing uninterrupted while agents work.
+    pub fn load_background(&mut self, id: u64, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if own_page(url) || self.tab(id).map_or(false, |t| own_page(&t.url)) {
+            return;
+        }
+        if let Some(t) = self.tab_mut(id) {
+            t.url = url.to_string();
+        }
+        match self.tab(id).and_then(|t| t.handle.clone()) {
+            Some(h) => web::open(self, &h, url),
+            None => {
+                if let Some(v) = self.ensure_view(id, window, cx) {
+                    let is_active = id == self.active();
+                    if !is_active {
+                        let bounds = wry::Rect {
+                            position: wry::dpi::LogicalPosition::new(0.0_f64, 0.0_f64).into(),
+                            size: wry::dpi::LogicalSize::new(1280.0_f64, 800.0_f64).into(),
+                        };
+                        v.update(cx, |w, _| {
+                            let _ = w.set_bounds(bounds);
+                            w.hide();
+                        });
+                    }
+                }
+            }
+        }
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    pub fn inspect_agent_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pick = self
+            .tabs_all()
+            .filter(|t| t.agent_owned && !t.private)
+            .max_by_key(|t| (t.used, t.id))
+            .map(|t| t.id);
+        if let Some(id) = pick {
+            self.select(id, window, cx);
+        }
+    }
+
+    pub fn mcp_config_snippet() -> String {
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "antarjala".into());
+        serde_json::to_string_pretty(&serde_json::json!({
+            "mcpServers": {
+                "antarjala": {
+                    "command": exe,
+                    "args": ["--mcp"]
+                }
+            }
+        }))
+        .unwrap_or_default()
     }
 
     pub fn new_tab_and_field(&mut self, private: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1922,19 +1998,169 @@ impl Browser {
         });
     }
 
+    fn collect_open_pages(
+        &mut self,
+        tab_ids: Vec<u64>,
+        cx: &Context<Self>,
+        done: impl FnOnce(Vec<antarjala_core::ai::PageContext>) + 'static,
+    ) {
+        if tab_ids.is_empty() {
+            done(vec![]);
+            return;
+        }
+        let acc = std::rc::Rc::new(std::cell::RefCell::new((tab_ids.len(), Vec::new(), Some(Box::new(done) as Box<dyn FnOnce(Vec<antarjala_core::ai::PageContext>)>))));
+        for tid in tab_ids {
+            let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
+            let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+            let acc_c = acc.clone();
+            web::eval_json(
+                self,
+                tid,
+                "window.__searchAgentText ? window.__searchAgentText() : JSON.stringify({title:document.title,url:location.href,text:(document.body&&document.body.innerText||'').slice(0,24000)})",
+                cx,
+                move |res| {
+                    let mut st = acc_c.borrow_mut();
+                    if let Ok(raw) = res {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                            let text = v["text"].as_str().unwrap_or("").to_string();
+                            if !text.trim().is_empty() {
+                                st.1.push(antarjala_core::ai::PageContext {
+                                    title: v["title"].as_str().unwrap_or(&fallback_title).into(),
+                                    url: v["url"].as_str().unwrap_or(&fallback_url).into(),
+                                    text,
+                                });
+                            }
+                        }
+                    }
+                    st.0 = st.0.saturating_sub(1);
+                    if st.0 == 0 {
+                        let pages = std::mem::take(&mut st.1);
+                        if let Some(cb) = st.2.take() {
+                            drop(st);
+                            cb(pages);
+                        }
+                    }
+                },
+            );
+        }
+    }
+
+    pub fn maybe_auto_sync(&mut self, cx: &mut Context<Self>) {
+        if std::env::var_os("SEARCH_TEST").is_some() {
+            return;
+        }
+        let mins = self.settings.sync_interval_minutes;
+        if mins == 0 || self.settings.sync_mode == "off" {
+            return;
+        }
+        if !antarjala_core::sync::status().configured {
+            return;
+        }
+        let now = store::now();
+        if now.saturating_sub(self.last_auto_sync) < u64::from(mins) * 60 {
+            return;
+        }
+        self.last_auto_sync = now;
+        let tabs: Vec<antarjala_core::sync::SyncTab> = self
+            .spaces
+            .iter()
+            .flat_map(|s| s.tabs.iter())
+            .filter(|t| !t.private && (t.url.starts_with("http://") || t.url.starts_with("https://")))
+            .map(|t| antarjala_core::sync::SyncTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned })
+            .collect();
+        std::thread::spawn(move || {
+            if let Ok(rep) = antarjala_core::sync::sync_now(tabs) {
+                crate::ipc::post_ui(move |b, _, cx| {
+                    b.bookmarks = store::load("bookmarks.json");
+                    b.hidden = store::load("hidden.json");
+                    b.other_devices = antarjala_core::sync::other_devices();
+                    b.sync_status_msg = fill("Synced ({p} devices, {b} bookmarks)", &[("p", &rep.peers_seen.to_string()), ("b", &rep.bookmarks_merged.to_string())]);
+                    cx.notify();
+                });
+            }
+        });
+        let _ = cx;
+    }
+
+    pub fn cleanup_idle_agent_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::env::var_os("SEARCH_TEST").is_some() {
+            return;
+        }
+        let last = crate::mcp::last_agent_activity();
+        if last == 0 || store::now().saturating_sub(last) < 1800 {
+            return;
+        }
+        let stale: Vec<u64> = self
+            .tabs_all()
+            .filter(|t| t.agent_owned && !t.human_took_over && !t.pinned)
+            .map(|t| t.id)
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        for id in stale {
+            self.close(id, window, cx);
+        }
+        if !self.tabs_all().any(|t| t.agent_owned && !t.private) {
+            self.agent_active = None;
+        }
+        cx.notify();
+    }
+
+    pub fn ai_clear_chat(&mut self, cx: &mut Context<Self>) {
+        self.ai_history.clear();
+        self.ai_answer.clear();
+        self.ai_error.clear();
+        cx.notify();
+    }
+
     pub fn ai_ask(&mut self, cx: &mut Context<Self>) {
         let q = self.ai_input.read(cx).value().trim().to_string();
         if q.is_empty() {
             return;
         }
-        let tid = self.active();
         let settings = self.settings.clone();
-        let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
-        let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+        let history = self.ai_history.clone();
         self.ai_busy = true;
         self.ai_error.clear();
         self.ai_answer.clear();
         cx.notify();
+        if self.ai_all_tabs {
+            let ids: Vec<u64> = self
+                .cur()
+                .tabs
+                .iter()
+                .filter(|t| !t.private && t.view.is_some() && (t.url.starts_with("http://") || t.url.starts_with("https://")))
+                .take(6)
+                .map(|t| t.id)
+                .collect();
+            self.collect_open_pages(ids, cx, move |pages| {
+                std::thread::spawn(move || {
+                    let ans = antarjala_core::ai::ask_chat(&settings, &q, &history, &pages);
+                    crate::ipc::post_ui(move |b, w, cx| {
+                        b.ai_busy = false;
+                        match ans {
+                            Ok(t) => {
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: q });
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone() });
+                                if b.ai_history.len() > 12 {
+                                    let drain = b.ai_history.len() - 12;
+                                    b.ai_history.drain(..drain);
+                                }
+                                b.ai_answer = t;
+                                b.ai_input.update(cx, |s, cx| s.set_value("", w, cx));
+                            }
+                            Err(e) => b.ai_error = e,
+                        }
+                        cx.notify();
+                    });
+                });
+            });
+            return;
+        }
+        let tid = self.active();
+        let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
+        let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
         web::eval_json(self, tid, "window.__searchAgentText ? window.__searchAgentText() : JSON.stringify({title:document.title,url:location.href,text:(document.body&&document.body.innerText||'').slice(0,24000)})", cx, move |res| {
             std::thread::spawn(move || {
                 let raw = res.unwrap_or_default();
@@ -1945,7 +2171,49 @@ impl Browser {
                     text: v["text"].as_str().unwrap_or("").into(),
                 };
                 let pages = if page.text.trim().is_empty() { vec![] } else { vec![page] };
-                let ans = antarjala_core::ai::ask(&settings, &q, &pages);
+                let ans = antarjala_core::ai::ask_chat(&settings, &q, &history, &pages);
+                crate::ipc::post_ui(move |b, w, cx| {
+                    b.ai_busy = false;
+                    match ans {
+                        Ok(t) => {
+                            b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: q });
+                            b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone() });
+                            if b.ai_history.len() > 12 {
+                                let drain = b.ai_history.len() - 12;
+                                b.ai_history.drain(..drain);
+                            }
+                            b.ai_answer = t;
+                            b.ai_input.update(cx, |s, cx| s.set_value("", w, cx));
+                        }
+                        Err(e) => b.ai_error = e,
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
+    pub fn ai_compare_tabs(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self
+            .cur()
+            .tabs
+            .iter()
+            .filter(|t| !t.private && t.view.is_some() && (t.url.starts_with("http://") || t.url.starts_with("https://")))
+            .take(6)
+            .map(|t| t.id)
+            .collect();
+        if ids.len() < 2 {
+            self.note("Open at least two web tabs to compare", cx);
+            return;
+        }
+        let settings = self.settings.clone();
+        self.ai_busy = true;
+        self.ai_error.clear();
+        self.ai_answer.clear();
+        cx.notify();
+        self.collect_open_pages(ids, cx, move |pages| {
+            std::thread::spawn(move || {
+                let ans = antarjala_core::ai::compare_tabs(&settings, &pages);
                 crate::ipc::post_ui(move |b, _, cx| {
                     b.ai_busy = false;
                     match ans {

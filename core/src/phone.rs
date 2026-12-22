@@ -220,6 +220,19 @@ fn answer(request: &str) -> Result<Value, String> {
         }
         "ai_ask" => {
             let question = arg("question")?;
+            let history: Vec<ai::ChatTurn> = r["history"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| {
+                            Some(ai::ChatTurn {
+                                role: t["role"].as_str()?.into(),
+                                content: t["content"].as_str()?.into(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             let pages: Vec<ai::PageContext> = r["pages"]
                 .as_array()
                 .map(|arr| {
@@ -232,7 +245,22 @@ fn answer(request: &str) -> Result<Value, String> {
                         .collect()
                 })
                 .unwrap_or_default();
-            json!({ "answer": ai::ask(&settings(), question, &pages)? })
+            json!({ "answer": ai::ask_chat(&settings(), question, &history, &pages)? })
+        }
+        "ai_compare" => {
+            let pages: Vec<ai::PageContext> = r["pages"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .map(|p| ai::PageContext {
+                            title: p["title"].as_str().unwrap_or("").into(),
+                            url: p["url"].as_str().unwrap_or("").into(),
+                            text: p["text"].as_str().unwrap_or("").into(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({ "answer": ai::compare_tabs(&settings(), &pages)? })
         }
         "ai_tidy_tabs" => {
             let tabs: Vec<(u64, String, String)> = r["tabs"]

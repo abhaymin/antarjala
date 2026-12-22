@@ -229,8 +229,17 @@ impl Browser {
                         .items_center()
                         .gap(px(8.))
                         .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(ag.client.clone()))
+                        .when(!ag.session.is_empty(), |d| {
+                            d.child(div().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.ink).child(ag.session.clone()))
+                        })
+                        .when(ag.bg_tabs > 0, |d| {
+                            d.child(div().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.muted).child(fill("{n} bg", &[("n", &ag.bg_tabs.to_string())])))
+                        })
                         .child(div().text_size(px(12.)).text_color(p.muted).truncate().child(ag.last_action.clone())),
                 )
+                .when(ag.bg_tabs > 0, |d| {
+                    d.child(button("agent-inspect", "Inspect", p, cx, |b, w, cx| b.inspect_agent_tab(w, cx)))
+                })
                 .child(button("agent-stop", "Stop", p, cx, |b, _, cx| b.stop_agent(cx)))
                 .into_any_element(),
         )
@@ -2243,7 +2252,22 @@ impl Browser {
                 .flex_wrap()
                 .gap(px(6.))
                 .child(icon_button("ai-sum", "sparkles", "Summarize page", p, cx, |b, _, cx| b.ai_summarize(cx)))
+                .child(icon_button("ai-cmp", "tabs", "Compare tabs", p, cx, |b, _, cx| b.ai_compare_tabs(cx)))
                 .child(icon_button("ai-tidy", "tabs", "Tidy tabs", p, cx, |b, _, cx| b.ai_tidy_tabs(cx)))
+                .child(icon_button(
+                    "ai-scope",
+                    "globe",
+                    if self.ai_all_tabs { "All open tabs" } else { "This tab" },
+                    p,
+                    cx,
+                    |b, _, cx| {
+                        b.ai_all_tabs = !b.ai_all_tabs;
+                        cx.notify();
+                    },
+                ))
+                .when(!self.ai_history.is_empty(), |d| {
+                    d.child(icon_button("ai-clear", "trash", "Clear chat", p, cx, |b, _, cx| b.ai_clear_chat(cx)))
+                })
                 .into_any_element(),
         );
         rows.push(
@@ -3434,6 +3458,17 @@ impl Browser {
             if s.sync_mode == "ftp" {
                 add("sync", "Encrypted sync", "Require FTPS (TLS)", "Encrypt FTP control and data connections with TLS", false, toggle("set-sync-ftps", s.sync_ftp_tls, p, cx, |b, _, _| b.settings.sync_ftp_tls = !b.settings.sync_ftp_tls));
             }
+            let sync_ints = [("0", "Manual"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "60 min")].map(|(a, b)| (a.to_string(), b.to_string()));
+            add(
+                "sync",
+                "Encrypted sync",
+                "Auto-sync interval",
+                "Automatically sync encrypted snapshots in the background",
+                false,
+                choices("sync-interval", &sync_ints, &s.sync_interval_minutes.to_string(), p, cx, |b, v| {
+                    b.settings.sync_interval_minutes = v.parse().unwrap_or(15);
+                }),
+            );
             add("sync", "Encrypted sync", "Include encrypted vault", "Sync vault.enc alongside bookmarks. It stays encrypted with your master password", false, toggle("set-sync-vault", s.sync_include_vault, p, cx, |b, _, _| b.settings.sync_include_vault = !b.settings.sync_include_vault));
             if !self.other_devices.is_empty() {
                 let mut dev_box = div().flex().flex_col().gap(px(6.));
@@ -3514,6 +3549,18 @@ impl Browser {
             }
         }));
         add("ai", "Agent / MCP", "Allow page clicks and typing", "Password fields, private tabs, and Settings are always blocked", false, toggle("set-mcp-act", s.mcp_allow_interact, p, cx, |b, _, _| b.settings.mcp_allow_interact = !b.settings.mcp_allow_interact));
+        add(
+            "ai",
+            "Agent / MCP",
+            "Client config",
+            "Paste into Claude Code, Cursor, or Antigravity to connect via `antarjala --mcp`",
+            false,
+            icon_button("mcp-copy", "check", "Copy MCP config", p, cx, |b, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(Browser::mcp_config_snippet()));
+                b.note("MCP config copied", cx);
+            })
+            .into_any_element(),
+        );
 
         // Extensions
         add("extensions", "Get extensions", "Chrome Web Store", "Choose an extension there, then Add to {app} at the top of its page", false, button("open-store", "Open the store", p, cx, |b, w, cx| {

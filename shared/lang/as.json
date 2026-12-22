@@ -598,5 +598,20 @@
   "{provider} couldn't answer: {reason}": "{provider} couldn't answer: {reason}",
   "The AI sent an empty answer. Try again.": "The AI sent an empty answer. Try again.",
   "The AI's suggested groups couldn't be read. Try again.": "The AI's suggested groups couldn't be read. Try again.",
-  "This page has no text to read yet. Wait for it to load, then try again.": "This page has no text to read yet. Wait for it to load, then try again."
+  "This page has no text to read yet. Wait for it to load, then try again.": "This page has no text to read yet. Wait for it to load, then try again.",
+  "Inspect": "Inspect",
+  "{n} bg": "{n} bg",
+  "Compare tabs": "Compare tabs",
+  "All open tabs": "All open tabs",
+  "This tab": "This tab",
+  "Copy MCP config": "Copy MCP config",
+  "MCP config copied": "MCP config copied",
+  "Open at least two web tabs to compare": "Open at least two web tabs to compare",
+  "Client config": "Client config",
+  "Paste into Claude Code, Cursor, or Antigravity to connect via `antarjala --mcp`": "Paste into Claude Code, Cursor, or Antigravity to connect via `antarjala --mcp`",
+  "Clear chat": "Clear chat",
+  "Auto-sync interval": "Auto-sync interval",
+  "Automatically sync encrypted snapshots in the background": "Automatically sync encrypted snapshots in the background",
+  "Manual": "Manual",
+  "Ask AI": "Ask AI"
 }
