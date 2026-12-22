@@ -71,3 +71,25 @@ private-data and sensitive URL exclusions separately.
 Verification to run: `cargo test -p antarjala-core --features sync-crypto --locked`
 from Antarjāla and `v test sync_provider_test.v` from Jñānadvāra.
 Tests were authored but not executed in the development environment.
+### Stage 2 native network prototype
+
+The optional `sync-network` Rust feature adds provider-specific authorization
+URLs and code exchange/refresh over HTTPS for Google Drive, personal OneDrive,
+and Dropbox. It restricts desktop callbacks to explicit loopback origins, binds
+state and redirect path, and expires pending attempts after ten minutes. The
+caller must bind a loopback listener and use an external system browser; neither
+is wired yet. Provider registrations are required; for Dropbox select App Folder
+access, for Google register a desktop client, and for OneDrive register a public
+client supporting personal accounts. Never supply a confidential web-client secret.
+Tokens are in-memory only; account identity binding, OS keyring, revocation,
+cancellation, retry policy, logging audit, and secret-memory handling remain open.
+
+Dropbox implements bounded listing, immutable random-name upload and authenticated
+download of sealed bookmark manifests. No other cloud file-transfer adapter yet.
+Dropbox app registration and granted scopes must be independently verified; no
+live tests, automated reconciliation, data migration, or connected UI. HTTP redirects
+are not followed; TLS uses the platform verifier and ring. Network calls block
+and must never run on the UI thread. Unknown upload outcomes can leave orphaned
+encrypted objects; do not automatically delete or overwrite any remote object.
+Tests: `cargo test -p antarjala-core --features sync-network --locked`.
+Source tests authored; not yet compiled or run.

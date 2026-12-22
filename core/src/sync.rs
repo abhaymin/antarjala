@@ -139,6 +139,8 @@ impl Provider {
 pub mod sealed;
 #[cfg(feature = "sync-crypto")]
 pub mod oauth;
+#[cfg(feature = "sync-network")]
+pub mod cloud;
 
 #[cfg(test)]
 mod tests {

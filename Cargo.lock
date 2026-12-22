@@ -330,9 +330,12 @@ dependencies = [
  "jni 0.21.1",
  "regex",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "sys-locale",
+ "ureq",
+ "url",
 ]
 
 [[package]]

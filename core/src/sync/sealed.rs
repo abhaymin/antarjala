@@ -7,7 +7,7 @@ use std::{fs::{self, File, OpenOptions}, io::{Read, Write}, path::{Path, PathBuf
 const MAGIC: &[u8; 8] = b"ASYN0001";
 const HEADER: usize = 8 + 32 + 12;
 const TAG_LEN: usize = 16;
-const MAX_BLOB: usize = MAX_BYTES + HEADER + TAG_LEN;
+pub(crate) const MAX_BLOB: usize = MAX_BYTES + HEADER + TAG_LEN;
 
 pub struct SealedBlob(Vec<u8>);
 
