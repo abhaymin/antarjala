@@ -328,14 +328,17 @@ version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "jni 0.21.1",
+ "keyring",
  "regex",
  "ring",
+ "roxmltree 0.21.2",
  "rustls",
  "serde",
  "serde_json",
  "sys-locale",
  "ureq",
  "url",
+ "zeroize",
 ]
 
 [[package]]

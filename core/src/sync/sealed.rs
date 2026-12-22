@@ -68,6 +68,27 @@ impl LocalFolder {
         Ok(Self(root))
     }
 
+    /// List complete candidate names only. Partial writes are deliberately ignored.
+    pub fn list(&self) -> Result<Vec<String>, SyncError> {
+        let mut ids = Vec::new();
+        let mut scanned = 0usize;
+        for entry in fs::read_dir(&self.0).map_err(|_| SyncError::Io)? {
+            scanned += 1;
+            if scanned > 20_000 { return Err(SyncError::Limit); }
+            let entry = entry.map_err(|_| SyncError::Io)?;
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".sync")) else { continue; };
+            if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+                continue;
+            }
+            if !entry.file_type().map_err(|_| SyncError::Io)?.is_file() { return Err(SyncError::Invalid); }
+            ids.push(id.to_owned());
+            if ids.len() > 10_000 { return Err(SyncError::Limit); }
+        }
+        ids.sort_unstable();
+        Ok(ids)
+    }
+
     pub fn publish(&self, blob: &SealedBlob) -> Result<String, SyncError> {
         let mut random = [0u8; 32];
         SystemRandom::new().fill(&mut random).map_err(|_| SyncError::Crypto)?;

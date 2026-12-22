@@ -20,4 +20,6 @@ jobs:
       - name: Test base core
         run: cargo test -p antarjala-core --locked
       - name: Test encrypted and network features
-        run: cargo test -p antarjala-core --features sync-network --locked
+        run: cargo test -p antarjala-core --features sync-network,sync-ffi --locked
+      - name: Build native sync ABI
+        run: cargo rustc -p antarjala-core --features sync-ffi --lib --crate-type cdylib --locked

@@ -1,4 +1,4 @@
-//! Experimental, blocking native OAuth and encrypted Dropbox API operations.
+//! Experimental, blocking native OAuth and encrypted cloud API operations.
 //! Run on a worker, never the UI thread. No credential persistence or callback listener.
 use super::{oauth::AuthorizationAttempt, sealed::{SealedBlob, MAX_BLOB}, Manifest, Provider, SyncError};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -34,6 +34,7 @@ fn endpoints(provider: Provider) -> Result<(&'static str, &'static str, &'static
 fn agent() -> Agent {
     Agent::config_builder()
         .https_only(true)
+        .allow_non_standard_methods(true)
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(60)))
@@ -48,7 +49,7 @@ fn check_status(status: u16) -> Result<(), CloudError> {
     match status {
         200..=299 => Ok(()),
         401 | 403 => Err(CloudError::Authentication),
-        409 => Err(CloudError::Conflict),
+        409 | 412 => Err(CloudError::Conflict),
         429 => Err(CloudError::RateLimited),
         _ => Err(CloudError::Remote),
     }
@@ -332,3 +333,274 @@ mod tests {
         assert_eq!(check_status(429), Err(CloudError::RateLimited));
     }
 }
+
+// Google Drive and OneDrive store provider-specific object identifiers separately
+// from random encrypted-object names. No update/delete API is exposed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudObject {
+    pub id: String,
+    pub name: String,
+}
+
+fn object_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 512 &&
+        id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_!.".contains(&b))
+        && id != "." && id != ".."
+}
+
+fn object_name(name: &str) -> bool {
+    name.strip_suffix(".sync").is_some_and(|id| dropbox_path(id).is_ok())
+}
+
+fn random_name() -> Result<String, CloudError> {
+    let mut random = [0u8; 32];
+    SystemRandom::new().fill(&mut random).map_err(|_| SyncError::Crypto)?;
+    let id: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("{id}.sync"))
+}
+
+fn file_metadata(v: &Value) -> Result<CloudObject, CloudError> {
+    let id = v["id"].as_str().filter(|s| object_id(s)).ok_or(CloudError::Payload)?;
+    let name = v["name"].as_str().filter(|s| object_name(s)).ok_or(CloudError::Payload)?;
+    Ok(CloudObject { id: id.to_owned(), name: name.to_owned() })
+}
+
+fn response_json(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, CloudError> {
+    check_status(response.status().as_u16())?;
+    let bytes = response.body_mut().with_config().limit(2 * 1024 * 1024)
+        .read_to_vec().map_err(|_| CloudError::Payload)?;
+    serde_json::from_slice(&bytes).map_err(|_| CloudError::Payload)
+}
+
+fn read_sealed(mut response: ureq::http::Response<ureq::Body>, master: &[u8; 32]) -> Result<Manifest, CloudError> {
+    check_status(response.status().as_u16())?;
+    let bytes = response.body_mut().with_config().limit(MAX_BLOB as u64)
+        .read_to_vec().map_err(|_| CloudError::Payload)?;
+    Ok(SealedBlob::open(&bytes, master)?)
+}
+
+fn checked_https(raw: &str) -> Result<Url, CloudError> {
+    if raw.len() > 16384 { return Err(CloudError::Payload); }
+    let url = Url::parse(raw).map_err(|_| CloudError::Payload)?;
+    if url.scheme() != "https" || url.port_or_known_default() != Some(443)
+        || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return Err(CloudError::Payload);
+    }
+    Ok(url)
+}
+
+fn graph_page(raw: &str) -> Result<Url, CloudError> {
+    let url = checked_https(raw)?;
+    if url.host_str() != Some("graph.microsoft.com") || !url.path().starts_with("/v1.0/") {
+        return Err(CloudError::Payload);
+    }
+    Ok(url)
+}
+
+fn one_drive_transfer(raw: &str, upload: bool) -> Result<Url, CloudError> {
+    let url = checked_https(raw)?;
+    let host = url.host_str().ok_or(CloudError::Payload)?;
+    // Only the documented consumer transfer domains; unknown hosts fail closed.
+    let suffix = if upload { ".up.1drv.com" } else { ".files.1drv.com" };
+    if !host.ends_with(suffix) { return Err(CloudError::Payload); }
+    Ok(url)
+}
+
+pub struct GoogleDrive<'a> { tokens: &'a TokenSet }
+
+impl<'a> GoogleDrive<'a> {
+    pub fn new(tokens: &'a TokenSet) -> Result<Self, CloudError> {
+        tokens.authorization(Provider::GoogleDrive)?;
+        Ok(Self { tokens })
+    }
+    fn auth(&self) -> Result<String, CloudError> { self.tokens.authorization(Provider::GoogleDrive) }
+
+    pub fn list(&self) -> Result<Vec<CloudObject>, CloudError> {
+        let mut objects = std::collections::BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..64 {
+            let mut url = Url::parse("https://www.googleapis.com/drive/v3/files").map_err(|_| CloudError::Invalid)?;
+            {
+                let mut q = url.query_pairs_mut();
+                q.append_pair("spaces", "appDataFolder").append_pair("pageSize", "200")
+                    .append_pair("fields", "nextPageToken,files(id,name,size)")
+                    .append_pair("q", "trashed = false");
+                if let Some(c) = &cursor { q.append_pair("pageToken", c); }
+            }
+            let page = response_json(agent().get(url.as_str()).header("Authorization", self.auth()?.as_str())
+                .call().map_err(|_| CloudError::Network)?)?;
+            for item in page["files"].as_array().ok_or(CloudError::Payload)? {
+                if !item["name"].as_str().is_some_and(object_name) { continue; }
+                let object = file_metadata(item)?;
+                if let Some(old) = objects.insert(object.id.clone(), object.clone()) {
+                    if old != object { return Err(CloudError::Payload); }
+                }
+            }
+            if objects.len() > 10_000 { return Err(CloudError::Payload); }
+            match page.get("nextPageToken") {
+                None => return Ok(objects.into_values().collect()),
+                Some(v) => {
+                    let next = v.as_str().filter(|s| bounded_text(s, 16384)).ok_or(CloudError::Payload)?;
+                    if !seen.insert(next.to_owned()) { return Err(CloudError::Payload); }
+                    cursor = Some(next.to_owned());
+                }
+            }
+        }
+        Err(CloudError::Payload)
+    }
+
+    pub fn publish(&self, blob: &SealedBlob) -> Result<CloudObject, CloudError> {
+        let name = random_name()?;
+        let metadata = json!({"name":name, "parents":["appDataFolder"],
+            "mimeType":"application/octet-stream"});
+        let response = agent().post("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size")
+            .header("Authorization", self.auth()?.as_str())
+            .header("Content-Type", "application/json")
+            .header("X-Upload-Content-Type", "application/octet-stream")
+            .header("X-Upload-Content-Length", blob.as_bytes().len().to_string().as_str())
+            .send(metadata.to_string().as_bytes()).map_err(|_| CloudError::Network)?;
+        check_status(response.status().as_u16())?;
+        let raw = response.headers().get("location").and_then(|v| v.to_str().ok()).ok_or(CloudError::Payload)?;
+        let url = checked_https(raw)?;
+        if url.host_str() != Some("www.googleapis.com") || url.path() != "/upload/drive/v3/files" {
+            return Err(CloudError::Payload);
+        }
+        let len = blob.as_bytes().len();
+        let response = agent().put(url.as_str())
+            .header("Authorization", self.auth()?.as_str())
+            .header("Content-Type", "application/octet-stream")
+            .header("Content-Range", format!("bytes 0-{}/{len}", len - 1).as_str())
+            .send(blob.as_bytes()).map_err(|_| CloudError::Network)?;
+        if !matches!(response.status().as_u16(), 200 | 201) {
+            check_status(response.status().as_u16())?;
+            return Err(CloudError::Remote);
+        }
+        let metadata = response_json(response)?;
+        let object = file_metadata(&metadata)?;
+        if object.name != name || metadata["size"].as_str().and_then(|s| s.parse::<usize>().ok()) != Some(len) {
+            return Err(CloudError::Payload);
+        }
+        Ok(object)
+    }
+
+    pub fn read(&self, id: &str, master: &[u8; 32]) -> Result<Manifest, CloudError> {
+        if !object_id(id) { return Err(CloudError::Invalid); }
+        let url = format!("https://www.googleapis.com/drive/v3/files/{id}?alt=media");
+        let response = agent().get(url.as_str()).header("Authorization", self.auth()?.as_str())
+            .call().map_err(|_| CloudError::Network)?;
+        read_sealed(response, master)
+    }
+}
+
+pub struct OneDrive<'a> { tokens: &'a TokenSet }
+
+impl<'a> OneDrive<'a> {
+    pub fn new(tokens: &'a TokenSet) -> Result<Self, CloudError> {
+        tokens.authorization(Provider::OneDrive)?;
+        Ok(Self { tokens })
+    }
+    fn auth(&self) -> Result<String, CloudError> { self.tokens.authorization(Provider::OneDrive) }
+    fn root(&self) -> Result<String, CloudError> {
+        let item = response_json(agent().get("https://graph.microsoft.com/v1.0/me/drive/special/approot")
+            .header("Authorization", self.auth()?.as_str()).call().map_err(|_| CloudError::Network)?)?;
+        let id = item["id"].as_str().filter(|s| object_id(s)).ok_or(CloudError::Payload)?;
+        Ok(id.to_owned())
+    }
+
+    pub fn list(&self) -> Result<Vec<CloudObject>, CloudError> {
+        let root = self.root()?;
+        let mut url = graph_page(&format!("https://graph.microsoft.com/v1.0/me/drive/items/{root}/children?$select=id,name,file,size&$top=200"))?;
+        let expected_path = url.path().to_owned();
+        let mut objects = std::collections::BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..64 {
+            if !seen.insert(url.as_str().to_owned()) { return Err(CloudError::Payload); }
+            let page = response_json(agent().get(url.as_str()).header("Authorization", self.auth()?.as_str())
+                .call().map_err(|_| CloudError::Network)?)?;
+            for item in page["value"].as_array().ok_or(CloudError::Payload)? {
+                if !item["file"].is_object() || !item["name"].as_str().is_some_and(object_name) { continue; }
+                let object = file_metadata(item)?;
+                if let Some(old) = objects.insert(object.id.clone(), object.clone()) {
+                    if old != object { return Err(CloudError::Payload); }
+                }
+            }
+            if objects.len() > 10_000 { return Err(CloudError::Payload); }
+            match page.get("@odata.nextLink") {
+                None => return Ok(objects.into_values().collect()),
+                Some(v) => {
+                    url = graph_page(v.as_str().ok_or(CloudError::Payload)?)?;
+                    if url.path() != expected_path { return Err(CloudError::Payload); }
+                }
+            }
+        }
+        Err(CloudError::Payload)
+    }
+
+    pub fn publish(&self, blob: &SealedBlob) -> Result<CloudObject, CloudError> {
+        let name = random_name()?;
+        let root = self.root()?;
+        let url = format!("https://graph.microsoft.com/v1.0/me/drive/items/{root}:/{name}:/createUploadSession");
+        let body = json!({"item":{"@microsoft.graph.conflictBehavior":"fail","name":name}});
+        let session = response_json(agent().post(url.as_str()).header("Authorization", self.auth()?.as_str())
+            .header("Content-Type", "application/json").send(body.to_string().as_bytes())
+            .map_err(|_| CloudError::Network)?)?;
+        let transfer = one_drive_transfer(session["uploadUrl"].as_str().ok_or(CloudError::Payload)?, true)?;
+        let len = blob.as_bytes().len();
+        // Single final range, bounded by the envelope size, with no bearer header.
+        let response = agent().put(transfer.as_str())
+            .header("Content-Type", "application/octet-stream")
+            .header("Content-Range", format!("bytes 0-{}/{len}", len - 1).as_str())
+            .send(blob.as_bytes()).map_err(|_| CloudError::Network)?;
+        if !matches!(response.status().as_u16(), 200 | 201) {
+            check_status(response.status().as_u16())?;
+            return Err(CloudError::Remote);
+        }
+        let metadata = response_json(response)?;
+        let object = file_metadata(&metadata)?;
+        if object.name != name || metadata["size"].as_u64() != Some(len as u64) {
+            return Err(CloudError::Payload);
+        }
+        Ok(object)
+    }
+
+    pub fn read(&self, id: &str, master: &[u8; 32]) -> Result<Manifest, CloudError> {
+        if !object_id(id) { return Err(CloudError::Invalid); }
+        let url = format!("https://graph.microsoft.com/v1.0/me/drive/items/{id}/content");
+        let response = agent().get(url.as_str()).header("Authorization", self.auth()?.as_str())
+            .call().map_err(|_| CloudError::Network)?;
+        if response.status().as_u16() != 302 { return read_sealed(response, master); }
+        let location = response.headers().get("location").and_then(|v| v.to_str().ok()).ok_or(CloudError::Payload)?;
+        let transfer = one_drive_transfer(location, false)?;
+        // Never reuse the Graph bearer on a preauthenticated download URL.
+        let data = agent().get(transfer.as_str()).call().map_err(|_| CloudError::Network)?;
+        read_sealed(data, master)
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    #[test]
+    fn rejects_unsafe_remote_ids_and_urls() {
+        assert!(object_id("ABC!123_abc"));
+        for id in ["", "..", "x/y", "x?y", "x%2f", "x\\y"] { assert!(!object_id(id)); }
+        for url in ["http://a.files.1drv.com/x", "https://a.files.1drv.com.evil.test/x",
+            "https://x@a.files.1drv.com/x", "https://a.files.1drv.com:8443/x",
+            "https://127.0.0.1/x"] {
+            assert!(one_drive_transfer(url, false).is_err());
+        }
+        assert!(one_drive_transfer("https://a.files.1drv.com/x", false).is_ok());
+        assert!(one_drive_transfer("https://a.up.1drv.com/x", true).is_ok());
+        assert!(graph_page("https://evil.test/v1.0/me").is_err());
+    }
+    #[test]
+    fn metadata_requires_opaque_name() {
+        let name = format!("{}.sync", "a".repeat(64));
+        assert!(file_metadata(&json!({"id":"abc!1","name":name})).is_ok());
+        assert!(file_metadata(&json!({"id":"abc!1","name":"unrelated.txt"})).is_err());
+    }
+}
+
+/// HTTPS-only WebDAV adapter.
+pub mod webdav;

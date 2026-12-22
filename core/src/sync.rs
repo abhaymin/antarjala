@@ -138,6 +138,12 @@ impl Provider {
 #[cfg(feature = "sync-crypto")]
 pub mod sealed;
 #[cfg(feature = "sync-crypto")]
+pub mod engine;
+#[cfg(feature = "sync-keyring")]
+pub mod keyvault;
+#[cfg(feature = "sync-ffi")]
+pub mod native;
+#[cfg(feature = "sync-crypto")]
 pub mod oauth;
 #[cfg(feature = "sync-network")]
 pub mod cloud;

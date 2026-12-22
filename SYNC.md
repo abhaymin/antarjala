@@ -93,3 +93,31 @@ and must never run on the UI thread. Unknown upload outcomes can leave orphaned
 encrypted objects; do not automatically delete or overwrite any remote object.
 Tests: `cargo test -p antarjala-core --features sync-network --locked`.
 Source tests authored; not yet compiled or run.
+### Cloud transfer and reconciliation increment
+
+The `sync-network` prototype now includes Google Drive appDataFolder listing,
+resumable creation and authenticated download; personal OneDrive app-root listing,
+conflict-failing upload sessions and authenticated download; and the existing
+Dropbox adapter. OneDrive preauthenticated transfer URLs are restricted to the
+documented consumer hosts and never receive the Graph bearer. Unknown hosts,
+permissions, partial writes and incomplete pagination fail closed. Google upload
+uses a single final range of a resumable session. No live provider account has
+validated these endpoints/scopes; in particular OneDrive upload-session permission
+compatibility and alternate transfer hosts must be tested. No broad scope fallback.
+
+The `sync-crypto` engine offers an explicit bounded merge pass over all three
+cloud adapters or a selected trusted mounted folder (including iCloud Drive,
+SMB and NFS where mounted and supporting hard links). It merges encrypted
+bookmark generations, verifies new writes by rereading, never treats absence as
+deletion, and returns the merged manifest only on success. Cancellation is
+cooperative between I/O calls. Separate directories/accounts per vault are
+required. Limit is 128 complete generations per pass; safe compaction, replay
+protection, full crash durability, keyring, app capture, FFI, UI and direct
+SSH/FTP/WebDAV adapters remain open. No cloud/NAS connection is marked ready.
+Tests cover two-device convergence and failure/cancellation; not yet executed.
+
+HTTPS WebDAV also has a prototype adapter with explicit collection URL and in-memory Basic credentials, bounded Depth:1 listing, conditional create and authenticated encrypted read. No plaintext HTTP or redirect handling, no collection creation, no credential persistence. It requires a server honoring HTTP conditional writes and must be tested against actual NAS implementations. Direct SSH/FTP remain pending.
+
+The optional `sync-keyring` feature adds a dedicated OS keyring namespace for random 256-bit vault keys, explicit creation/import, zeroizing owned key buffers, and lookup without accidental replacement on error. Platform keyring availability and explicit import/recovery flow remain untested. The import operation requires a single profile writer; OS keyring APIs lack a portable atomic create-if-absent operation. OAuth/NAS credential persistence, password KDF and recovery UI are still pending.
+
+An opt-in `sync-ffi` native in-process ABI (`antarjala_sync_create_vault_v1`, `antarjala_sync_mounted_v1`, `antarjala_sync_free_v1`) lets VLang invoke explicit mounted-folder passes using a key stored in the OS keyring. It accepts bounded UTF-8 JSON, returns owned JSON with coarse errors, and never returns the raw key. The first adapter is not wired to live browser state; call off the UI thread, only after user opt-in, and serialize profile writes. Build/test the ABI before enabling in either application. Cloud/NAS credential setup through this ABI remains pending.
