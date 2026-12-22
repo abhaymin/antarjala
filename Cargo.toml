@@ -22,6 +22,7 @@ sys-locale = "0.3"
 async-channel = "2"
 regex = "1"
 keyring = "4"
+base64 = "0.22"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 rsa = { version = "0.9", features = ["sha2"] }

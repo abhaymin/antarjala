@@ -68,7 +68,7 @@ GTK widget tree and CSS names (jnanadvara; antarjala draws the same in GPUI):
             stack.pages                  one child per loaded tab (its view, or paned.split), "blank" = box.wall
             box.card.field               the one field: entry, box.site (switches), listbox.hits
             box.card.switcher            Ctrl+K
-            box.card.panel               history / bookmarks / downloads / passwords / settings
+            box.card.panel               history / bookmarks / passwords (settings and downloads are tabs of their own)
             box.find                     Ctrl+F
             box.offer                    "Save password?" and other one-line offers
 
@@ -110,7 +110,7 @@ Same JSON in both, so a file from one opens in the other.
   "keep_awake":false,"awake_sites":[],"dusk":false,"dusk_off":[],"wall":"none",
   "wall_value":"","sleep_minutes":30,"glass":true,"glass_clear":0.5,
   "keywords":[{"keyword":"yt","template":"https://www.youtube.com/results?search_query=%s"}],
-  "peek":true,"translate_to":"","side_position":"left","side_hides":false,
+  "peek":true,"translate_to":"","side_position":"left","side_hides":false,"side_compact":false,
   "hide_new_tab_row":false,"wall_behind":false,"wall_strength":1.0,"tiles":false,
   "page_card":true}`
   (`keywords` defaults to `[]`; `translate_to` "" means the desktop's language, from `$LANG`, else `en`.)
@@ -254,9 +254,14 @@ Settings › Appearance:
 Settings › Tabs:
 
 - **Sidebar on** the left or the right (`side_position`).
-- **Hide the sidebar until the pointer is at its edge** (`side_hides`). The column is then out of
-  the layout. A 6 px strip at the window's edge brings it back over the page, and it goes again
-  once the pointer leaves it.
+- **Sidebar** (`side_compact`): **Expanded** (full resizable column, default 232 px) or **Icons
+  only** (a 56 px vertical icon rail with tooltips). The toggle button in the column's header
+  (`side-toggle`, or `Ctrl+Alt+S` / `Cmd+Option+S`) switches between Expanded and Icons only, and
+  pins a folded or auto-hidden sidebar back open.
+- **Hide the sidebar until the pointer is at its edge** (`side_hides`, or `Ctrl+S` / `Cmd+S`
+  `folded`). The column is then out of the layout. An 8 px strip with a subtle pill at the window's
+  edge brings it back over the page (or pushes the page aside where native views sit above drawn
+  chrome), and it goes again once the pointer leaves it.
 - **Hide the New tab row** (`hide_new_tab_row`).
 - **Site tiles on a new tab** (`tiles`). A blank tab shows the Home tiles, under where the field
   sits:
@@ -427,10 +432,12 @@ servers only:
   which WebKit doesn't run for a script world; and WebKit applies a site's Content-Security-Policy
   to an extension's files that the page loads, which Chrome exempts.
 
-## Password managers (antarjala/src/vault.rs, jnanadvara/vault.v; `shared/forms.js`, `shared/keepers/`)
+## Password managers (antarjala/core/src/{crypto,vault,bitwarden}.rs, antarjala/src/vault.rs, jnanadvara/vault.v; `shared/forms.js`, `shared/keepers/`)
 
 Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
-- `browser` (default): the browser's own store, as under Files.
+- `browser` (default): Built-in encrypted self-vault (`vault.enc`, Argon2id + CipherString Type 2 AES-256-CBC + HMAC-SHA256 Encrypt-then-MAC) in `antarjala-core`, shared across Desktop, Android, iOS, and Jñānadvāra (via `libantarjala_core.so`). Supports device-key wrapping in OS keyring / Android Keystore / iOS Keychain, optional master password, auto-lock (`vault_lock_minutes`), clipboard auto-clear (`vault_clipboard_seconds`), HTTPS-only autofill (`vault_require_https`), password generator, health check, TOTP (RFC 6238), and Bitwarden JSON / CSV import & export.
+- `bitwarden`: Direct zero-plugin Bitwarden / Vaultwarden integration in `antarjala-core` (US `vault.bitwarden.com`, EU `vault.bitwarden.eu`, or any self-hosted Vaultwarden URL + optional custom CA PEM via `bitwarden_ca_pem`). Supports PBKDF2-SHA256 & Argon2id, HKDF-Expand-only stretch, 2FA/TOTP, RSA-OAEP org keys, encrypted offline cache (`bitwarden_cache.enc`), and full cipher create/update (`encryptedFor`)/delete for Undo. Zero extensions and zero external `rbw` CLI required.
+- `system` (mobile): Hands autofill off to the OS password manager service.
 - `app`: a password manager's app, through an adapter (setting `password_app`): `rbw` (Bitwarden, any
   server, Vaultwarden included, through [rbw](https://github.com/doy/rbw)), `pass` (browserpass's layout,
   `<site>/<user>`), or the full path of your own. `password_app` is set only from Settings, never by an
@@ -485,6 +492,13 @@ page's host (the same host, or one under the other), and checks again before fil
 - [x] Chrome extensions, with the limits above
 - [x] The page as a card, the top band's back / forward / reload, the drawn icon set
 
+- [x] Zero-server E2E encrypted Sync (Folder, Google Drive `appDataFolder`, OneDrive `approot`, iCloud+ Drive, Dropbox, WebDAV, SSH/SFTP, FTP/FTPS, SMB, and NFS; Argon2id + CipherString Type 2, tombstones, open-tab handoff, optional `vault.enc` sync, secrets exclusively in `0o600` `sync.key`)
+- [x] Built-in MCP server (`antarjala --mcp` stdio bridge + live `mcp.sock`, dedicated `"Agent"` tab group + Stop banner, secret firewall)
+- [x] Calm BYOK / local-first AI Assistant (`Ctrl+Shift+A` / `Cmd+Shift+A`, Ollama / Gemini / OpenAI / Anthropic / OpenRouter, `0o600` `ai.key`, untrusted-page framing, Summarize / Ask / Tidy Tabs)
+- [x] Single-instance URL handoff IPC (Unix socket / Windows authenticated loopback TCP)
+- [x] Per-Space cookie containers (`space_containers`), optional always-visible sidebar URL bar (`show_address_bar`), and address-bar command palette (`>cmd` and exact aliases)
+- [x] Zen-style collapsible sidebar (Expanded 232 px / 56 px Compact Icons-Only Rail / Folded Auto-Hide with 8 px edge pill)
+
 How the new ones were checked. Model tests in both ports (group rules, every drop, keywords
 and their refusals, translate addresses). antarjala drives its column headlessly with GPUI Kit's
 pointer: drags onto rows, a pin, a heading and out of a group, the + tile, and the hidden
@@ -498,5 +512,4 @@ Page scripts reach the browser through `shared/bridge.js` (wry's IPC) in antarja
 WebKit's message handlers in jnanadvara; veil.js and forms.js use whichever is there.
 
 Not replicated: Sync with iCloud, Handoff, AppleScript, Apple's
-Passwords app and passkeys, Office Commun's signed self-update, the bench/agent sockets,
-the on-device AI, and the grain over the glass.
+Passwords app and passkeys, Office Commun's signed self-update, and the grain over the glass.

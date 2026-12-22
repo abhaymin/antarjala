@@ -94,6 +94,7 @@ class MainActivity : Activity() {
     private lateinit var found: TextView
     val layers = ArrayList<View>()            // over the screen: the menu, a list, a question
     val downloads by lazy { Downloads(this) }
+    val vault by lazy { Vault(this) }
     var small = false                         // the bar is a strip, while one reads
         private set
     private var seen = 0
@@ -222,13 +223,18 @@ class MainActivity : Activity() {
             val p = runCatching { JSONObject(said) }.getOrNull() ?: return@addMessageHandler
             if (tab === front && p.has("y")) moved(p.optInt("y"), p.optInt("max"))
         }
+        content.addMessageHandler("searchForms") { vault.onFormMessage(tab, it) }
         content.addScript(scripts.getString("bridge"), true, false)
         content.addScript(scripts.getString("page"), true, true)
-        content.addScript(ease, true, false)
+        content.addScript(scripts.optString("ease", ease), true, false)
+        val pwKeeper = prefs.optString("passwords", "browser")
+        if (pwKeeper == "browser" || pwKeeper == "bitwarden") {
+            content.addScript(scripts.optString("forms", ""), true, true)
+        }
         if (settled) content.setFilter(filter)
         tab.view = view
         tab.content = content
-        view.settings.autofillMode = if (tab.secret) org.wpewebkit.wpeview.WebSettings.AUTOFILL_OFF else org.wpewebkit.wpeview.WebSettings.AUTOFILL_FILL_AND_SAVE
+        view.settings.autofillMode = if (tab.secret || pwKeeper != "system") org.wpewebkit.wpeview.WebSettings.AUTOFILL_OFF else org.wpewebkit.wpeview.WebSettings.AUTOFILL_FILL_AND_SAVE
         eased(tab)
         view.webViewClient = object : WebViewClient() {
             var before = ""   // where it was, for a link that turns out to be a file
@@ -241,7 +247,7 @@ class MainActivity : Activity() {
                 downloads.start(download, tab.secret)
             }
             override fun doUpdateVisitedHistory(view: WebView, to: String, isReload: Boolean) = at(tab, to)
-            override fun onPageFinished(view: WebView, to: String) { tab.shown = true; visited(tab); dusk(tab); eased(tab); if (tab === front) render() }
+            override fun onPageFinished(view: WebView, to: String) { tab.shown = true; visited(tab); dusk(tab); eased(tab); vault.movedOn(tab); if (tab === front) render() }
 
             // A page that stops is opened again by itself, twice; the third time in a row it is said.
             override fun onWebProcessTerminated(view: WebView, reason: Int) {

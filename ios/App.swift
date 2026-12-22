@@ -78,6 +78,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     let back = UIButton(type: .system), count = UIButton(type: .system), reload = UIButton(type: .system)
     private(set) lazy var grid = Grid()   // both are made once the core has the language and the bookmarks
     private(set) lazy var newTab = NewTab()
+    private(set) lazy var vault = Vault(self)
     let menu = UIButton(type: .system), over = UIButton(type: .custom), strip = UIButton(type: .custom)
     let offers = Offers()
     let bar = UIView()
@@ -119,8 +120,12 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
         let words = Core.ask("page")
         for name in ["proof", "searchPage", "ready"] { scripts.add(self, name: name) }
+        scripts.add(self, contentWorld: Vault.world, name: "searchForms")
         for (name, topOnly) in [("bridge", false), ("page", true)] {
             pageScripts.append(WKUserScript(source: words[name] as? String ?? "", injectionTime: .atDocumentStart, forMainFrameOnly: topOnly))
+        }
+        if let forms = words["forms"] as? String, !forms.isEmpty {
+            pageScripts.append(WKUserScript(source: forms, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Vault.world))
         }
         // As soon as there is a page to see whether it is light, and before it is whole.
         pageScripts.append(WKUserScript(source: "window.webkit.messageHandlers.ready.postMessage('')", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -1098,6 +1103,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         switch message.name {
         case "proof": heard.append("\(message.body)")
+        case "searchForms": if let view = message.webView, let tab = tab(view) { vault.onFormMessage(tab, body: message.body) }
         case "ready": if let view = message.webView, let tab = tab(view) { dusk(tab); Ease.dress(view) }
         default:
             guard message.frameInfo.isMainFrame, let view = message.webView, let tab = tab(view), !tab.secret,
@@ -1134,6 +1140,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         guard let tab = tab(view) else { return }
         dusk(tab)   // again, now that all its styles are here
         visited(tab)
+        vault.movedOn(tab)
     }
 
     /// A page that stops is opened again by itself, twice; the third time in a row it is said.

@@ -24,6 +24,8 @@ class Settings(private val app: MainActivity) {
             Row(app, R.drawable.find, Core.word("Search"), end = Row.End.Chevron, act = go(::search)),
             Row(app, R.drawable.shield, Core.word("Privacy"), end = Row.End.Chevron, act = go(::privacy)),
             Row(app, R.drawable.key, Core.word("Passwords"), end = Row.End.Chevron, act = go(::passwords)),
+            Row(app, R.drawable.cloud, Core.word("Sync"), end = Row.End.Chevron, act = go(::sync)),
+            Row(app, R.drawable.sparkles, Core.word("AI Assistant"), end = Row.End.Chevron, act = go(::ai)),
             Row(app, R.drawable.info, Core.word("About"), end = Row.End.Chevron, act = go(::about)),
         )))
     }
@@ -103,6 +105,8 @@ class Settings(private val app: MainActivity) {
             )),
             card(app, background),
             card(app, listOf(
+                toggle(Core.word("Site tiles on a new tab"), Core.word("The sites in the Home folder of your bookmarks"), "tiles", page),
+                toggle(Core.word("Show how far you've read"), Core.word("The tab in front fills as you scroll down its page"), "shows_reading", page),
                 Page.block(app, Core.word("Private tabs"), Core.word("How private tabs and their groups look"),
                     Page.choices(app, listOf("dark" to Core.word("Always dark"), "own" to Core.word("Like other tabs")), prefs.optString("private_look", "dark")) { set("private_look", it, page) }),
             )),
@@ -194,15 +198,406 @@ class Settings(private val app: MainActivity) {
 
     // MARK: Passwords and About
 
-    private fun passwords(): Page = Page(app, { Core.word("Passwords") }) {
-        listOf(card(app, listOf(
-            Page.block(app, Core.word("Who keeps your passwords"), Core.fill("Your phone fills them in from the password manager chosen in its settings. {app} keeps none.")),
-            Row(app, R.drawable.gear, Core.word("Open the phone's settings")) {
-                // The phone's own choice of who fills in passwords.
-                runCatching { app.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${app.packageName}"))) }
-                    .onFailure { app.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
-            },
-        )))
+    private fun passwords(): Page = Page(app, { Core.word("Passwords") }) { page ->
+        val keeper = prefs.optString("passwords", "browser")
+        val saving = prefs.optString("password_saving", "save")
+        val lockMins = prefs.optInt("vault_lock_minutes", 15).toString()
+        val clipSecs = prefs.optInt("vault_clipboard_seconds", 30).toString()
+        val cards = ArrayList<View>()
+        cards += card(app, listOf(
+            Page.block(app, Core.word("Who keeps your passwords"), Core.word("Choose a password manager to have it save and fill sign-ins instead"),
+                Page.choices(app, listOf(
+                    "browser" to Core.word("This browser"),
+                    "bitwarden" to "Bitwarden / Vaultwarden",
+                    "system" to Core.word("This phone"),
+                ), keeper) { set("passwords", it, page) })
+        ))
+        if (keeper == "browser" || keeper == "bitwarden") {
+            cards += card(app, listOf(
+                Page.block(app, Core.word("When you sign in"), Core.word("Save new and changed passwords on their own, with Undo, or ask each time"),
+                    Page.choices(app, listOf("save" to Core.word("Save on its own"), "ask" to Core.word("Ask each time")), saving) { set("password_saving", it, page) }),
+                Page.block(app, Core.word("Auto-lock vault"), Core.word("Locks your passwords automatically after you step away"),
+                    Page.choices(app, listOf("5" to "5 min", "15" to "15 min", "30" to "30 min", "60" to Core.word("An hour"), "0" to Core.word("Never")), lockMins) { set("vault_lock_minutes", it.toInt(), page) }),
+                Page.block(app, Core.word("Clipboard auto-clear"), Core.word("Clears a copied password from the clipboard after a short time"),
+                    Page.choices(app, listOf("15" to "15 s", "30" to "30 s", "60" to "60 s"), clipSecs) { set("vault_clipboard_seconds", it.toInt(), page) }),
+                toggle(Core.word("HTTPS only"), Core.word("Fill passwords on secure https sites only"), "vault_require_https", page),
+            ))
+        }
+        when (keeper) {
+            "browser" -> {
+                val unlocked = app.vault.ensureSelfOpen()
+                val st = Core.ask("vault_status")
+                val hr = st.optJSONObject("health")
+                val desc = if (unlocked) {
+                    val w = hr?.optInt("weak") ?: 0
+                    val r = hr?.optInt("reused") ?: 0
+                    if (w > 0 || r > 0) {
+                        Core.fill("{n} saved logins. {w} short, {r} reused.", "n" to (hr?.optInt("total") ?: 0).toString(), "w" to w.toString(), "r" to r.toString())
+                    } else {
+                        Core.fill("{n} saved logins, encrypted on this device", "n" to (hr?.optInt("total") ?: 0).toString())
+                    }
+                } else Core.word("Locked. Enter your master password to unlock")
+                val rows = ArrayList<View>()
+                rows += Page.block(app, Core.word("Saved passwords"), desc)
+                rows += Row(app, R.drawable.key, Core.word("Show"), end = Row.End.Chevron) { app.lay(app.vault.listPage()) }
+                rows += Row(app, R.drawable.plus, Core.word("Generate")) {
+                    val pw = Core.ask("vault_generate", "length" to 20).optString("password")
+                    app.vault.copySecret(pw)
+                }
+                rows += Row(app, R.drawable.lock, Core.word("Master password"), Core.word("Lock your saved passwords with a master password")) {
+                    val fields = if (st.optBoolean("has_master")) listOf(Core.word("Master password") to "", Core.word("New master password") to "") else listOf(Core.word("New master password") to "")
+                    app.lay(Ask(app, Core.word("Master password"), Core.word("Save"), false, null, fields) { said ->
+                        Thread {
+                            val cur = if (st.optBoolean("has_master")) said[0] else ""
+                            val next = if (st.optBoolean("has_master")) said[1] else said[0]
+                            val r = Core.ask("vault_set_master", "current" to cur, "next" to next)
+                            app.runOnUiThread {
+                                if (r.optBoolean("ok")) {
+                                    r.optString("device_key").takeIf { it.isNotEmpty() }?.let { app.vault.storeDeviceKey(it) }
+                                    page.say(Core.word("Master password updated"))
+                                    page.refresh()
+                                } else page.say(r.optString("error", "Failed"))
+                            }
+                        }.start()
+                    })
+                }
+                rows += Row(app, R.drawable.lock, Core.word("Lock")) {
+                    Core.ask("vault_lock")
+                    page.say(Core.word("Vault locked"))
+                    page.refresh()
+                }
+                cards += card(app, rows)
+            }
+            "bitwarden" -> {
+                val st = Core.ask("vault_status")
+                val connected = st.optBoolean("bw_connected")
+                val unlocked = st.optBoolean("bw_unlocked")
+                val server = prefs.optString("bitwarden_server", "https://vault.bitwarden.com")
+                val email = st.optString("bw_email", prefs.optString("bitwarden_email"))
+                val rows = ArrayList<View>()
+                rows += Page.block(app, Core.word("Server URL"), Core.word("Sign in directly to Bitwarden or your own Vaultwarden server, with no extension"),
+                    Page.choices(app, listOf("https://vault.bitwarden.com" to "Bitwarden US", "https://vault.bitwarden.eu" to "Bitwarden EU"), server) { set("bitwarden_server", it, page) })
+                rows += Row(app, R.drawable.globe, Core.word("Custom"), server) {
+                    app.lay(Ask(app, Core.word("Server URL"), Core.word("Save"), false, null, listOf("https://vault.example.org" to server)) { said ->
+                        val no = app.set("bitwarden_server", said[0])
+                        if (no != null) page.say(no)
+                        page.refresh()
+                    })
+                }
+                if (connected) {
+                    val desc = if (unlocked) Core.fill("Signed in as {email} ({n} logins)", "email" to email, "n" to st.optInt("bw_count").toString())
+                        else Core.fill("Signed in as {email} (locked)", "email" to email)
+                    rows += Page.block(app, "Bitwarden", desc)
+                    if (unlocked) {
+                        rows += Row(app, R.drawable.key, Core.word("Show"), end = Row.End.Chevron) { app.lay(app.vault.listPage()) }
+                        rows += Row(app, R.drawable.retry, Core.word("Sync")) {
+                            Thread {
+                                val r = Core.ask("bw_sync")
+                                app.runOnUiThread {
+                                    if (r.optBoolean("ok")) page.say(Core.fill("Synced {n} logins from Bitwarden", "n" to r.optInt("count").toString()))
+                                    else page.say("Bitwarden: ${r.optString("error")}")
+                                    page.refresh()
+                                }
+                            }.start()
+                        }
+                        rows += Row(app, R.drawable.lock, Core.word("Lock")) {
+                            Core.ask("vault_lock")
+                            page.refresh()
+                        }
+                    } else {
+                        rows += Row(app, R.drawable.key, Core.word("Unlock")) {
+                            app.lay(Ask(app, Core.word("Unlock Bitwarden"), Core.word("Unlock"), false, null, listOf(Core.word("Master password") to "")) { said ->
+                                Thread {
+                                    val r = Core.ask("vault_unlock", "keeper" to "bitwarden", "password" to said[0])
+                                    app.runOnUiThread {
+                                        if (r.optBoolean("ok")) page.refresh() else page.say("Bitwarden: ${r.optString("error")}")
+                                    }
+                                }.start()
+                            })
+                        }
+                    }
+                    rows += Row(app, R.drawable.trash, Core.word("Sign out")) {
+                        Core.ask("bw_logout")
+                        page.say(Core.word("Signed out of Bitwarden"))
+                        page.refresh()
+                    }
+                } else {
+                    rows += Row(app, R.drawable.check, Core.word("Sign in"), Core.word("Your master password stays on this device. Only a proof of it is sent to sign in.")) {
+                        app.lay(Ask(app, "Bitwarden / Vaultwarden", Core.word("Sign in"), false, null,
+                            listOf("you@example.com" to email, Core.word("Master password") to "")) { said ->
+                            app.vault.signInBitwarden(page, server, said[0], said[1])
+                        })
+                    }
+                }
+                cards += card(app, rows)
+            }
+            else -> {
+                cards += card(app, listOf(
+                    Page.block(app, Core.word("Who keeps your passwords"), Core.fill("Your phone fills them in from the password manager chosen in its settings. {app} keeps none.")),
+                    Row(app, R.drawable.gear, Core.word("Open the phone's settings")) {
+                        runCatching { app.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${app.packageName}"))) }
+                            .onFailure { app.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                    },
+                ))
+            }
+        }
+        cards
+    }
+
+    private fun sync(): Page = Page(app, { Core.word("Sync") }) { page ->
+        val mode = prefs.optString("sync_mode", "off")
+        val st = Core.ask("sync_status")
+        val cards = mutableListOf<View>()
+        val providers = listOf(
+            "off" to Core.word("Off"),
+            "folder" to Core.word("Folder"),
+            "gdrive" to "Google Drive",
+            "onedrive" to "OneDrive",
+            "icloud" to "iCloud+",
+            "dropbox" to "Dropbox",
+            "webdav" to Core.word("WebDAV"),
+            "sftp" to "SSH / SFTP",
+            "ftp" to "FTP / FTPS",
+            "smb" to "SMB",
+            "nfs" to "NFS",
+        )
+        cards += card(app, listOf(
+            Page.block(app, Core.word("Sync method"), Core.word("Encrypts bookmarks, keywords, hidden items and open tabs on this device before syncing"),
+                Page.choices(app, providers, mode) {
+                    set("sync_mode", it, page)
+                })
+        ))
+        if (mode != "off") {
+            val rows = mutableListOf<View>()
+            val isOAuth = mode in listOf("gdrive", "onedrive", "dropbox")
+            if (isOAuth) {
+                rows += Row(app, R.drawable.globe, Core.word("Connect account"),
+                    if (st.optBoolean("oauth_connected")) Core.word("Connected") else Core.word("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.")) {
+                    val cid = prefs.optString("sync_oauth_client_id")
+                    Thread {
+                        val r = Core.ask("sync_oauth_start", "provider" to mode, "client_id" to cid)
+                        app.runOnUiThread {
+                            val url = r.optString("auth_url")
+                            if (url.isNotEmpty()) {
+                                app.open(url, false)
+                                while (app.layers.isNotEmpty()) app.away(app.layers.last())
+                            } else {
+                                page.say(r.optString("error", "OAuth error"))
+                            }
+                        }
+                    }.start()
+                }
+            }
+            if (mode == "ftp") {
+                rows += toggle(Core.word("Require FTPS (TLS)"), Core.word("Encrypt FTP control and data connections with TLS"), "sync_ftp_tls", page)
+            }
+            rows += toggle(Core.word("Include encrypted vault"), Core.word("Sync vault.enc alongside bookmarks. It stays encrypted with your master password"), "sync_include_vault", page)
+            val setupNote = when {
+                st.optBoolean("configured") -> st.optString("device_name")
+                isOAuth -> Core.word("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.")
+                mode == "icloud" -> Core.word("Uses your local iCloud+ Drive folder (leave path blank to auto-detect on Mac/Windows).")
+                mode == "sftp" -> Core.word("Syncs over SSH/SFTP using OpenSSH and your SSH key or password (never stored in settings.json).")
+                mode == "ftp" -> Core.word("Connects directly over explicit FTPS (TLS) or FTP on trusted LANs.")
+                mode == "smb" -> Core.word("Auto-detects mounted SMB shares or connects with smbclient / Windows UNC.")
+                mode == "nfs" -> Core.word("Auto-detects mounted NFS exports or uses the local mount path you enter.")
+                else -> Core.word("Use any synced folder (Syncthing, Nextcloud, Drive) or a self-hosted WebDAV server.")
+            }
+            rows += Row(app, R.drawable.key, Core.word("Setup"), setupNote) {
+                val fields: List<Pair<String, String>> = when (mode) {
+                    "folder", "icloud" -> listOf(
+                        Core.word("Folder path") to prefs.optString("sync_folder"),
+                        "Encryption passphrase" to "",
+                    )
+                    "gdrive", "onedrive", "dropbox" -> listOf(
+                        "OAuth Client ID" to prefs.optString("sync_oauth_client_id"),
+                        "Access token (optional)" to "",
+                        "Encryption passphrase" to "",
+                    )
+                    "sftp" -> listOf(
+                        "Host" to prefs.optString("sync_nas_host"),
+                        "Port (22)" to prefs.optInt("sync_nas_port", 0).let { if (it == 0) "" else it.toString() },
+                        "Username" to prefs.optString("sync_nas_user"),
+                        "Password" to "",
+                        "Remote path" to prefs.optString("sync_nas_path"),
+                        "Encryption passphrase" to "",
+                    )
+                    "ftp" -> listOf(
+                        "Host" to prefs.optString("sync_nas_host"),
+                        "Port (21)" to prefs.optInt("sync_nas_port", 0).let { if (it == 0) "" else it.toString() },
+                        "Username" to prefs.optString("sync_nas_user"),
+                        "Password" to "",
+                        "Remote path" to prefs.optString("sync_nas_path"),
+                        "Encryption passphrase" to "",
+                    )
+                    "smb" -> listOf(
+                        "Host" to prefs.optString("sync_nas_host"),
+                        "Share" to prefs.optString("sync_nas_share"),
+                        "Username" to prefs.optString("sync_nas_user"),
+                        "Password" to "",
+                        "Path / mount" to prefs.optString("sync_nas_path"),
+                        "Encryption passphrase" to "",
+                    )
+                    "nfs" -> listOf(
+                        "Host" to prefs.optString("sync_nas_host"),
+                        "Export" to prefs.optString("sync_nas_share"),
+                        "Mount path" to prefs.optString("sync_nas_path"),
+                        "Encryption passphrase" to "",
+                    )
+                    else -> listOf(
+                        Core.word("Server URL") to prefs.optString("sync_webdav_url"),
+                        "Username" to prefs.optString("sync_webdav_user"),
+                        "WebDAV password" to "",
+                        "Encryption passphrase" to "",
+                    )
+                }
+                app.lay(Ask(app, Core.word("Sync"), Core.word("Save & sync"), false, null, fields) { said ->
+                    val base = mutableListOf<Pair<String, Any>>(
+                        "mode" to mode,
+                        "include_vault" to prefs.optBoolean("sync_include_vault"),
+                        "ftp_tls" to prefs.optBoolean("sync_ftp_tls", true),
+                    )
+                    when (mode) {
+                        "folder", "icloud" -> {
+                            base += "folder" to said[0]
+                            base += "passphrase" to said[1]
+                        }
+                        "gdrive", "onedrive", "dropbox" -> {
+                            base += "oauth_client_id" to said[0]
+                            base += "oauth_token" to said[1]
+                            base += "passphrase" to said[2]
+                        }
+                        "sftp", "ftp" -> {
+                            base += "nas_host" to said[0]
+                            base += "nas_port" to (said[1].toIntOrNull() ?: 0)
+                            base += "nas_user" to said[2]
+                            base += "nas_pass" to said[3]
+                            base += "nas_path" to said[4]
+                            base += "passphrase" to said[5]
+                        }
+                        "smb" -> {
+                            base += "nas_host" to said[0]
+                            base += "nas_share" to said[1]
+                            base += "nas_user" to said[2]
+                            base += "nas_pass" to said[3]
+                            base += "nas_path" to said[4]
+                            base += "passphrase" to said[5]
+                        }
+                        "nfs" -> {
+                            base += "nas_host" to said[0]
+                            base += "nas_share" to said[1]
+                            base += "nas_path" to said[2]
+                            base += "passphrase" to said[3]
+                        }
+                        else -> {
+                            base += "webdav_url" to said[0]
+                            base += "webdav_user" to said[1]
+                            base += "webdav_pass" to said[2]
+                            base += "passphrase" to said[3]
+                        }
+                    }
+                    Thread {
+                        val r = Core.ask("sync_configure", *base.toTypedArray())
+                        if (r.has("error")) {
+                            app.runOnUiThread { page.say(r.optString("error")) }
+                        } else {
+                            val sr = Core.ask("sync_now")
+                            app.runOnUiThread {
+                                if (sr.has("error")) page.say(sr.optString("error")) else page.say(Core.word("Sync complete"))
+                                page.refresh()
+                            }
+                        }
+                    }.start()
+                })
+            }
+            if (st.optBoolean("configured")) {
+                rows += Row(app, R.drawable.reload, Core.word("Sync now")) {
+                    Thread {
+                        val sr = Core.ask("sync_now")
+                        app.runOnUiThread {
+                            if (sr.has("error")) page.say(sr.optString("error")) else page.say(Core.word("Sync complete"))
+                            page.refresh()
+                        }
+                    }.start()
+                }
+            }
+            rows += Row(app, R.drawable.trash, Core.word("Reset")) {
+                Core.ask("sync_reset")
+                page.say(Core.word("Sync reset"))
+                page.refresh()
+            }
+            cards += card(app, rows)
+
+            val devs = Core.ask("sync_devices").optJSONArray("devices")
+            if (devs != null && devs.length() > 0) {
+                val tabRows = mutableListOf<View>()
+                for (i in 0 until devs.length()) {
+                    val d = devs.optJSONObject(i) ?: continue
+                    val name = d.optString("device_name")
+                    val tabs = d.optJSONArray("tabs") ?: continue
+                    for (j in 0 until minOf(tabs.length(), 6)) {
+                        val t = tabs.optJSONObject(j) ?: continue
+                        val url = t.optString("url")
+                        val title = t.optString("title").ifEmpty { url }
+                        tabRows += Row(app, R.drawable.globe, title, name) {
+                            app.open(url, false)
+                            while (app.layers.isNotEmpty()) app.away(app.layers.last())
+                        }
+                    }
+                }
+                if (tabRows.isNotEmpty()) cards += card(app, tabRows)
+            }
+        }
+        cards
+    }
+
+    private fun ai(): Page = Page(app, { Core.word("AI Assistant") }) { page ->
+        val enabled = prefs.optBoolean("ai_enabled")
+        val prov = prefs.optString("ai_provider", "ollama")
+        val cards = mutableListOf<View>()
+        cards += card(app, listOf(
+            toggle(Core.word("Enable AI assistant"), Core.word("Summarize pages, ask questions, or tidy tabs. Off until switched on"), "ai_enabled", page)
+        ))
+        if (enabled) {
+            cards += card(app, listOf(
+                Page.block(app, Core.word("Provider"), Core.word("Run locally with Ollama or bring your own API key"),
+                    Page.choices(app, listOf(
+                        "ollama" to Core.word("Ollama (Local)"),
+                        "gemini" to "Gemini",
+                        "openai" to "OpenAI",
+                        "anthropic" to "Anthropic",
+                        "openrouter" to "OpenRouter",
+                    ), prov) { set("ai_provider", it, page) }),
+                Row(app, R.drawable.key, Core.word("Connection"), prefs.optString("ai_model", "llama3.2")) {
+                    app.lay(Ask(app, Core.word("AI Assistant"), Core.word("Save"), false, null, listOf(
+                        "Endpoint" to prefs.optString("ai_endpoint", "http://127.0.0.1:11434"),
+                        "Model" to prefs.optString("ai_model", "llama3.2"),
+                        "API key" to "",
+                    )) { said ->
+                        app.set("ai_endpoint", said[0])
+                        app.set("ai_model", said[1])
+                        if (said[2].isNotEmpty()) Core.ask("ai_set_key", "provider" to prov, "key" to said[2])
+                        page.say(Core.word("API key saved privately"))
+                        page.refresh()
+                    })
+                },
+                Row(app, R.drawable.sparkles, Core.word("Summarize page")) {
+                    val cur = app.front
+                    if (cur.url.isEmpty()) {
+                        page.say(Core.word("No open web tabs to tidy"))
+                    } else {
+                        page.say(Core.word("Thinking…"))
+                        Thread {
+                            val r = Core.ask("ai_summarize", "title" to cur.title, "url" to cur.url, "text" to "${cur.title}\n${cur.url}")
+                            app.runOnUiThread {
+                                val msg = if (r.has("answer")) r.optString("answer") else r.optString("error")
+                                app.lay(Page(app, { Core.word("AI Assistant") }) { listOf(card(app, listOf(Page.block(app, Core.word("Summarize page"), msg)))) })
+                            }
+                        }.start()
+                    }
+                },
+            ))
+        }
+        cards
     }
 
     // Android carries its own WebKit, so the iPhone's line about the phone's own engine is not said here.

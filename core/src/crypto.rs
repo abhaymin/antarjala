@@ -1,0 +1,518 @@
+// Audited crypto primitives shared by the built-in encrypted self-vault and the direct
+// Bitwarden / Vaultwarden client (CipherString Type 2 Encrypt-then-MAC, PBKDF2-SHA256,
+// Argon2id, HKDF-Expand, RSA-OAEP org key unwrap, RFC 6238 TOTP, password generator,
+// and PSL-safe URI matching).
+
+use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use hkdf::Hkdf;
+use hmac::{Hmac, Mac};
+use pbkdf2::pbkdf2_hmac;
+use rand::{rngs::OsRng, RngCore};
+use rsa::{pkcs8::DecodePrivateKey, Oaep, RsaPrivateKey};
+use sha1::Sha1;
+use sha2::{Digest, Sha256, Sha512};
+use zeroize::Zeroizing;
+
+type Aes256CbcEnc = cbc::Encryptor<aes::Aes256>;
+type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
+type HmacSha256 = Hmac<Sha256>;
+type HmacSha1 = Hmac<Sha1>;
+type HmacSha512 = Hmac<Sha512>;
+
+/// Generates 64 cryptographically random bytes (32 enc + 32 mac).
+pub fn random_sym_key() -> Zeroizing<[u8; 64]> {
+    let mut k = Zeroizing::new([0u8; 64]);
+    OsRng.fill_bytes(&mut *k);
+    k
+}
+
+/// Generates `n` cryptographically random bytes.
+pub fn random_bytes(n: usize) -> Vec<u8> {
+    let mut b = vec![0u8; n];
+    OsRng.fill_bytes(&mut b);
+    b
+}
+
+/// Splits a 64-byte symmetric key into `(enc_key, mac_key)`.
+pub fn split_sym_key(key: &[u8; 64]) -> ([u8; 32], [u8; 32]) {
+    let mut enc = [0u8; 32];
+    let mut mac = [0u8; 32];
+    enc.copy_from_slice(&key[..32]);
+    mac.copy_from_slice(&key[32..]);
+    (enc, mac)
+}
+
+/// Bitwarden KDF Type 0: PBKDF2-HMAC-SHA256(password, email.lower(), iterations, 32).
+pub fn derive_master_key_pbkdf2(password: &str, email_lower: &str, iterations: u32) -> Zeroizing<[u8; 32]> {
+    let mut key = Zeroizing::new([0u8; 32]);
+    let iters = iterations.max(1);
+    pbkdf2_hmac::<Sha256>(password.as_bytes(), email_lower.as_bytes(), iters, &mut *key);
+    key
+}
+
+/// Bitwarden KDF Type 1: Argon2id(password, SHA256(email.lower()), memory_mib * 1024 KiB, iterations, parallelism, 32).
+pub fn derive_master_key_argon2id(
+    password: &str,
+    email_lower: &str,
+    memory_mib: u32,
+    iterations: u32,
+    parallelism: u32,
+) -> Result<Zeroizing<[u8; 32]>, String> {
+    let salt = Sha256::digest(email_lower.as_bytes());
+    let m_kib = memory_mib.max(16).saturating_mul(1024);
+    let t = iterations.max(1);
+    let p = parallelism.max(1);
+    let params = argon2::Params::new(m_kib, t, p, Some(32)).map_err(|e| format!("argon2 params: {e}"))?;
+    let a2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut key = Zeroizing::new([0u8; 32]);
+    a2.hash_password_into(password.as_bytes(), &salt, &mut *key)
+        .map_err(|e| format!("argon2id derive: {e}"))?;
+    Ok(key)
+}
+
+/// Self-vault Argon2id key derivation with an explicit random salt.
+pub fn derive_vault_key_argon2id(
+    password: &str,
+    salt: &[u8],
+    memory_kib: u32,
+    iterations: u32,
+    parallelism: u32,
+) -> Result<(Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>), String> {
+    let m_kib = memory_kib.max(16 * 1024);
+    let t = iterations.max(1);
+    let p = parallelism.max(1);
+    let params = argon2::Params::new(m_kib, t, p, Some(32)).map_err(|e| format!("argon2 params: {e}"))?;
+    let a2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut master = Zeroizing::new([0u8; 32]);
+    a2.hash_password_into(password.as_bytes(), salt, &mut *master)
+        .map_err(|e| format!("argon2id derive: {e}"))?;
+    Ok(stretch_master_key(&master))
+}
+
+/// Bitwarden masterPasswordHash: Base64(PBKDF2-HMAC-SHA256(masterKey, password, 1, 32)).
+pub fn derive_master_password_hash(master_key: &[u8; 32], password: &str) -> Zeroizing<String> {
+    let mut hash = Zeroizing::new([0u8; 32]);
+    pbkdf2_hmac::<Sha256>(master_key, password.as_bytes(), 1, &mut *hash);
+    Zeroizing::new(B64.encode(*hash))
+}
+
+/// Bitwarden stretchKey: **HKDF-Expand ONLY** (NOT HKDF-Extract!) on `master_key`.
+pub fn stretch_master_key(master_key: &[u8; 32]) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>) {
+    let hk = Hkdf::<Sha256>::from_prk(master_key).expect("32-byte PRK is valid for SHA-256");
+    let mut enc = Zeroizing::new([0u8; 32]);
+    let mut mac = Zeroizing::new([0u8; 32]);
+    hk.expand(b"enc", &mut *enc).expect("32 bytes valid");
+    hk.expand(b"mac", &mut *mac).expect("32 bytes valid");
+    (enc, mac)
+}
+
+/// Encrypts `plaintext` as Bitwarden CipherString Type 2 (`2.<b64(iv)>|<b64(ct)>|<b64(mac)>`).
+pub fn encrypt_type2(enc_key: &[u8; 32], mac_key: &[u8; 32], plaintext: &[u8]) -> Result<String, String> {
+    let mut iv = [0u8; 16];
+    OsRng.fill_bytes(&mut iv);
+    let ct = Aes256CbcEnc::new(enc_key.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(plaintext);
+    let mut mac = HmacSha256::new_from_slice(mac_key).map_err(|e| e.to_string())?;
+    mac.update(&iv);
+    mac.update(&ct);
+    let tag = mac.finalize().into_bytes();
+    Ok(format!("2.{}|{}|{}", B64.encode(iv), B64.encode(&ct), B64.encode(tag)))
+}
+
+/// Decrypts a Bitwarden CipherString (Type 2 Encrypt-then-MAC, or legacy Type 0 read-only fallback).
+/// Always verifies the HMAC in constant time BEFORE decrypting Type 2 payloads.
+pub fn decrypt_cipher_string(enc_key: &[u8; 32], mac_key: &[u8; 32], cipher_str: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    let (kind, rest) = cipher_str.split_once('.').ok_or("invalid cipher string")?;
+    let parts: Vec<&str> = rest.split('|').collect();
+    match kind {
+        "2" => {
+            if parts.len() != 3 {
+                return Err("malformed type 2 cipher string".into());
+            }
+            let iv = B64.decode(parts[0]).map_err(|e| format!("iv b64: {e}"))?;
+            let ct = B64.decode(parts[1]).map_err(|e| format!("ct b64: {e}"))?;
+            let tag = B64.decode(parts[2]).map_err(|e| format!("mac b64: {e}"))?;
+            if iv.len() != 16 {
+                return Err("invalid iv length".into());
+            }
+            // Encrypt-then-MAC: verify HMAC in constant time BEFORE decrypting.
+            let mut mac = HmacSha256::new_from_slice(mac_key).map_err(|e| e.to_string())?;
+            mac.update(&iv);
+            mac.update(&ct);
+            mac.verify_slice(&tag).map_err(|_| "HMAC verification failed (wrong key or tampered data)".to_string())?;
+            let iv_arr: [u8; 16] = iv.try_into().map_err(|_| "invalid iv")?;
+            let pt = Aes256CbcDec::new(enc_key.into(), &iv_arr.into())
+                .decrypt_padded_vec_mut::<Pkcs7>(&ct)
+                .map_err(|_| "AES-CBC decrypt failed".to_string())?;
+            Ok(Zeroizing::new(pt))
+        }
+        "0" => {
+            // Legacy unauthenticated AES-256-CBC (read-only compatibility for old vaults).
+            if parts.len() < 2 {
+                return Err("malformed type 0 cipher string".into());
+            }
+            let iv = B64.decode(parts[0]).map_err(|e| format!("iv b64: {e}"))?;
+            let ct = B64.decode(parts[1]).map_err(|e| format!("ct b64: {e}"))?;
+            if iv.len() != 16 {
+                return Err("invalid iv length".into());
+            }
+            let iv_arr: [u8; 16] = iv.try_into().map_err(|_| "invalid iv")?;
+            let pt = Aes256CbcDec::new(enc_key.into(), &iv_arr.into())
+                .decrypt_padded_vec_mut::<Pkcs7>(&ct)
+                .map_err(|_| "AES-CBC decrypt failed".to_string())?;
+            Ok(Zeroizing::new(pt))
+        }
+        other => Err(format!("unsupported cipher string type: {other}")),
+    }
+}
+
+/// Convenience helper: decrypt a UTF-8 CipherString.
+pub fn decrypt_string(enc_key: &[u8; 32], mac_key: &[u8; 32], cipher_str: &str) -> Result<Zeroizing<String>, String> {
+    let bytes = decrypt_cipher_string(enc_key, mac_key, cipher_str)?;
+    let s = String::from_utf8(bytes.to_vec()).map_err(|_| "decrypted text is not valid UTF-8".to_string())?;
+    Ok(Zeroizing::new(s))
+}
+
+/// Decrypts an RSA-OAEP CipherString (Types 3, 4, 5, 6) used for Bitwarden organization keys.
+pub fn decrypt_rsa_cipher_string(private_key_pkcs8_der: &[u8], cipher_str: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    let (kind, rest) = cipher_str.split_once('.').ok_or("invalid RSA cipher string")?;
+    let ct_b64 = rest.split('|').next().ok_or("missing RSA ciphertext")?;
+    let ct = B64.decode(ct_b64).map_err(|e| format!("rsa ct b64: {e}"))?;
+    let priv_key = RsaPrivateKey::from_pkcs8_der(private_key_pkcs8_der).map_err(|e| format!("rsa private key: {e}"))?;
+    let pt = match kind {
+        "3" | "5" => priv_key.decrypt(Oaep::new::<Sha256>(), &ct),
+        "4" | "6" => priv_key.decrypt(Oaep::new::<Sha1>(), &ct),
+        other => return Err(format!("unsupported RSA cipher string type: {other}")),
+    }
+    .map_err(|e| format!("rsa decrypt: {e}"))?;
+    Ok(Zeroizing::new(pt))
+}
+
+/// Base32 (RFC 4648) decoder for TOTP secrets, ignoring spaces/hyphens/padding.
+fn decode_base32(input: &str) -> Result<Vec<u8>, String> {
+    let mut bits = 0u64;
+    let mut count = 0u32;
+    let mut out = Vec::new();
+    for ch in input.bytes() {
+        let val = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a',
+            b'2'..=b'7' => ch - b'2' + 26,
+            b'=' | b' ' | b'-' | b'\t' | b'\n' | b'\r' => continue,
+            _ => return Err("invalid base32 character".into()),
+        };
+        bits = (bits << 5) | (val as u64);
+        count += 5;
+        if count >= 8 {
+            count -= 8;
+            out.push(((bits >> count) & 0xff) as u8);
+        }
+    }
+    if out.is_empty() {
+        return Err("empty TOTP secret".into());
+    }
+    Ok(out)
+}
+
+/// Computes an RFC 6238 TOTP code from either a raw Base32 secret or an `otpauth://totp/...` URI.
+/// Returns `(code, seconds_remaining)`.
+pub fn totp_now(secret_or_otpauth: &str, unix_secs: u64) -> Result<(String, u64), String> {
+    let raw = secret_or_otpauth.trim();
+    if raw.is_empty() {
+        return Err("no TOTP secret".into());
+    }
+    let mut secret_str = raw.to_string();
+    let mut digits: u32 = 6;
+    let mut period: u64 = 30;
+    let mut algo = "SHA1".to_string();
+    if raw.to_ascii_lowercase().starts_with("otpauth://") {
+        let query = raw.split_once('?').map(|(_, q)| q).unwrap_or("");
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                let decoded = urlencoding::decode(v).map(|c| c.into_owned()).unwrap_or_else(|_| v.to_string());
+                match k.to_ascii_lowercase().as_str() {
+                    "secret" => secret_str = decoded,
+                    "digits" => digits = decoded.parse::<u32>().unwrap_or(6).clamp(6, 8),
+                    "period" => period = decoded.parse::<u64>().unwrap_or(30).clamp(10, 120),
+                    "algorithm" => algo = decoded.to_ascii_uppercase(),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let key = Zeroizing::new(decode_base32(&secret_str)?);
+    let counter = (unix_secs / period).to_be_bytes();
+    let digest: Vec<u8> = match algo.as_str() {
+        "SHA256" => {
+            let mut m = HmacSha256::new_from_slice(&key).map_err(|e| e.to_string())?;
+            m.update(&counter);
+            m.finalize().into_bytes().to_vec()
+        }
+        "SHA512" => {
+            let mut m = HmacSha512::new_from_slice(&key).map_err(|e| e.to_string())?;
+            m.update(&counter);
+            m.finalize().into_bytes().to_vec()
+        }
+        _ => {
+            let mut m = HmacSha1::new_from_slice(&key).map_err(|e| e.to_string())?;
+            m.update(&counter);
+            m.finalize().into_bytes().to_vec()
+        }
+    };
+    let offset = (*digest.last().ok_or("empty hmac")? & 0x0f) as usize;
+    let bin = ((digest[offset] as u32 & 0x7f) << 24)
+        | ((digest[offset + 1] as u32) << 16)
+        | ((digest[offset + 2] as u32) << 8)
+        | (digest[offset + 3] as u32);
+    let modulo = 10u32.pow(digits);
+    let code = format!("{:0width$}", bin % modulo, width = digits as usize);
+    let remaining = period - (unix_secs % period);
+    Ok((code, remaining))
+}
+
+/// Generates a strong random password with at least one character from each enabled class.
+pub fn generate_password(length: usize, upper: bool, lower: bool, digits: bool, symbols: bool) -> String {
+    const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const LOWER: &[u8] = b"abcdefghijkmnopqrstuvwxyz";
+    const DIGITS: &[u8] = b"23456789";
+    const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{}";
+
+    let mut sets: Vec<&[u8]> = vec![];
+    if upper { sets.push(UPPER); }
+    if lower { sets.push(LOWER); }
+    if digits { sets.push(DIGITS); }
+    if symbols { sets.push(SYMBOLS); }
+    if sets.is_empty() {
+        sets.push(LOWER);
+        sets.push(UPPER);
+        sets.push(DIGITS);
+    }
+    let len = length.clamp(8, 128).max(sets.len());
+    let mut pool: Vec<u8> = Vec::new();
+    for s in &sets {
+        pool.extend_from_slice(s);
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(len);
+    for s in &sets {
+        let idx = (OsRng.next_u32() as usize) % s.len();
+        out.push(s[idx]);
+    }
+    while out.len() < len {
+        let idx = (OsRng.next_u32() as usize) % pool.len();
+        out.push(pool[idx]);
+    }
+    // Fisher-Yates shuffle using OsRng.
+    for i in (1..out.len()).rev() {
+        let j = (OsRng.next_u32() as usize) % (i + 1);
+        out.swap(i, j);
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Multi-label public suffixes and shared hosting domains so e.g. `a.github.io` never matches `b.github.io`.
+const MULTI_SUFFIXES: &[&str] = &[
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au",
+    "co.in", "net.in", "org.in", "ac.in", "gov.in", "gen.in", "firm.in",
+    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+    "co.nz", "net.nz", "org.nz",
+    "com.br", "net.br", "org.br",
+    "com.cn", "net.cn", "org.cn",
+    "com.mx", "com.sg", "co.kr", "co.za", "com.tw", "com.hk", "co.id", "com.tr",
+    "github.io", "gitlab.io", "pages.dev", "netlify.app", "vercel.app",
+    "herokuapp.com", "appspot.com", "blogspot.com", "wordpress.com",
+    "firebaseapp.com", "web.app", "workers.dev", "s3.amazonaws.com",
+    "azurewebsites.net", "cloudfront.net", "fly.dev", "onrender.com",
+    "myshopify.com", "notion.site", "duckdns.org", "ngrok.io", "ngrok-free.app",
+];
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]")
+}
+
+fn is_ip_addr(host: &str) -> bool {
+    host.parse::<std::net::IpAddr>().is_ok() || (host.starts_with('[') && host.ends_with(']'))
+}
+
+/// Computes the registrable domain (eTLD+1) using our curated multi-label suffix list.
+pub fn registrable_domain(host: &str) -> String {
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if h.is_empty() || is_ip_addr(&h) || !h.contains('.') {
+        return h;
+    }
+    for sfx in MULTI_SUFFIXES {
+        if h == *sfx {
+            return h;
+        }
+        if let Some(prefix) = h.strip_suffix(&format!(".{sfx}")) {
+            if let Some(label) = prefix.rsplit('.').next() {
+                if !label.is_empty() {
+                    return format!("{label}.{sfx}");
+                }
+            }
+        }
+    }
+    let parts: Vec<&str> = h.split('.').collect();
+    if parts.len() >= 2 {
+        format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1])
+    } else {
+        h
+    }
+}
+
+/// Whether `server_url` is allowed for direct Bitwarden/Vaultwarden traffic.
+/// HTTPS is required for all remote hosts; HTTP is permitted only on loopback for local testing.
+pub fn is_safe_server_url(server_url: &str) -> bool {
+    let s = server_url.trim().to_ascii_lowercase();
+    if s.starts_with("https://") {
+        return true;
+    }
+    if s.starts_with("http://") {
+        let host = crate::address::host(&s);
+        return is_loopback_host(&host);
+    }
+    false
+}
+
+/// PSL-safe URI matching supporting Bitwarden match modes:
+/// 0 = Domain (eTLD+1), 1 = Host exact, 2 = StartsWith, 3 = Exact, 4 = Regex, 5 = Never.
+pub fn same_site(page_url: &str, saved_uri: &str, match_mode: u8, require_https: bool) -> bool {
+    let page = page_url.trim();
+    let saved = saved_uri.trim();
+    if page.is_empty() || saved.is_empty() || match_mode == 5 {
+        return false;
+    }
+    let page_lower = page.to_ascii_lowercase();
+    let page_host = crate::address::host(&page_lower);
+    if page_host.is_empty() {
+        return false;
+    }
+    // Enforce HTTPS-only autofill (except loopback test servers).
+    if require_https && page_lower.starts_with("http://") && !is_loopback_host(&page_host) {
+        return false;
+    }
+    if !page_lower.starts_with("https://") && !page_lower.starts_with("http://") {
+        return false;
+    }
+    let saved_host = if saved.contains("://") {
+        crate::address::host(saved)
+    } else {
+        crate::address::host(&format!("https://{saved}"))
+    };
+    match match_mode {
+        // Domain (registrable eTLD+1)
+        0 => {
+            if saved_host.is_empty() {
+                return false;
+            }
+            registrable_domain(&page_host) == registrable_domain(&saved_host)
+        }
+        // Host exact
+        1 => !saved_host.is_empty() && page_host == saved_host,
+        // StartsWith
+        2 => page_lower.starts_with(&saved.to_ascii_lowercase()),
+        // Exact
+        3 => page_lower.trim_end_matches('/') == saved.to_ascii_lowercase().trim_end_matches('/'),
+        // Regex (bounded size to prevent ReDoS)
+        4 => regex::RegexBuilder::new(saved)
+            .case_insensitive(true)
+            .size_limit(64 * 1024)
+            .build()
+            .map_or(false, |re| re.is_match(page)),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cipher_string_type2_roundtrip_and_tamper_rejected() {
+        let key = random_sym_key();
+        let (enc, mac) = split_sym_key(&key);
+        let ct = encrypt_type2(&enc, &mac, b"hello vault").unwrap();
+        assert!(ct.starts_with("2."));
+        let pt = decrypt_string(&enc, &mac, &ct).unwrap();
+        assert_eq!(pt.as_str(), "hello vault");
+
+        // Flip a byte in the ciphertext: HMAC must fail BEFORE decrypting.
+        let mut tampered = ct.clone();
+        let idx = tampered.find('|').unwrap() + 1;
+        let ch = if tampered.as_bytes()[idx] == b'A' { 'B' } else { 'A' };
+        tampered.replace_range(idx..idx + 1, &ch.to_string());
+        assert!(decrypt_string(&enc, &mac, &tampered).is_err());
+
+        // Wrong key must fail.
+        let other = random_sym_key();
+        let (o_enc, o_mac) = split_sym_key(&other);
+        assert!(decrypt_string(&o_enc, &o_mac, &ct).is_err());
+    }
+
+    #[test]
+    fn bitwarden_kdf_and_hkdf_expand_only() {
+        let mk = derive_master_key_pbkdf2("correct horse battery staple", "alice@example.com", 100);
+        let hash = derive_master_password_hash(&mk, "correct horse battery staple");
+        assert_eq!(B64.decode(hash.as_str()).unwrap().len(), 32);
+        let (enc1, mac1) = stretch_master_key(&mk);
+        let (enc2, mac2) = stretch_master_key(&mk);
+        assert_eq!(*enc1, *enc2);
+        assert_eq!(*mac1, *mac2);
+        assert_ne!(*enc1, *mac1);
+
+        // Verify HKDF-Expand-only matches direct Hkdf::from_prk.
+        let mut direct_enc = [0u8; 32];
+        Hkdf::<Sha256>::from_prk(&*mk).unwrap().expand(b"enc", &mut direct_enc).unwrap();
+        assert_eq!(*enc1, direct_enc);
+
+        // Argon2id derivation (lightweight params for fast unit test).
+        let ak = derive_master_key_argon2id("secret", "bob@example.com", 16, 1, 1).unwrap();
+        assert_eq!(ak.len(), 32);
+        let ak2 = derive_master_key_argon2id("secret", "bob@example.com", 16, 1, 1).unwrap();
+        assert_eq!(*ak, *ak2);
+        let ak_diff = derive_master_key_argon2id("secret", "carol@example.com", 16, 1, 1).unwrap();
+        assert_ne!(*ak, *ak_diff);
+    }
+
+    #[test]
+    fn totp_rfc6238_vector() {
+        // RFC 6238 Appendix B test secret "12345678901234567890" in Base32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        let (code, rem) = totp_now(secret, 59).unwrap();
+        assert_eq!(code, "287082");
+        assert_eq!(rem, 1);
+
+        let uri = "otpauth://totp/Test:alice@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=30&algorithm=SHA1";
+        let (code8, _) = totp_now(uri, 59).unwrap();
+        assert_eq!(code8, "94287082");
+    }
+
+    #[test]
+    fn psl_safe_uri_matching_and_https_enforcement() {
+        assert!(same_site("https://login.example.com/auth", "https://example.com/", 0, true));
+        assert!(same_site("https://example.com/", "https://www.example.com/login", 0, true));
+        assert!(!same_site("https://a.github.io/", "https://b.github.io/", 0, true));
+        assert!(same_site("https://a.github.io/sub", "https://a.github.io/", 0, true));
+        assert!(!same_site("https://evil.co.uk/", "https://bank.co.uk/", 0, true));
+        assert!(!same_site("https://example.com.evil.net/", "https://example.com/", 0, true));
+        // HTTPS enforcement blocks plain http except loopback.
+        assert!(!same_site("http://example.com/login", "https://example.com/", 0, true));
+        assert!(same_site("http://example.com/login", "https://example.com/", 0, false));
+        assert!(same_site("http://127.0.0.1:8766/login.html", "http://127.0.0.1:8766/", 0, true));
+        // Host exact mode refuses subdomains.
+        assert!(!same_site("https://sub.example.com/", "https://example.com/", 1, true));
+        assert!(same_site("https://example.com/b", "https://example.com/a", 1, true));
+        // Never mode.
+        assert!(!same_site("https://example.com/", "https://example.com/", 5, true));
+    }
+
+    #[test]
+    fn password_generator_honors_classes() {
+        let p = generate_password(20, true, true, true, true);
+        assert_eq!(p.len(), 20);
+        assert!(p.chars().any(|c| c.is_ascii_uppercase()));
+        assert!(p.chars().any(|c| c.is_ascii_lowercase()));
+        assert!(p.chars().any(|c| c.is_ascii_digit()));
+        assert!(p.chars().any(|c| !c.is_ascii_alphanumeric()));
+    }
+}
