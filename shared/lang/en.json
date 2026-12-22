@@ -590,5 +590,13 @@
   "Export path": "Export path",
   "NFS export path (e.g. /volume1/sync)": "NFS export path (e.g. /volume1/sync)",
   "Local mount path": "Local mount path",
-  "Optional path where the export is already mounted": "Optional path where the export is already mounted"
+  "Optional path where the export is already mounted": "Optional path where the export is already mounted",
+  "API key": "",
+  "Your API key is kept on this device where only you can read it. It's never synced.": "",
+  "Can't reach {provider} at {address}. Check that it's running and the address is right.": "",
+  "{provider} didn't accept the API key. Check it under Connection.": "",
+  "{provider} couldn't answer: {reason}": "",
+  "The AI sent an empty answer. Try again.": "",
+  "The AI's suggested groups couldn't be read. Try again.": "",
+  "This page has no text to read yet. Wait for it to load, then try again.": ""
 }

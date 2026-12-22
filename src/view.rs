@@ -52,6 +52,8 @@ pub struct Pal {
     pub card: Hsla,
     pub frame: Hsla,
     pub shadow: Hsla,
+    /// Words that report a failure: light enough to read on the dark card, dark enough on the light one.
+    pub danger: Hsla,
 }
 
 fn grey(v: f32) -> Hsla {
@@ -72,6 +74,7 @@ pub fn pal(dark: bool) -> Pal {
         card: pick(0.965, 0.15),
         frame: pick(0.955, 0.075),
         shadow: hsla(0., 0., 0., if dark { 0.5 } else { 0.14 }),
+        danger: if dark { rgb(0xf28b82).into() } else { rgb(0xc5221f).into() },
     }
 }
 
@@ -2271,23 +2274,24 @@ impl Browser {
         } else if !self.ai_error.is_empty() {
             rows.push(
                 div()
-                    .mx(px(10.))
-                    .p(px(10.))
-                    .rounded(px(8.))
-                    .bg(p.wash)
-                    .text_size(px(12.5))
-                    .text_color(rgb(0xd93025))
+                    .px(px(12.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(p.hairline)
+                    .text_size(px(13.))
+                    .text_color(p.danger)
                     .child(self.ai_error.clone())
                     .into_any_element(),
             );
         } else if !self.ai_answer.is_empty() {
             let answer_copy = self.ai_answer.clone();
             rows.push(
+                // On the card itself, under a hairline: a box inside the card would be a card in a card.
                 div()
-                    .mx(px(10.))
-                    .p(px(12.))
-                    .rounded(px(10.))
-                    .bg(p.hover)
+                    .px(px(12.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(p.hairline)
                     .flex()
                     .flex_col()
                     .gap(px(8.))
@@ -2316,7 +2320,7 @@ impl Browser {
                     .py(px(10.))
                     .text_size(px(12.5))
                     .text_color(p.muted)
-                    .child(fill("Provider: {p} ({m})", &[("p", &self.settings.ai_provider), ("m", &self.settings.ai_model)]))
+                    .child(fill("Provider: {p} ({m})", &[("p", antarjala_core::ai::display_name(&self.settings.ai_provider)), ("m", &self.settings.ai_model)]))
                     .into_any_element(),
             );
         }
@@ -3499,7 +3503,7 @@ impl Browser {
                 })
                 .child(icon_button("ai-open", "sparkles", "Open AI Assistant", p, cx, |b, w, cx| b.open_panel("ai", w, cx)));
             ai_form = ai_form.child(ai_acts);
-            add("ai", "AI Assistant", "Connection", "API keys stay in a private 0600 file and are never synced", true, ai_form.into_any_element());
+            add("ai", "AI Assistant", "Connection", "Your API key is kept on this device where only you can read it. It's never synced.", true, ai_form.into_any_element());
         }
         add("ai", "Agent / MCP", "Enable MCP server", "Lets Claude Code, Cursor, or Antigravity drive visible tabs via `antarjala --mcp`", false, toggle("set-mcp", s.mcp_enabled, p, cx, |b, _, _| {
             b.settings.mcp_enabled = !b.settings.mcp_enabled;

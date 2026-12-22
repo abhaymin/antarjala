@@ -558,46 +558,62 @@ class Settings(private val app: MainActivity) {
             toggle(Core.word("Enable AI assistant"), Core.word("Summarize pages, ask questions, or tidy tabs. Off until switched on"), "ai_enabled", page)
         ))
         if (enabled) {
+            // Five names don't fit side by side on a phone: one row each, as the languages are.
+            cards += card(app, listOf(Page.block(app, Core.word("Provider"), Core.word("Run locally with Ollama or bring your own API key"))) +
+                listOf("ollama" to Core.word("Ollama (Local)"), "gemini" to "Gemini", "openai" to "OpenAI", "anthropic" to "Anthropic", "openrouter" to "OpenRouter").map { (id, name) ->
+                    Row(app, null, name, end = Row.End.Check(id == prov)) { if (id != prov) set("ai_provider", id, page) }
+                })
             cards += card(app, listOf(
-                Page.block(app, Core.word("Provider"), Core.word("Run locally with Ollama or bring your own API key"),
-                    Page.choices(app, listOf(
-                        "ollama" to Core.word("Ollama (Local)"),
-                        "gemini" to "Gemini",
-                        "openai" to "OpenAI",
-                        "anthropic" to "Anthropic",
-                        "openrouter" to "OpenRouter",
-                    ), prov) { set("ai_provider", it, page) }),
                 Row(app, R.drawable.key, Core.word("Connection"), prefs.optString("ai_model", "llama3.2")) {
-                    app.lay(Ask(app, Core.word("AI Assistant"), Core.word("Save"), false, null, listOf(
-                        "Endpoint" to prefs.optString("ai_endpoint", "http://127.0.0.1:11434"),
-                        "Model" to prefs.optString("ai_model", "llama3.2"),
-                        "API key" to "",
-                    )) { said ->
+                    val fields = listOf(
+                        Core.word("Server URL") to prefs.optString("ai_endpoint", "http://127.0.0.1:11434"),
+                        Core.word("Model") to prefs.optString("ai_model", "llama3.2"),
+                    ) + if (prov == "ollama") emptyList() else listOf(Core.word("API key") to "")
+                    app.lay(Ask(app, Core.word("AI Assistant"), Core.word("Save"), false, null, fields) { said ->
                         app.set("ai_endpoint", said[0])
                         app.set("ai_model", said[1])
-                        if (said[2].isNotEmpty()) Core.ask("ai_set_key", "provider" to prov, "key" to said[2])
-                        page.say(Core.word("API key saved privately"))
+                        if (said.size > 2 && said[2].isNotEmpty()) {
+                            Core.ask("ai_set_key", "provider" to prov, "key" to said[2])
+                            page.say(Core.word("API key saved privately"))
+                        }
                         page.refresh()
                     })
                 },
+            ) + (if (app.front.url.isEmpty()) emptyList() else listOf(
+                // Only with a page open: what is read is that page.
                 Row(app, R.drawable.sparkles, Core.word("Summarize page")) {
-                    val cur = app.front
-                    if (cur.url.isEmpty()) {
-                        page.say(Core.word("No open web tabs to tidy"))
-                    } else {
-                        page.say(Core.word("Thinking…"))
-                        Thread {
-                            val r = Core.ask("ai_summarize", "title" to cur.title, "url" to cur.url, "text" to "${cur.title}\n${cur.url}")
-                            app.runOnUiThread {
-                                val msg = if (r.has("answer")) r.optString("answer") else r.optString("error")
-                                app.lay(Page(app, { Core.word("AI Assistant") }) { listOf(card(app, listOf(Page.block(app, Core.word("Summarize page"), msg)))) })
-                            }
-                        }.start()
-                    }
+                    withPage(page, Core.word("Summarize page")) { title, url, text -> Core.ask("ai_summarize", "title" to title, "url" to url, "text" to text) }
                 },
-            ))
+                Row(app, R.drawable.sparkles, Core.word("Ask")) {
+                    app.lay(Ask(app, Core.word("AI Assistant"), Core.word("Ask"), false, null, listOf(Core.word("Ask about this page…") to "")) { said ->
+                        val q = said[0].trim()
+                        if (q.isNotEmpty()) withPage(page, q) { title, url, text ->
+                            Core.ask("ai_ask", "question" to q, "pages" to org.json.JSONArray().put(org.json.JSONObject().put("title", title).put("url", url).put("text", text)))
+                        }
+                    })
+                },
+            )))
         }
         cards
+    }
+
+    /** The front page's text, then [ask] on a thread, and its answer or error on a page of its own. */
+    private fun withPage(page: Page, heading: String, ask: (String, String, String) -> org.json.JSONObject) {
+        val view = app.page ?: return
+        page.say(Core.word("Thinking…"))
+        view.evaluateJavascript("JSON.stringify({title:document.title,url:location.href,text:(document.body&&document.body.innerText||'').slice(0,24000)})") { said ->
+            val got = runCatching { org.json.JSONObject(org.json.JSONTokener(said).nextValue() as String) }.getOrNull()
+            val title = got?.optString("title").orEmpty().ifEmpty { app.front.title }
+            val url = got?.optString("url").orEmpty().ifEmpty { app.front.url }
+            val text = got?.optString("text").orEmpty()
+            Thread {
+                val r = ask(title, url, text)
+                app.runOnUiThread {
+                    val msg = if (r.has("answer")) r.optString("answer") else r.optString("error")
+                    app.lay(Page(app, { Core.word("AI Assistant") }) { listOf(card(app, listOf(Page.block(app, heading, msg)))) })
+                }
+            }.start()
+        }
     }
 
     // Android carries its own WebKit, so the iPhone's line about the phone's own engine is not said here.
