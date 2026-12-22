@@ -1,7 +1,8 @@
 // The phones' one way in: a JSON request, a JSON answer. Kotlin and Swift draw the screens; what
 // an address means, and every word on screen, is decided here as on the desktop.
 
-use crate::{address, lang, store};
+use crate::{address, ai, bitwarden, crypto, lang, store, sync, vault};
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 
 /// Never panics: a phone's app would go down with it. (So phone builds must unwind, not abort.)
@@ -34,11 +35,14 @@ fn answer(request: &str) -> Result<Value, String> {
             let s = settings();
             let engines: Vec<Value> = address::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1 })).collect();
             let keywords: Vec<Value> = s.keywords.iter().map(|k| json!({ "keyword": k.keyword, "template": k.template, "site": address::keyword_name(&k.template) })).collect();
-            json!({ "engine": s.engine, "custom_engine": s.custom_engine, "theme": s.theme, "dusk": s.dusk, "shield": s.shield, "shield_paused": s.shield_paused,
-                "dusk_off": s.dusk_off, "wall": s.wall, "wall_value": s.wall_value,
-                "wall_strength": (s.wall_strength as f64 * 100.).round() / 100., "page_card": s.page_card, "bar": s.bar,
-                "wall_behind": s.wall_behind, "private_look": s.private_look,
-                "text_size": s.text_size, "easy_read": s.easy_read, "calm": s.calm, "engines": engines, "keywords": keywords })
+            let mut obj = serde_json::to_value(&s).unwrap_or_else(|_| json!({}));
+            if let Some(m) = obj.as_object_mut() {
+                m.remove("password_app");
+                m.insert("wall_strength".into(), json!((s.wall_strength as f64 * 100.).round() / 100.));
+                m.insert("engines".into(), json!(engines));
+                m.insert("keywords".into(), json!(keywords));
+            }
+            obj
         }
         "set" => {
             let name = arg("name")?;
@@ -59,6 +63,68 @@ fn answer(request: &str) -> Result<Value, String> {
                 "text_size" => s.text_size = one_of(&["phone", "large", "larger", "largest"])?,
                 "easy_read" => s.easy_read = yes()?,
                 "calm" => s.calm = yes()?,
+                "tiles" => s.tiles = yes()?,
+                "shows_reading" => s.shows_reading = yes()?,
+                "side_compact" => s.side_compact = yes()?,
+                "space_containers" => s.space_containers = yes()?,
+                "show_address_bar" => s.show_address_bar = yes()?,
+                "sync_mode" => s.sync_mode = one_of(&["off", "folder", "webdav"])?,
+                "sync_folder" => s.sync_folder = arg("value")?.trim().to_string(),
+                "sync_webdav_url" => {
+                    let url = arg("value")?.trim().trim_end_matches('/').to_string();
+                    if !url.is_empty() && !crypto::is_safe_server_url(&url) {
+                        return Ok(json!({ "no": lang::tr("Server URL must start with https://") }));
+                    }
+                    s.sync_webdav_url = url;
+                }
+                "sync_webdav_user" => s.sync_webdav_user = arg("value")?.trim().to_string(),
+                "sync_include_vault" => s.sync_include_vault = yes()?,
+                "sync_device_name" => s.sync_device_name = arg("value")?.trim().to_string(),
+                "mcp_enabled" => s.mcp_enabled = yes()?,
+                "mcp_allow_interact" => s.mcp_allow_interact = yes()?,
+                "ai_enabled" => s.ai_enabled = yes()?,
+                "ai_provider" => {
+                    let p = one_of(&["ollama", "gemini", "openai", "anthropic", "openrouter"])?;
+                    s.ai_endpoint = ai::default_endpoint(&p).into();
+                    s.ai_model = ai::default_model(&p).into();
+                    s.ai_provider = p;
+                }
+                "ai_endpoint" => s.ai_endpoint = arg("value")?.trim().trim_end_matches('/').to_string(),
+                "ai_model" => s.ai_model = arg("value")?.trim().to_string(),
+                "passwords" => s.passwords = one_of(&["browser", "bitwarden", "system", "app", "extension"])?,
+                "password_saving" => s.password_saving = one_of(&["save", "ask"])?,
+                "vault_lock_minutes" => {
+                    let v = r["value"].as_u64().ok_or("not a number")? as u32;
+                    if ![0, 5, 15, 30, 60].contains(&v) {
+                        return Err(format!("vault_lock_minutes can't be {v}"));
+                    }
+                    s.vault_lock_minutes = v;
+                }
+                "vault_biometric" => s.vault_biometric = yes()?,
+                "vault_clipboard_seconds" => {
+                    let v = r["value"].as_u64().ok_or("not a number")? as u32;
+                    if ![15, 30, 60].contains(&v) {
+                        return Err(format!("vault_clipboard_seconds can't be {v}"));
+                    }
+                    s.vault_clipboard_seconds = v;
+                }
+                "vault_require_https" => s.vault_require_https = yes()?,
+                "bitwarden_server" => {
+                    let url = arg("value")?.trim().trim_end_matches('/').to_string();
+                    if !crypto::is_safe_server_url(&url) {
+                        return Ok(json!({ "no": lang::tr("Server URL must start with https://") }));
+                    }
+                    s.bitwarden_server = url;
+                }
+                "bitwarden_email" => s.bitwarden_email = arg("value")?.trim().to_string(),
+                "bitwarden_ca_pem" => s.bitwarden_ca_pem = arg("value")?.trim().to_string(),
+                "bitwarden_sync_minutes" => {
+                    let v = r["value"].as_u64().ok_or("not a number")? as u32;
+                    if v > 1440 {
+                        return Err("bitwarden_sync_minutes too large".into());
+                    }
+                    s.bitwarden_sync_minutes = v;
+                }
                 "wall_value" => s.wall_value = arg("value")?.into(),
                 "engine" => s.engine = one_of(&address::ENGINES.map(|e| e.0))?,
                 // Taken only as the desktop would use it: an address with the words in it.
@@ -73,6 +139,111 @@ fn answer(request: &str) -> Result<Value, String> {
             }
             store::save(SETTINGS, &s);
             json!({ "ok": true })
+        }
+        "palette" => {
+            let q = r["query"].as_str().unwrap_or("");
+            let cmds: Vec<Value> = address::palette_commands(q)
+                .into_iter()
+                .map(|c| json!({ "id": c.id, "title": lang::tr(c.title), "hint": c.hint }))
+                .collect();
+            json!({ "commands": cmds })
+        }
+        "sync_status" => serde_json::to_value(sync::status()).map_err(|e| e.to_string())?,
+        "sync_configure" => {
+            let cfg = sync::SyncConfig {
+                mode: r["mode"].as_str().unwrap_or("off").into(),
+                passphrase: r["passphrase"].as_str().unwrap_or("").into(),
+                folder: r["folder"].as_str().unwrap_or("").into(),
+                webdav_url: r["webdav_url"].as_str().unwrap_or("").into(),
+                webdav_user: r["webdav_user"].as_str().unwrap_or("").into(),
+                webdav_pass: r["webdav_pass"].as_str().unwrap_or("").into(),
+                oauth_client_id: r["oauth_client_id"].as_str().unwrap_or("").into(),
+                oauth_client_secret: r["oauth_client_secret"].as_str().unwrap_or("").into(),
+                oauth_token: r["oauth_token"].as_str().unwrap_or("").into(),
+                nas_host: r["nas_host"].as_str().unwrap_or("").into(),
+                nas_port: r["nas_port"].as_u64().unwrap_or(0) as u16,
+                nas_user: r["nas_user"].as_str().unwrap_or("").into(),
+                nas_pass: r["nas_pass"].as_str().unwrap_or("").into(),
+                nas_share: r["nas_share"].as_str().unwrap_or("").into(),
+                nas_path: r["nas_path"].as_str().unwrap_or("").into(),
+                ssh_key: r["ssh_key"].as_str().unwrap_or("").into(),
+                ftp_tls: r["ftp_tls"].as_bool().unwrap_or(true),
+                device_name: r["device_name"].as_str().unwrap_or("").into(),
+                include_vault: r["include_vault"].as_bool().unwrap_or(false),
+            };
+            serde_json::to_value(sync::configure_full(cfg)?).map_err(|e| e.to_string())?
+        }
+        "sync_oauth_start" => {
+            let prov = arg("provider")?;
+            let cid = r["client_id"].as_str().unwrap_or("");
+            let csec = r["client_secret"].as_str().unwrap_or("");
+            serde_json::to_value(sync::start_oauth_login(prov, cid, csec)?).map_err(|e| e.to_string())?
+        }
+        "sync_oauth_poll" => serde_json::to_value(sync::oauth_poll()).map_err(|e| e.to_string())?,
+        "sync_detect_icloud" => json!({ "path": sync::detect_icloud_dir() }),
+        "sync_now" => {
+            let tabs: Vec<sync::SyncTab> = r["tabs"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| {
+                            Some(sync::SyncTab {
+                                url: t["url"].as_str()?.to_string(),
+                                title: t["title"].as_str().unwrap_or("").to_string(),
+                                pinned: t["pinned"].as_bool().unwrap_or(false),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            serde_json::to_value(sync::sync_now(tabs)?).map_err(|e| e.to_string())?
+        }
+        "sync_devices" => json!({ "devices": sync::other_devices() }),
+        "sync_reset" => {
+            sync::reset()?;
+            json!({ "ok": true })
+        }
+        "ai_status" => serde_json::to_value(ai::status(&settings())).map_err(|e| e.to_string())?,
+        "ai_set_key" => {
+            let prov = arg("provider")?;
+            let key = r["key"].as_str().unwrap_or("");
+            ai::set_key(prov, key)?;
+            json!({ "ok": true, "has_key": ai::has_key(prov) })
+        }
+        "ai_summarize" => {
+            let page = ai::PageContext {
+                title: r["title"].as_str().unwrap_or("").into(),
+                url: r["url"].as_str().unwrap_or("").into(),
+                text: r["text"].as_str().unwrap_or("").into(),
+            };
+            json!({ "answer": ai::summarize(&settings(), &page)? })
+        }
+        "ai_ask" => {
+            let question = arg("question")?;
+            let pages: Vec<ai::PageContext> = r["pages"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .map(|p| ai::PageContext {
+                            title: p["title"].as_str().unwrap_or("").into(),
+                            url: p["url"].as_str().unwrap_or("").into(),
+                            text: p["text"].as_str().unwrap_or("").into(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({ "answer": ai::ask(&settings(), question, &pages)? })
+        }
+        "ai_tidy_tabs" => {
+            let tabs: Vec<(u64, String, String)> = r["tabs"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| Some((t["id"].as_u64()?, t["title"].as_str().unwrap_or("").to_string(), t["url"].as_str().unwrap_or("").to_string())))
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({ "suggestions": ai::tidy_tabs(&settings(), &tabs)? })
         }
         "add keyword" => {
             let (word, template) = (arg("keyword")?, arg("template")?);
@@ -124,12 +295,238 @@ fn answer(request: &str) -> Result<Value, String> {
         // What stands for a site with no picture of its own.
         "letter" => json!({ "text": address::letter(arg("title")?, arg("url")?) }),
         "word" => json!({ "text": lang::tr(arg("text")?) }),
-        // What goes into every page: the bridge, the page's scripts, and the ad blocker's rules for WebKit.
+        // What goes into every page: the bridge, the page's scripts, ease.js, forms.js, and the ad blocker's rules for WebKit.
         "page" => json!({
             "bridge": include_str!("../../shared/bridge.js"),
             "page": include_str!("../../shared/page.js"),
+            "ease": include_str!("../../shared/ease.js"),
+            "forms": include_str!("../../shared/forms.js"),
             "shield": shield(&settings()),
         }),
+        // ---- Unified Self Password Manager & Direct Bitwarden / Vaultwarden RPCs ----
+        "vault_status" => {
+            let s = settings();
+            let bw = bitwarden::status();
+            let self_unlocked = vault::is_unlocked();
+            let self_count = vault::count();
+            let self_health = vault::health_report();
+            let (unlocked, count, health) = if s.passwords == "bitwarden" {
+                (bw.unlocked, bw.count, bw.health)
+            } else {
+                (self_unlocked, self_count, self_health)
+            };
+            json!({
+                "keeper": s.passwords,
+                "unlocked": unlocked,
+                "has_master": vault::has_master(),
+                "has_file": vault::has_file(),
+                "count": count,
+                "health": { "total": health.total, "reused": health.reused, "weak": health.weak },
+                "bw_connected": bw.connected,
+                "bw_unlocked": bw.unlocked,
+                "bw_server": bw.server,
+                "bw_email": bw.email,
+                "bw_last_sync": bw.last_sync,
+                "bw_count": bw.count,
+            })
+        }
+        "vault_unlock" => {
+            let s = settings();
+            let keeper = r["keeper"].as_str().unwrap_or(s.passwords.as_str());
+            if keeper == "bitwarden" {
+                let pw = arg("password")?;
+                match bitwarden::unlock_cached(pw) {
+                    Ok(n) => json!({ "ok": true, "count": n }),
+                    Err(e) => json!({ "error": e }),
+                }
+            } else if let Some(pw) = r["password"].as_str().filter(|p| !p.is_empty()) {
+                match vault::unlock_master(pw) {
+                    Ok(()) => json!({ "ok": true, "count": vault::count() }),
+                    Err(e) => json!({ "error": e }),
+                }
+            } else if let Some(dk) = r["device_key"].as_str().filter(|k| !k.is_empty()) {
+                let bytes = B64.decode(dk).map_err(|e| format!("device_key b64: {e}"))?;
+                match vault::unlock_device_key(&bytes) {
+                    Ok(()) => json!({ "ok": true, "count": vault::count() }),
+                    Err(e) => json!({ "error": e }),
+                }
+            } else {
+                json!({ "error": "password or device_key required" })
+            }
+        }
+        "vault_lock" => {
+            vault::lock();
+            bitwarden::lock();
+            json!({ "ok": true })
+        }
+        "vault_set_master" => {
+            let current = r["current"].as_str().filter(|s| !s.is_empty());
+            let next = r["next"].as_str().unwrap_or("");
+            match vault::set_master_password(current, next) {
+                Ok(sym) => json!({ "ok": true, "device_key": B64.encode(&*sym), "has_master": !next.is_empty() }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "vault_device_key" => match vault::current_sym_key() {
+            Some(k) => json!({ "device_key": B64.encode(&*k) }),
+            None => json!({ "locked": true }),
+        },
+        "vault_list" => {
+            let s = settings();
+            let url = arg("url")?;
+            let res = if s.passwords == "bitwarden" {
+                bitwarden::list_for_url(url, s.vault_require_https)
+            } else if s.passwords == "browser" {
+                vault::list_for_url(url, s.vault_require_https)
+            } else {
+                Ok(vec![])
+            };
+            match res {
+                Ok(items) => json!({
+                    "locked": false,
+                    "items": items.iter().map(|i| json!({
+                        "id": i.id, "name": i.name, "host": i.host, "user": i.user,
+                        "has_totp": i.has_totp, "favorite": i.favorite, "source": i.source
+                    })).collect::<Vec<_>>()
+                }),
+                Err(e) if e == "locked" => json!({ "locked": true, "items": [] }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "vault_search" => {
+            let s = settings();
+            let q = r["text"].as_str().unwrap_or("");
+            let res = if s.passwords == "bitwarden" {
+                bitwarden::search(q)
+            } else {
+                vault::search(q)
+            };
+            match res {
+                Ok(items) => json!({
+                    "locked": false,
+                    "items": items.iter().map(|i| json!({
+                        "id": i.id, "name": i.name, "host": i.host, "user": i.user,
+                        "has_totp": i.has_totp, "favorite": i.favorite, "source": i.source
+                    })).collect::<Vec<_>>()
+                }),
+                Err(e) if e == "locked" => json!({ "locked": true, "items": [] }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "vault_get" => {
+            let s = settings();
+            let id = arg("id")?;
+            let verify_url = r["url"].as_str().filter(|u| !u.is_empty());
+            let res = if s.passwords == "bitwarden" {
+                bitwarden::get_secret(id, verify_url, s.vault_require_https)
+            } else {
+                vault::get_secret(id, verify_url, s.vault_require_https)
+            };
+            match res {
+                Ok(sec) => json!({
+                    "user": sec.user.as_str(),
+                    "pass": sec.pass.as_str(),
+                    "totp": sec.totp_code,
+                    "totp_ttl": sec.totp_ttl,
+                }),
+                Err(e) if e == "locked" => json!({ "locked": true }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "vault_save" => {
+            let s = settings();
+            let url = r["url"].as_str().unwrap_or("").to_string();
+            let entry = vault::VaultEntry {
+                id: r["id"].as_str().unwrap_or("").to_string(),
+                name: r["name"].as_str().unwrap_or("").to_string(),
+                uris: if url.is_empty() {
+                    vec![]
+                } else {
+                    vec![vault::VaultUri { uri: url, match_mode: r["match_mode"].as_u64().unwrap_or(0) as u8 }]
+                },
+                user: r["user"].as_str().unwrap_or("").to_string(),
+                pass: r["pass"].as_str().unwrap_or("").to_string(),
+                totp: r["totp"].as_str().unwrap_or("").to_string(),
+                notes: r["notes"].as_str().unwrap_or("").to_string(),
+                favorite: r["favorite"].as_bool().unwrap_or(false),
+                ..Default::default()
+            };
+            let res = if s.passwords == "bitwarden" {
+                bitwarden::save_cipher(entry)
+            } else {
+                vault::save_entry(entry)
+            };
+            match res {
+                Ok((id, prev)) => json!({
+                    "ok": true,
+                    "id": id,
+                    "previous": prev.map(|p| json!({
+                        "id": p.id, "name": p.name, "user": p.user, "pass": p.pass,
+                        "url": p.uris.first().map(|u| u.uri.clone()).unwrap_or_default(),
+                        "totp": p.totp, "notes": p.notes, "favorite": p.favorite
+                    }))
+                }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "vault_delete" => {
+            let s = settings();
+            let id = arg("id")?;
+            let res = if s.passwords == "bitwarden" {
+                bitwarden::delete_cipher(id).map(|_| ())
+            } else {
+                vault::delete_entry(id).map(|_| ())
+            };
+            match res {
+                Ok(()) => json!({ "ok": true }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "vault_generate" => {
+            let len = r["length"].as_u64().unwrap_or(20) as usize;
+            let upper = r["upper"].as_bool().unwrap_or(true);
+            let lower = r["lower"].as_bool().unwrap_or(true);
+            let digits = r["digits"].as_bool().unwrap_or(true);
+            let symbols = r["symbols"].as_bool().unwrap_or(true);
+            json!({ "password": crypto::generate_password(len, upper, lower, digits, symbols) })
+        }
+        "vault_import" => {
+            let text = arg("text")?;
+            match vault::import_text(text) {
+                Ok(n) => json!({ "ok": true, "imported": n }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "vault_export" => match vault::export_bitwarden_json() {
+            Ok(data) => json!({ "ok": true, "data": data }),
+            Err(e) => json!({ "error": e }),
+        },
+        "bw_login" => {
+            let s = settings();
+            let server = r["server"].as_str().unwrap_or(&s.bitwarden_server);
+            let email = r["email"].as_str().unwrap_or(&s.bitwarden_email);
+            let pw = arg("password")?;
+            let ca = r["ca_pem"].as_str().unwrap_or(&s.bitwarden_ca_pem);
+            let tf = match (r["two_factor_provider"].as_u64(), r["two_factor_token"].as_str()) {
+                (Some(p), Some(tok)) if !tok.trim().is_empty() => Some((p as u8, tok)),
+                _ => None,
+            };
+            match bitwarden::login(server, email, pw, tf, ca) {
+                Ok(bitwarden::LoginOutcome::Ok { count }) => json!({ "ok": true, "count": count }),
+                Ok(bitwarden::LoginOutcome::TwoFactorRequired { providers }) => json!({
+                    "two_factor": providers.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect::<Vec<_>>()
+                }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        "bw_sync" => match bitwarden::sync() {
+            Ok(n) => json!({ "ok": true, "count": n }),
+            Err(e) => json!({ "error": e }),
+        },
+        "bw_logout" => {
+            bitwarden::logout();
+            json!({ "ok": true })
+        },
         // While an address is typed: the tabs given, the bookmarks and the history, best first, and the rest of an address begun.
         "suggest" => {
             let text = arg("text")?;
@@ -331,7 +728,7 @@ const HISTORY: &str = "history.json";
 const DOWNLOADS: &str = "downloads.json";
 
 fn settings() -> store::Settings {
-    store::load(SETTINGS)
+    store::load_settings()
 }
 
 /// The ad blocker's rules, as WebKit takes them, with the sites left alone; none when it is off. WebKit applies

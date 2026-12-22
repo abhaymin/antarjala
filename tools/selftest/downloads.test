@@ -15,6 +15,10 @@ dlresume big.bin
 wait 1000
 expect download big.bin going
 mark downloads-going
+# Downloads is a tab of its own; closed, the page is in front again.
+expect tabs 2
+key Close
+expect tabs 1
 wait 30000
 expect download big.bin done
 expect sha big.bin 9952b57f5db1f04c941c5934a9e67c7505ca5e1033215371221f5d1572079f73
@@ -22,7 +26,10 @@ js location.href = '/refused.bin'
 wait 2500
 expect download refused.bin none
 expect told refused.bin couldn't finish
+key Downloads
+wait 800
 mark downloads-told
+key Close
 # A form's answer: sent with POST, so the engine fetches it with the form's fields, not the browser's own GET.
 go http://127.0.0.1:8765/phone.html
 js (function () { var f = document.createElement('form'); f.method = 'post'; f.action = '/form.bin'; var i = document.createElement('input'); i.name = 'word'; i.value = 'yes'; f.appendChild(i); document.body.appendChild(f); f.submit(); return 1 })()

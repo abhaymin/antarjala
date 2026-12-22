@@ -19,8 +19,10 @@ pub const SHIELD: &str = include_str!("../shared/shield.json");
 pub const READER: &str = include_str!("../shared/reader.js");
 pub const VEIL: &str = include_str!("../shared/veil.js");
 pub const FORMS: &str = include_str!("../shared/forms.js");
+pub const EASE: &str = include_str!("../shared/ease.js");
 pub const PAGE: &str = include_str!("../shared/page.js");
 pub const BRIDGE: &str = include_str!("../shared/bridge.js");
+pub const AGENT: &str = include_str!("../shared/agent.js");
 /// Says when a form is sent with POST: a download that answers one is fetched again only by the engine,
 /// which still has the form's fields (the browser's own downloads would ask with a plain GET).
 const SENT: &str = r#"(function () {
@@ -71,23 +73,44 @@ impl Link {
 
 pub struct Web {
     pub context: wry::WebContext,
+    pub space_contexts: std::collections::HashMap<usize, wry::WebContext>,
     pub shield: native::Shield,
     pub settled: bool,
     pub held: Vec<(WebViewHandle, String)>,
     /// A card is open over the page, so Esc is the browser's, not the page's.
     pub overlay: Rc<std::cell::Cell<bool>>,
+    pub pending_eval: std::collections::HashMap<u64, Box<dyn FnOnce(Result<String, String>) + 'static>>,
+    pub eval_seq: u64,
 }
 
 impl Web {
     pub fn new() -> Web {
         Web {
             context: wry::WebContext::new(Some(store::home().join("site-data"))),
+            space_contexts: std::collections::HashMap::new(),
             shield: native::Shield::default(),
             settled: false,
             held: vec![],
             overlay: Rc::new(std::cell::Cell::new(false)),
+            pending_eval: std::collections::HashMap::new(),
+            eval_seq: 1,
         }
     }
+}
+
+/// Evaluates a JS expression returning a JSON string in `tab_id` and sends the result to `done`.
+pub fn eval_json(b: &mut Browser, tab_id: u64, expr: &str, cx: &Context<Browser>, done: impl FnOnce(Result<String, String>) + 'static) {
+    let Some(view) = b.tab(tab_id).and_then(|t| t.view.clone()) else {
+        done(Err("Tab has no loaded page yet.".into()));
+        return;
+    };
+    let req_id = b.web.eval_seq;
+    b.web.eval_seq += 1;
+    b.web.pending_eval.insert(req_id, Box::new(done));
+    let wrapped = format!(
+        "(function(){{ try {{ var r = ({expr}); if (window.__searchPost) window.__searchPost('searchAgentRes', JSON.stringify({{id:{req_id},ok:true,data:String(r)}})); }} catch(e) {{ if (window.__searchPost) window.__searchPost('searchAgentRes', JSON.stringify({{id:{req_id},ok:false,error:String(e)}})); }} }})();"
+    );
+    let _ = view.read(cx).raw().evaluate_script(&wrapped);
 }
 
 /// Once per launch: the block list, compiled by the engine that can (WebKit's rule lists).
@@ -154,7 +177,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
     // not at all when a password manager's extension keeps the passwords.
     let forms = crate::vault::keeper(&b.settings) != crate::vault::Keeper::Extension;
     let page_forms = if forms && !native::NATIVE_FORMS { FORMS } else { "" };
-    let setup = format!("{}\n{SENT}\n{extensions}", setup_script(b));
+    let setup = format!("{}\n{EASE}\n{AGENT}\n{SENT}\n{extensions}", setup_script(b));
     // When this tab last sent a form with POST: set and read on the engine's own thread, as both come.
     let sent = std::sync::Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
     let sent2 = sent.clone();
@@ -163,6 +186,10 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
     let put2 = put.clone();
     let builder = if private {
         wry::WebViewBuilder::new().with_incognito(true)
+    } else if b.settings.space_containers && b.space > 0 {
+        let sp = b.space;
+        let ctx = b.web.space_contexts.entry(sp).or_insert_with(|| wry::WebContext::new(Some(store::home().join(format!("site-data-space-{sp}")))));
+        wry::WebViewBuilder::new_with_web_context(ctx)
     } else {
         wry::WebViewBuilder::new_with_web_context(&mut b.web.context)
     };
@@ -229,6 +256,10 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
                 let mut put = put2.lock().unwrap();
                 put.iter().position(|(u, _)| *u == url).map(|i| put.remove(i).1)
             };
+            // One the browser's own downloads took over: the engine says it stopped, but its row is theirs.
+            if !ok && told.is_none() {
+                return;
+            }
             let path = path.or(told).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
             l6.send(move |b, _, cx| {
                 let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -310,6 +341,7 @@ fn loaded(b: &mut Browser, id: u64, ev: wry::PageLoadEvent, url: String, cx: &mu
                 apply_sheet(b, id);
             }
             dusk(b, id);
+            ease(b, id);
         }
     }
     b.save_soon(cx);
@@ -322,6 +354,19 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
     let m = env["m"].as_str().unwrap_or("").to_string();
     match env["h"].as_str().unwrap_or("") {
         "searchVeil" => veiled(b, id, &m, cx),
+        "searchAgentRes" => {
+            if let Ok(p) = serde_json::from_str::<serde_json::Value>(&m) {
+                if let Some(req_id) = p["id"].as_u64() {
+                    if let Some(cb) = b.web.pending_eval.remove(&req_id) {
+                        if p["ok"] == true {
+                            cb(Ok(p["data"].as_str().unwrap_or("").to_string()));
+                        } else {
+                            cb(Err(p["error"].as_str().unwrap_or("script error").to_string()));
+                        }
+                    }
+                }
+            }
+        }
         // Where the sign-in script has its own world, the page's bridge never speaks for it.
         "searchForms" if !native::NATIVE_FORMS => crate::vault::message(b, id, &m, cx),
         "searchExt" => crate::ext::message(b, crate::ext::Ctx::Tab(id), &m, w, cx),
@@ -571,10 +616,25 @@ fn dusk(b: &Browser, id: u64) {
     run_js(b, id, &format!("window.__searchDusk && window.__searchDusk({})", dusk_on(b, &url)));
 }
 
+fn ease_percent(text_size: &str) -> u32 {
+    match text_size {
+        "large" => 115,
+        "larger" => 130,
+        "largest" => 150,
+        _ => 100,
+    }
+}
+
+fn ease(b: &Browser, id: u64) {
+    let pct = ease_percent(&b.settings.text_size);
+    run_js(b, id, &format!("window.__antarjalaEase && window.__antarjalaEase({}, {}, {pct})", b.settings.easy_read, b.settings.calm));
+}
+
 pub fn dusk_all(b: &Browser) {
     let ids: Vec<u64> = b.tabs_all().filter(|t| t.handle.is_some()).map(|t| t.id).collect();
     for id in ids {
         dusk(b, id);
+        ease(b, id);
     }
 }
 

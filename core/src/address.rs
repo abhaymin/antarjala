@@ -333,6 +333,53 @@ pub fn complete(typed: &str, hits: &[Hit]) -> Option<String> {
     })
 }
 
+/// Built-in commands accessible from the address bar (`>cmd` or exact keyword match).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaletteCmd {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub hint: &'static str,
+    pub keywords: &'static [&'static str],
+}
+
+pub const PALETTE_CMDS: [PaletteCmd; 13] = [
+    PaletteCmd { id: "settings", title: "Open Settings", hint: "Ctrl+,", keywords: &["settings", "prefs", "preferences", "config"] },
+    PaletteCmd { id: "passwords", title: "Open Passwords", hint: "Ctrl+Alt+L", keywords: &["passwords", "vault", "bitwarden", "logins"] },
+    PaletteCmd { id: "downloads", title: "Open Downloads", hint: "Ctrl+Shift+J", keywords: &["downloads", "files"] },
+    PaletteCmd { id: "history", title: "Open History", hint: "Ctrl+Y", keywords: &["history", "recent"] },
+    PaletteCmd { id: "bookmarks", title: "Open Bookmarks", hint: "", keywords: &["bookmarks", "saved", "favorites"] },
+    PaletteCmd { id: "extensions", title: "Open Extensions", hint: "", keywords: &["extensions", "addons", "store"] },
+    PaletteCmd { id: "sync", title: "Sync Now", hint: "", keywords: &["sync", "backup"] },
+    PaletteCmd { id: "ai", title: "AI Assistant", hint: "Ctrl+Shift+A", keywords: &["ai", "ask", "summarize", "assistant"] },
+    PaletteCmd { id: "compact", title: "Toggle Compact Sidebar", hint: "Ctrl+Alt+S", keywords: &["compact", "icons", "rail", "sidebar"] },
+    PaletteCmd { id: "fold", title: "Toggle Auto-Hide Sidebar", hint: "Ctrl+S", keywords: &["fold", "hide sidebar", "zen"] },
+    PaletteCmd { id: "split", title: "Toggle Split View", hint: "Ctrl+Alt+N", keywords: &["split", "side by side"] },
+    PaletteCmd { id: "dusk", title: "Toggle Dark Pages (Dusk)", hint: "Ctrl+Shift+D", keywords: &["dusk", "dark mode", "invert"] },
+    PaletteCmd { id: "private", title: "New Private Tab", hint: "Ctrl+Shift+N", keywords: &["private", "incognito"] },
+];
+
+/// Returns matching built-in commands when typing `>...` or an exact command alias.
+pub fn palette_commands(query: &str) -> Vec<PaletteCmd> {
+    let q = query.trim();
+    if let Some(rest) = q.strip_prefix('>') {
+        let needle = rest.trim().to_lowercase();
+        return PALETTE_CMDS
+            .iter()
+            .copied()
+            .filter(|c| needle.is_empty() || c.title.to_lowercase().contains(&needle) || c.keywords.iter().any(|k| k.contains(&needle)))
+            .collect();
+    }
+    let low = q.to_lowercase();
+    if low.is_empty() || low.contains('.') || low.contains('/') {
+        return vec![];
+    }
+    PALETTE_CMDS
+        .iter()
+        .copied()
+        .filter(|c| c.keywords.iter().any(|k| *k == low))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,5 +504,14 @@ mod tests {
         assert_eq!(complete("GIT", &hits).as_deref(), Some("GIT-scm.com"));
         assert_eq!(complete("github.com", &hits), None);
         assert_eq!(complete("two words", &hits), None);
+    }
+
+    #[test]
+    fn command_palette_matches_prefix_and_aliases() {
+        assert_eq!(palette_commands(">").len(), PALETTE_CMDS.len());
+        assert_eq!(palette_commands(">sync").first().map(|c| c.id), Some("sync"));
+        assert_eq!(palette_commands("compact").first().map(|c| c.id), Some("compact"));
+        assert!(palette_commands("https://example.com").is_empty());
+        assert!(palette_commands("random search").is_empty());
     }
 }

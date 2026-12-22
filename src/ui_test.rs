@@ -115,6 +115,31 @@ fn tabs_are_dragged_onto_rows_pins_and_group_headings(cx: &mut TestAppContext) {
     .unwrap();
     assert!(b.read_with(cx, |b, _| b.side_shown), "the edge strip brings the column back");
 
+    // Compact icons-only rail and Zen folded edge-hover reveal.
+    cx.update_window(window, |_, w, cx| {
+        b.update(cx, |b, cx| {
+            b.settings.side_hides = false;
+            b.side_shown = false;
+            b.toggle_compact_side(cx);
+        });
+        w.render_frame(cx);
+        assert!(b.read(cx).settings.side_compact, "compact sidebar mode toggles on");
+        b.update(cx, |b, cx| b.toggle_fold(cx));
+        w.render_frame(cx);
+        assert!(b.read(cx).settings.folded, "fold hides the sidebar");
+        w.pointer_move(point(px(2.), px(300.)), None, cx);
+        w.render_frame(cx);
+        assert!(b.read(cx).side_shown, "hovering the edge reveals a folded sidebar");
+        b.update(cx, |b, cx| b.toggle_sidebar_button(cx));
+        w.render_frame(cx);
+        let st = b.read(cx);
+        assert!(!st.settings.folded && !st.settings.side_hides && !st.side_shown, "sidebar button pins it back open");
+        b.update(cx, |b, cx| b.toggle_compact_side(cx));
+        w.render_frame(cx);
+        assert!(!b.read(cx).settings.side_compact, "compact toggles back to expanded");
+    })
+    .unwrap();
+
     // Settings is a tab only the app opens: no address, link or extension reaches it.
     use crate::browser::SETTINGS_URL;
     cx.update_window(window, |_, w, cx| {
@@ -132,6 +157,27 @@ fn tabs_are_dragged_onto_rows_pins_and_group_headings(cx: &mut TestAppContext) {
             b.load(other, SETTINGS_URL, w, cx);
             assert_eq!(b.tab(other).map(|t| t.url.as_str()), Some(""), "a tab can't be sent to Settings");
             assert_eq!(crate::address::destination(SETTINGS_URL, "https://duckduckgo.com/?q=%s", &[]).as_deref().map(|u| u.starts_with("search:")), Some(false), "typing it searches the words");
+        });
+        w.render_frame(cx);
+    })
+    .unwrap();
+    // Downloads is a tab as well, one of them, that nothing else opens or leads away.
+    use crate::browser::DOWNLOADS_URL;
+    cx.update_window(window, |_, w, cx| {
+        b.update(cx, |b, cx| {
+            b.open_panel("downloads", w, cx);
+            let d = b.active();
+            assert!(b.panel.is_none(), "Downloads doesn't float");
+            assert_eq!(b.tab(d).map(|t| t.url.as_str()), Some(DOWNLOADS_URL), "Downloads opens as a tab");
+            b.open_panel("downloads", w, cx);
+            assert_eq!(b.cur().tabs.iter().filter(|t| t.url == DOWNLOADS_URL).count(), 1, "a second open selects the same tab");
+            b.load(d, "https://example.com/", w, cx);
+            assert_eq!(b.tab(d).map(|t| t.url.as_str()), Some(DOWNLOADS_URL), "nothing navigates Downloads away");
+            let other = b.new_tab(DOWNLOADS_URL, false, None);
+            assert_eq!(b.tab(other).map(|t| t.url.as_str()), Some(""), "a new tab can't be made at Downloads' address");
+            b.close(d, w, cx);
+            b.reopen(w, cx);
+            assert_eq!(b.tab(b.active()).map(|t| t.url.as_str()), Some(DOWNLOADS_URL), "closed, it comes back");
         });
         w.render_frame(cx);
     })

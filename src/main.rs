@@ -13,6 +13,8 @@
 mod browser;
 mod ext;
 mod fetch;
+mod ipc;
+mod mcp;
 mod selftest;
 mod keys;
 mod native;
@@ -76,6 +78,16 @@ pub fn glass_region(window: &Window) -> [i64; 4] {
 
 fn main() {
     let given: Vec<String> = std::env::args().skip(1).collect();
+    if given.iter().any(|a| a == "--mcp") {
+        mcp::run_stdio_bridge();
+        return;
+    }
+    if std::env::var_os("SEARCH_TEST").is_none() && !given.iter().any(|a| a == "--new-window") {
+        let urls: Vec<String> = given.iter().filter(|a| !a.starts_with('-')).cloned().collect();
+        if ipc::try_handoff(&urls) {
+            return;
+        }
+    }
     app().run(move |cx| {
         gpui_kit::init(cx);
         let options = WindowOptions {
@@ -124,6 +136,10 @@ fn main() {
                     }
                 }
                 ext::start(b, window, cx);
+                ipc::start_server();
+                if b.settings.mcp_enabled {
+                    mcp::start_live_server();
+                }
                 selftest::start(b, cx);
             });
         });

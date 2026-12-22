@@ -62,6 +62,13 @@ pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
     std::fs::read(home().join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// Loads `settings.json` with every field normalized to safe, cross-platform bounds.
+pub fn load_settings() -> Settings {
+    let mut s: Settings = load("settings.json");
+    s.normalize();
+    s
+}
+
 /// Written whole and swapped in, so a crash mid-write never leaves half a file.
 pub fn save<T: Serialize>(name: &str, value: &T) {
     let path = home().join(name);
@@ -71,6 +78,21 @@ pub fn save<T: Serialize>(name: &str, value: &T) {
             let _ = std::fs::rename(&tmp, &path);
         }
     }
+}
+
+/// Writes a sensitive file atomically with owner-only permissions (`0o600`) on Unix.
+pub fn save_private(name: &str, bytes: &[u8]) -> Result<(), String> {
+    let dir = home();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 pub fn now() -> u64 {
@@ -104,6 +126,7 @@ pub struct Settings {
     pub language: String,
     pub side_position: String,
     pub side_hides: bool,
+    pub side_compact: bool,
     pub hide_new_tab_row: bool,
     pub wall_behind: bool,
     pub wall_strength: f32,
@@ -112,24 +135,156 @@ pub struct Settings {
     pub page_card: bool,
     /// The tab in front fills as you scroll down its page (Search's "Show how far you've read").
     pub shows_reading: bool,
-    /// Who keeps passwords: "browser" (the built-in store), "app" (a password manager's app, through
-    /// its adapter) or "extension" (a password manager's extension; the browser stays out of its way).
+    /// Who keeps passwords: "browser" (the built-in encrypted self-vault), "bitwarden" (direct
+    /// native Bitwarden/Vaultwarden integration, zero plugins), "app" (external desktop adapter),
+    /// "extension" (desktop extension), or "system" (OS autofill service on mobile).
     pub passwords: String,
     /// The app, for "app": one of vault::APPS by name, or the full path of your own adapter.
     /// Set only from Settings: it is a command the browser runs.
     pub password_app: String,
-    /// For "browser": a sign-in that was sent is "save"d on its own (with Undo), or "ask"ed about first.
+    /// For "browser" / "bitwarden": a sign-in that was sent is "save"d on its own (with Undo), or "ask"ed about first.
     pub password_saving: String,
+    /// Minutes of inactivity before the vault auto-locks (0 = keep unlocked for session).
+    pub vault_lock_minutes: u32,
+    /// Allow OS keyring / Keystore / Keychain key wrapping for convenient unlock.
+    pub vault_biometric: bool,
+    /// Seconds before a copied password is cleared from the clipboard.
+    pub vault_clipboard_seconds: u32,
+    /// Refuse to autofill passwords on non-HTTPS pages (except localhost / 127.0.0.1 / [::1]).
+    pub vault_require_https: bool,
+    /// Direct Bitwarden or self-hosted Vaultwarden server URL.
+    pub bitwarden_server: String,
+    /// Email address for direct Bitwarden / Vaultwarden sign-in.
+    pub bitwarden_email: String,
+    /// Optional path to a custom root CA PEM file for self-hosted Vaultwarden servers.
+    pub bitwarden_ca_pem: String,
+    /// Minutes between background Bitwarden/Vaultwarden syncs (0 = manual only).
+    pub bitwarden_sync_minutes: u32,
+    /// Isolate cookies and site storage per Space (Work vs Personal containers).
+    pub space_containers: bool,
+    /// Always show a compact URL/security bar at the top of the sidebar column.
+    pub show_address_bar: bool,
+    /// Zero-server encrypted sync backend: "off", "folder", "webdav", "gdrive", "onedrive", "dropbox", "icloud", "sftp", "ftp", "smb", or "nfs".
+    pub sync_mode: String,
+    /// Local folder path for folder / iCloud+ encrypted sync.
+    pub sync_folder: String,
+    /// WebDAV server URL for direct encrypted sync (NAS / Nextcloud).
+    pub sync_webdav_url: String,
+    /// WebDAV username (password lives only in private sync.key).
+    pub sync_webdav_user: String,
+    /// Optional OAuth 2.0 client ID for Google Drive / OneDrive / Dropbox sync.
+    pub sync_oauth_client_id: String,
+    /// Local NAS host or IP for SFTP, FTP/FTPS, SMB, or NFS sync.
+    pub sync_nas_host: String,
+    /// Local NAS port (0 = protocol default: 22 SFTP, 21 FTP/FTPS, 445 SMB, 2049 NFS).
+    pub sync_nas_port: u16,
+    /// Local NAS username (password lives only in private sync.key).
+    pub sync_nas_user: String,
+    /// SMB share name or NFS export path.
+    pub sync_nas_share: String,
+    /// Remote directory path (SFTP/FTP/SMB/NFS) or local mount override path.
+    pub sync_nas_path: String,
+    /// Optional SSH private key path for SFTP sync.
+    pub sync_ssh_key: String,
+    /// Require explicit FTPS (AUTH TLS / PROT P) for FTP sync.
+    pub sync_ftp_tls: bool,
+    /// Include the encrypted self-vault (`vault.enc`) inside synced snapshots.
+    pub sync_include_vault: bool,
+    /// Human-readable device label shown in "Tabs from other devices".
+    pub sync_device_name: String,
+    /// Enable the built-in MCP server for AI coding agents (off by default).
+    pub mcp_enabled: bool,
+    /// Allow MCP agents to click/type on non-sensitive pages (off by default).
+    pub mcp_allow_interact: bool,
+    /// Enable the optional BYOK / local-first AI assistant (off by default).
+    pub ai_enabled: bool,
+    /// AI provider: "ollama", "gemini", "openai", "anthropic", or "openrouter".
+    pub ai_provider: String,
+    /// Base URL for Ollama / OpenAI-compatible AI providers.
+    pub ai_endpoint: String,
+    /// Model identifier for the chosen AI provider.
+    pub ai_model: String,
     /// On a phone: the bar at the "bottom" of the screen, or the "top".
     pub bar: String,
     /// A phone's private tabs: "dark", always, or "own", the look of the other tabs.
     pub private_look: String,
-    /// A phone's text: "phone", as the phone has it, or "large", "larger", "largest", the app's words and the pages.
+    /// Text size: "phone", as the system has it, or "large", "larger", "largest".
     pub text_size: String,
     /// Pages in a plain font, with room between letters, words and lines: easier to read with dyslexia.
     pub easy_read: bool,
     /// Pages that keep still and play nothing by themselves, and an app that does not move: fewer distractions.
     pub calm: bool,
+}
+
+impl Settings {
+    /// Clamps and validates every field so all platforms share identical config invariants.
+    pub fn normalize(&mut self) {
+        if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
+            self.theme = "system".into();
+        }
+        if !matches!(self.layout.as_str(), "side" | "top") {
+            self.layout = "side".into();
+        }
+        if !matches!(self.side_position.as_str(), "left" | "right") {
+            self.side_position = "left".into();
+        }
+        if !matches!(self.wall.as_str(), "none" | "colour" | "gradient" | "picture") {
+            self.wall = "none".into();
+        }
+        self.wall_strength = self.wall_strength.clamp(0.0, 1.0);
+        self.glass_clear = self.glass_clear.clamp(0.0, 1.0);
+        if !matches!(self.passwords.as_str(), "browser" | "bitwarden" | "app" | "extension" | "system") {
+            self.passwords = "browser".into();
+        }
+        if !matches!(self.password_saving.as_str(), "save" | "ask") {
+            self.password_saving = "save".into();
+        }
+        if !matches!(self.vault_lock_minutes, 0 | 5 | 15 | 30 | 60) {
+            self.vault_lock_minutes = 15;
+        }
+        if !matches!(self.vault_clipboard_seconds, 15 | 30 | 60) {
+            self.vault_clipboard_seconds = 30;
+        }
+        self.bitwarden_server = self.bitwarden_server.trim().trim_end_matches('/').to_string();
+        if self.bitwarden_server.is_empty() {
+            self.bitwarden_server = "https://vault.bitwarden.com".into();
+        }
+        self.bitwarden_email = self.bitwarden_email.trim().to_string();
+        self.bitwarden_ca_pem = self.bitwarden_ca_pem.trim().to_string();
+        if !matches!(self.sync_mode.as_str(), "off" | "folder" | "webdav" | "gdrive" | "onedrive" | "dropbox" | "icloud" | "sftp" | "ftp" | "smb" | "nfs") {
+            self.sync_mode = "off".into();
+        }
+        self.sync_folder = self.sync_folder.trim().to_string();
+        self.sync_webdav_url = self.sync_webdav_url.trim().trim_end_matches('/').to_string();
+        self.sync_webdav_user = self.sync_webdav_user.trim().to_string();
+        self.sync_oauth_client_id = self.sync_oauth_client_id.trim().to_string();
+        self.sync_nas_host = self.sync_nas_host.trim().to_string();
+        self.sync_nas_user = self.sync_nas_user.trim().to_string();
+        self.sync_nas_share = self.sync_nas_share.trim().to_string();
+        self.sync_nas_path = self.sync_nas_path.trim().to_string();
+        self.sync_ssh_key = self.sync_ssh_key.trim().to_string();
+        self.sync_device_name = self.sync_device_name.trim().to_string();
+        if !matches!(self.ai_provider.as_str(), "ollama" | "gemini" | "openai" | "anthropic" | "openrouter") {
+            self.ai_provider = "ollama".into();
+        }
+        self.ai_endpoint = self.ai_endpoint.trim().trim_end_matches('/').to_string();
+        if self.ai_endpoint.is_empty() {
+            self.ai_endpoint = "http://127.0.0.1:11434".into();
+        }
+        self.ai_model = self.ai_model.trim().to_string();
+        if self.ai_model.is_empty() {
+            self.ai_model = "llama3.2".into();
+        }
+        if !matches!(self.bar.as_str(), "bottom" | "top") {
+            self.bar = "bottom".into();
+        }
+        if !matches!(self.private_look.as_str(), "dark" | "own") {
+            self.private_look = "dark".into();
+        }
+        if !matches!(self.text_size.as_str(), "phone" | "large" | "larger" | "largest") {
+            self.text_size = "phone".into();
+        }
+    }
 }
 
 /// "yt cats" goes to `template` with %s as the words (Keyword.swift).
@@ -166,6 +321,7 @@ impl Default for Settings {
             language: String::new(),
             side_position: "left".into(),
             side_hides: false,
+            side_compact: false,
             hide_new_tab_row: false,
             wall_behind: false,
             wall_strength: 1.0,
@@ -175,6 +331,36 @@ impl Default for Settings {
             passwords: "browser".into(),
             password_app: "rbw".into(),
             password_saving: "save".into(),
+            vault_lock_minutes: 15,
+            vault_biometric: true,
+            vault_clipboard_seconds: 30,
+            vault_require_https: true,
+            bitwarden_server: "https://vault.bitwarden.com".into(),
+            bitwarden_email: String::new(),
+            bitwarden_ca_pem: String::new(),
+            bitwarden_sync_minutes: 15,
+            space_containers: false,
+            show_address_bar: false,
+            sync_mode: "off".into(),
+            sync_folder: String::new(),
+            sync_webdav_url: String::new(),
+            sync_webdav_user: String::new(),
+            sync_oauth_client_id: String::new(),
+            sync_nas_host: String::new(),
+            sync_nas_port: 0,
+            sync_nas_user: String::new(),
+            sync_nas_share: String::new(),
+            sync_nas_path: String::new(),
+            sync_ssh_key: String::new(),
+            sync_ftp_tls: true,
+            sync_include_vault: false,
+            sync_device_name: String::new(),
+            mcp_enabled: false,
+            mcp_allow_interact: false,
+            ai_enabled: false,
+            ai_provider: "ollama".into(),
+            ai_endpoint: "http://127.0.0.1:11434".into(),
+            ai_model: "llama3.2".into(),
             bar: "bottom".into(),
             private_look: "dark".into(),
             text_size: "phone".into(),
@@ -297,6 +483,11 @@ pub struct Download {
     pub paused: bool,
 }
 
+/// Only remove completed history entries. Leave files and unfinished jobs alone.
+pub fn clear_finished_downloads(downloads: &mut Vec<Download>) {
+    downloads.retain(|d| !d.done);
+}
+
 /// Persist regular downloads only, including when saving while a private download runs.
 pub fn downloads_for_disk(downloads: &[Download]) -> Vec<Download> {
     downloads.iter().filter(|d| !d.private).cloned().collect()
@@ -413,6 +604,19 @@ mod tests {
         let mut restored: Vec<SavedTab> = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(restored.pop().unwrap().url, "https://example.org/104");
         assert_eq!(closed_for_disk(&restored), restored);
+    }
+
+    #[test]
+    fn clear_finished_preserves_unfinished_jobs_and_privacy() {
+        let paused = Download { path: "paused".into(), paused: true, ..Default::default() };
+        let active = Download { path: "active".into(), private: true, ..Default::default() };
+        let mut rows = vec![
+            Download { done: true, ..Default::default() }, paused.clone(), active.clone(),
+            Download { private: true, done: true, ..Default::default() },
+        ];
+        clear_finished_downloads(&mut rows);
+        assert_eq!(rows, vec![paused.clone(), active]);
+        assert_eq!(downloads_for_disk(&rows), vec![paused]);
     }
 
     #[test]
