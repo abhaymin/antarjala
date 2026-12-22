@@ -17,8 +17,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux keyring dependencies
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libsecret-1-dev pkg-config
       - name: Test base core
         run: cargo test -p antarjala-core --locked
+      - name: Test standalone generation engine
+        run: cargo test -p antarjala-core --features sync-crypto --locked
       - name: Test encrypted and network features
         run: cargo test -p antarjala-core --features sync-network,sync-ffi --locked
       - name: Build native sync ABI

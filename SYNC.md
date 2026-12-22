@@ -48,76 +48,27 @@ iCloud+ is the subscription tier; the relevant storage service is iCloud Drive. 
 - Dropbox: https://developers.dropbox.com/oauth-guide
 - Apple: https://support.apple.com/en-in/118443 and https://developer.apple.com/documentation/uikit/providing-access-to-directories
 
-## Experimental implementation increment
+## Compatibility of the experimental bookmark bridge
 
-The Rust core now includes a bookmark-only versioned manifest, logical revisions,
-explicit deletion tombstones and deterministic merge. The opt-in
-`sync-crypto` feature adds an authenticated AES-256-GCM envelope with per-object
-random HKDF salt and nonce, plus immutable publication to an explicitly selected
-local directory using hard links (unsupported filesystems fail closed). Stage 2
-preparation adds randomized OAuth S256 PKCE/state generation and provider
-binding. The VLang catalog mirrors the Rust provider identifiers and transport
-categories; it is not yet connected to Rust through FFI.
+The desktop and phone clients continue to use the existing `sync`, `sync_cloud`
+and `sync_nas` modules with per-device `.enc` snapshots. Their configuration,
+credential handling and on-disk format are unchanged.
 
-**Not production ready:** no account registration, authorization URL/callback or
-token exchange, cloud requests, keyring/password KDF, key recovery, sync worker,
-remote discovery, replay detection, live browser capture or settings UI. The
-folder prototype requires a trusted directory, does not guarantee crash
-durability or support every mounted filesystem, and does not mount NAS/cloud
-shares. It does not accept passwords as vault keys. No provider has passed the
-acceptance gates; no live data is synchronized. Future capture must enforce
-private-data and sensitive URL exclusions separately.
+The optional `sync_generations` module is a separate bookmark-only prototype.
+Its `.sync` files use random names and keys. They cannot be imported as
+`.enc` snapshots. Use a separate test directory and vault. There is no automatic
+migration or fallback between formats. The VLang bridge targets only this
+prototype. Enabling it does not change the active browser's credential storage.
 
-Verification to run: `cargo test -p antarjala-core --features sync-crypto --locked`
-from Antarjāla and `v test sync_provider_test.v` from Jñānadvāra.
-Tests were authored but not executed in the development environment.
-### Stage 2 native network prototype
+- `sync-crypto` enables manifests, encryption and bounded reconciliation.
+- `sync-network` adds Google Drive, OneDrive Personal, Dropbox and HTTPS WebDAV.
+- `sync-keyring` stores the prototype vault key in the OS keyring.
+- `sync-ffi` exposes vault creation and mounted-folder sync to trusted native callers.
 
-The optional `sync-network` Rust feature adds provider-specific authorization
-URLs and code exchange/refresh over HTTPS for Google Drive, personal OneDrive,
-and Dropbox. It restricts desktop callbacks to explicit loopback origins, binds
-state and redirect path, and expires pending attempts after ten minutes. The
-caller must bind a loopback listener and use an external system browser; neither
-is wired yet. Provider registrations are required; for Dropbox select App Folder
-access, for Google register a desktop client, and for OneDrive register a public
-client supporting personal accounts. Never supply a confidential web-client secret.
-Tokens are in-memory only; account identity binding, OS keyring, revocation,
-cancellation, retry policy, logging audit, and secret-memory handling remain open.
-
-Dropbox implements bounded listing, immutable random-name upload and authenticated
-download of sealed bookmark manifests. No other cloud file-transfer adapter yet.
-Dropbox app registration and granted scopes must be independently verified; no
-live tests, automated reconciliation, data migration, or connected UI. HTTP redirects
-are not followed; TLS uses the platform verifier and ring. Network calls block
-and must never run on the UI thread. Unknown upload outcomes can leave orphaned
-encrypted objects; do not automatically delete or overwrite any remote object.
-Tests: `cargo test -p antarjala-core --features sync-network --locked`.
-Source tests authored; not yet compiled or run.
-### Cloud transfer and reconciliation increment
-
-The `sync-network` prototype now includes Google Drive appDataFolder listing,
-resumable creation and authenticated download; personal OneDrive app-root listing,
-conflict-failing upload sessions and authenticated download; and the existing
-Dropbox adapter. OneDrive preauthenticated transfer URLs are restricted to the
-documented consumer hosts and never receive the Graph bearer. Unknown hosts,
-permissions, partial writes and incomplete pagination fail closed. Google upload
-uses a single final range of a resumable session. No live provider account has
-validated these endpoints/scopes; in particular OneDrive upload-session permission
-compatibility and alternate transfer hosts must be tested. No broad scope fallback.
-
-The `sync-crypto` engine offers an explicit bounded merge pass over all three
-cloud adapters or a selected trusted mounted folder (including iCloud Drive,
-SMB and NFS where mounted and supporting hard links). It merges encrypted
-bookmark generations, verifies new writes by rereading, never treats absence as
-deletion, and returns the merged manifest only on success. Cancellation is
-cooperative between I/O calls. Separate directories/accounts per vault are
-required. Limit is 128 complete generations per pass; safe compaction, replay
-protection, full crash durability, keyring, app capture, FFI, UI and direct
-SSH/FTP/WebDAV adapters remain open. No cloud/NAS connection is marked ready.
-Tests cover two-device convergence and failure/cancellation; not yet executed.
-
-HTTPS WebDAV also has a prototype adapter with explicit collection URL and in-memory Basic credentials, bounded Depth:1 listing, conditional create and authenticated encrypted read. No plaintext HTTP or redirect handling, no collection creation, no credential persistence. It requires a server honoring HTTP conditional writes and must be tested against actual NAS implementations. Direct SSH/FTP remain pending.
-
-The optional `sync-keyring` feature adds a dedicated OS keyring namespace for random 256-bit vault keys, explicit creation/import, zeroizing owned key buffers, and lookup without accidental replacement on error. Platform keyring availability and explicit import/recovery flow remain untested. The import operation requires a single profile writer; OS keyring APIs lack a portable atomic create-if-absent operation. OAuth/NAS credential persistence, password KDF and recovery UI are still pending.
-
-An opt-in `sync-ffi` native in-process ABI (`antarjala_sync_create_vault_v1`, `antarjala_sync_mounted_v1`, `antarjala_sync_free_v1`) lets VLang invoke explicit mounted-folder passes using a key stored in the OS keyring. It accepts bounded UTF-8 JSON, returns owned JSON with coarse errors, and never returns the raw key. The first adapter is not wired to live browser state; call off the UI thread, only after user opt-in, and serialize profile writes. Build/test the ABI before enabling in either application. Cloud/NAS credential setup through this ABI remains pending.
+Run `cargo test -p antarjala-core --features sync-network,sync-ffi --locked`
+and build the shared library with
+`cargo rustc -p antarjala-core --features sync-ffi --lib --crate-type cdylib --locked`.
+The caller must serialize profile writes, enforce privacy exclusions, and run
+blocking calls off the UI thread. Mounted folders require hard links. The engine
+stops above 128 generations. Key recovery, compaction, replay protection and
+live provider testing remain outstanding for the prototype.

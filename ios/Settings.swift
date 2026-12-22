@@ -324,6 +324,8 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                 Row(Look.find, Core.word("Search"), .chevron) { self.go(self.search())() },
                 Row(Look.shield, Core.word("Privacy"), .chevron) { self.go(self.privacy())() },
                 Row(Look.lock, Core.word("Passwords"), .chevron) { self.go(self.passwords())() },
+                Row(UIImage(systemName: "icloud"), Core.word("Sync"), .chevron) { self.go(self.syncSheet())() },
+                Row(UIImage(systemName: "sparkles"), Core.word("AI Assistant"), .chevron) { self.go(self.aiSheet())() },
                 Row(Look.about, Core.word("About"), .chevron) { self.go(self.about())() },
             ])]
         }
@@ -403,6 +405,8 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                 ]),
                 Sheet.card(background),
                 Sheet.card([
+                    toggle(Core.word("Site tiles on a new tab"), Core.word("The sites in the Home folder of your bookmarks"), "tiles", sheet),
+                    toggle(Core.word("Show how far you've read"), Core.word("The tab in front fills as you scroll down its page"), "shows_reading", sheet),
                     Sheet.block(Core.word("Private tabs"), Core.word("How private tabs and their groups look"),
                                 Sheet.choices([("dark", Core.word("Always dark")), ("own", Core.word("Like other tabs"))], now["private_look"] as? String ?? "dark") { [weak sheet] in self.set("private_look", $0, sheet) }),
                 ]),
@@ -566,11 +570,335 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
     // MARK: Passwords and About
 
     private func passwords() -> Sheet {
-        Sheet({ Core.word("Passwords") }, behind: behind) { _ in
-            [Sheet.card([
-                Sheet.block(Core.word("Who keeps your passwords"), Core.fill("Your phone fills them in from the password manager chosen in its settings. {app} keeps none.", [:])),
-                Row(Look.settings, Core.word("Open the phone's settings")) { ASSettingsHelper.openCredentialProviderAppSettings { _ in } },
-            ])]
+        Sheet({ Core.word("Passwords") }, behind: behind) { [self] sheet in
+            let now = app.prefs
+            let keeper = now["passwords"] as? String ?? "browser"
+            let saving = now["password_saving"] as? String ?? "save"
+            let lockMins = "\(now["vault_lock_minutes"] as? Int ?? 15)"
+            let clipSecs = "\(now["vault_clipboard_seconds"] as? Int ?? 30)"
+            var cards: [UIView] = [
+                Sheet.card([
+                    Sheet.block(Core.word("Who keeps your passwords"), Core.word("Choose a password manager to have it save and fill sign-ins instead"),
+                                Sheet.choices([("browser", Core.word("This browser")), ("bitwarden", "Bitwarden / Vaultwarden"), ("system", Core.word("This phone"))], keeper) { [weak sheet] in
+                                    self.set("passwords", $0, sheet)
+                                })
+                ])
+            ]
+            if keeper == "browser" || keeper == "bitwarden" {
+                cards.append(Sheet.card([
+                    Sheet.block(Core.word("When you sign in"), Core.word("Save new and changed passwords on their own, with Undo, or ask each time"),
+                                Sheet.choices([("save", Core.word("Save on its own")), ("ask", Core.word("Ask each time"))], saving) { [weak sheet] in self.set("password_saving", $0, sheet) }),
+                    Sheet.block(Core.word("Auto-lock vault"), Core.word("Locks your passwords automatically after you step away"),
+                                Sheet.choices([("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", Core.word("An hour")), ("0", Core.word("Never"))], lockMins) { [weak sheet] in self.set("vault_lock_minutes", Int($0) ?? 15, sheet) }),
+                    Sheet.block(Core.word("Clipboard auto-clear"), Core.word("Clears a copied password from the clipboard after a short time"),
+                                Sheet.choices([("15", "15 s"), ("30", "30 s"), ("60", "60 s")], clipSecs) { [weak sheet] in self.set("vault_clipboard_seconds", Int($0) ?? 30, sheet) }),
+                    toggle(Core.word("HTTPS only"), Core.word("Fill passwords on secure https sites only"), "vault_require_https", sheet),
+                ]))
+            }
+            switch keeper {
+            case "browser":
+                let unlocked = app.vault.ensureSelfOpen()
+                let st = Core.ask("vault_status")
+                let hr = st["health"] as? [String: Any]
+                let n = hr?["total"] as? Int ?? 0
+                let w = hr?["weak"] as? Int ?? 0
+                let r = hr?["reused"] as? Int ?? 0
+                let desc = unlocked
+                    ? ((w > 0 || r > 0)
+                        ? Core.fill("{n} saved logins. {w} short, {r} reused.", ["n": "\(n)", "w": "\(w)", "r": "\(r)"])
+                        : Core.fill("{n} saved logins, encrypted on this device", ["n": "\(n)"]))
+                    : Core.word("Locked. Enter your master password to unlock")
+                let hasMaster = st["has_master"] as? Bool == true
+                cards.append(Sheet.card([
+                    Sheet.block(Core.word("Saved passwords"), desc),
+                    Row(Look.lock, Core.word("Show"), .chevron) { self.go(self.vaultList())() },
+                    Row(Look.plus, Core.word("Generate")) {
+                        if let pw = Core.ask("vault_generate", ["length": 20])["password"] as? String {
+                            self.app.vault.copySecret(pw)
+                        }
+                    },
+                    Row(Look.lock, Core.word("Master password"), note: Core.word("Lock your saved passwords with a master password")) { [weak sheet] in
+                        let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
+                        let newField: (UITextField) -> Void = { $0.placeholder = Core.word("New master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
+                        let fields = hasMaster ? [passField, newField] : [newField]
+                        sheet?.ask(Core.word("Master password"), nil, fields: fields, yes: Core.word("Save")) { said in
+                            let cur = hasMaster ? said[0] : ""
+                            let next = hasMaster ? said[1] : said[0]
+                            Core.later("vault_set_master", ["current": cur, "next": next], { $0 }) { r in
+                                if r["ok"] as? Bool == true {
+                                    if let dk = r["device_key"] as? String, !dk.isEmpty { self.app.vault.storeDeviceKey(dk) }
+                                    self.say(Core.word("Master password updated"), sheet)
+                                    sheet?.refresh()
+                                } else {
+                                    self.say(r["error"] as? String ?? "Failed", sheet)
+                                }
+                            }
+                        }
+                    },
+                    Row(Look.lock, Core.word("Lock")) { [weak sheet] in
+                        _ = Core.ask("vault_lock")
+                        self.say(Core.word("Vault locked"), sheet)
+                        sheet?.refresh()
+                    },
+                ]))
+            case "bitwarden":
+                let st = Core.ask("vault_status")
+                let connected = st["bw_connected"] as? Bool == true
+                let unlocked = st["bw_unlocked"] as? Bool == true
+                let server = now["bitwarden_server"] as? String ?? "https://vault.bitwarden.com"
+                let email = st["bw_email"] as? String ?? now["bitwarden_email"] as? String ?? ""
+                var rows: [UIView] = [
+                    Sheet.block(Core.word("Server URL"), Core.word("Sign in directly to Bitwarden or your own Vaultwarden server, with no extension"),
+                                Sheet.choices([("https://vault.bitwarden.com", "Bitwarden US"), ("https://vault.bitwarden.eu", "Bitwarden EU")], server) { [weak sheet] in
+                                    self.set("bitwarden_server", $0, sheet)
+                                }),
+                    Row(Look.globe, Core.word("Custom"), note: server) { [weak sheet] in
+                        sheet?.ask(Core.word("Server URL"), nil, fields: [Self.plain("https://vault.example.org", server)], yes: Core.word("Save")) { said in
+                            if let no = self.app.set("bitwarden_server", said[0]) { self.say(no, sheet) }
+                            sheet?.refresh()
+                        }
+                    },
+                ]
+                if connected {
+                    let desc = unlocked
+                        ? Core.fill("Signed in as {email} ({n} logins)", ["email": email, "n": "\(st["bw_count"] as? Int ?? 0)"])
+                        : Core.fill("Signed in as {email} (locked)", ["email": email])
+                    rows.append(Sheet.block("Bitwarden", desc))
+                    if unlocked {
+                        rows.append(Row(Look.lock, Core.word("Show"), .chevron) { self.go(self.vaultList())() })
+                        rows.append(Row(Look.reload, Core.word("Sync")) { [weak sheet] in
+                            Core.later("bw_sync", [:], { $0 }) { r in
+                                if r["ok"] as? Bool == true {
+                                    self.say(Core.fill("Synced {n} logins from Bitwarden", ["n": "\(r["count"] as? Int ?? 0)"]), sheet)
+                                } else {
+                                    self.say("Bitwarden: \(r["error"] as? String ?? "")", sheet)
+                                }
+                                sheet?.refresh()
+                            }
+                        })
+                        rows.append(Row(Look.lock, Core.word("Lock")) { [weak sheet] in _ = Core.ask("vault_lock"); sheet?.refresh() })
+                    } else {
+                        rows.append(Row(Look.lock, Core.word("Unlock")) { [weak sheet] in
+                            let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
+                            sheet?.ask(Core.word("Unlock Bitwarden"), nil, fields: [passField], yes: Core.word("Unlock")) { said in
+                                Core.later("vault_unlock", ["keeper": "bitwarden", "password": said[0]], { $0 }) { r in
+                                    if r["ok"] as? Bool == true { sheet?.refresh() }
+                                    else { self.say("Bitwarden: \(r["error"] as? String ?? "")", sheet) }
+                                }
+                            }
+                        })
+                    }
+                    rows.append(Row(Look.close, Core.word("Sign out")) { [weak sheet] in _ = Core.ask("bw_logout"); self.say(Core.word("Signed out of Bitwarden"), sheet); sheet?.refresh() })
+                } else {
+                    rows.append(Row(Look.lock, Core.word("Sign in"), note: Core.word("Your master password stays on this device. Only a proof of it is sent to sign in.")) { [weak sheet] in
+                        let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
+                        sheet?.ask("Bitwarden / Vaultwarden", nil, fields: [Self.plain("you@example.com", email), passField], yes: Core.word("Sign in")) { said in
+                            self.iosBitwardenLogin(server: server, email: said[0], password: said[1], twoFactor: nil, sheet: sheet)
+                        }
+                    })
+                }
+                cards.append(Sheet.card(rows))
+            default:
+                cards.append(Sheet.card([
+                    Sheet.block(Core.word("Who keeps your passwords"), Core.fill("Your phone fills them in from the password manager chosen in its settings. {app} keeps none.", [:])),
+                    Row(Look.settings, Core.word("Open the phone's settings")) { ASSettingsHelper.openCredentialProviderAppSettings { _ in } },
+                ]))
+            }
+            return cards
+        }
+    }
+
+    private func iosBitwardenLogin(server: String, email: String, password: String, twoFactor: (Int, String)?, sheet: Sheet?) {
+        var req: [String: Any] = ["server": server, "email": email, "password": password]
+        if let tf = twoFactor {
+            req["two_factor_provider"] = tf.0
+            req["two_factor_token"] = tf.1
+        }
+        Core.later("bw_login", req, { $0 }) { r in
+            if r["ok"] as? Bool == true {
+                self.say(Core.fill("Signed in to Bitwarden ({n} logins)", ["n": "\(r["count"] as? Int ?? 0)"]), sheet)
+                sheet?.refresh()
+            } else if let list = r["two_factor"] as? [[String: Any]], let prov = list.first?["id"] as? Int {
+                sheet?.ask(Core.word("Two-factor code"), nil, fields: [Self.plain("123456", "")], yes: Core.word("Verify")) { said in
+                    self.iosBitwardenLogin(server: server, email: email, password: password, twoFactor: (prov, said[0]), sheet: sheet)
+                }
+            } else {
+                self.say("Bitwarden: \(r["error"] as? String ?? "")", sheet)
+            }
+        }
+    }
+
+    private func vaultList() -> Sheet {
+        Sheet({ Core.word("Passwords") }, behind: behind) { [self] sheet in
+            let res = Core.ask("vault_search", ["text": ""])
+            if res["locked"] as? Bool == true {
+                return [Sheet.card([Sheet.block(Core.word("Vault is locked"), Core.word("Unlock in Settings › Passwords"))])]
+            }
+            let items = res["items"] as? [[String: Any]] ?? []
+            if items.isEmpty {
+                return [Sheet.card([Sheet.block(Core.word("No saved passwords yet"), Core.word("Sign in to a site or add logins in your vault"))])]
+            }
+            let rows: [UIView] = items.map { one in
+                let id = one["id"] as? String ?? ""
+                let host = (one["host"] as? String ?? "").replacingOccurrences(of: "www.", with: "")
+                let user = one["user"] as? String ?? ""
+                return Row(Look.lock, host.isEmpty ? (one["name"] as? String ?? "") : host, note: user.isEmpty ? nil : user) {
+                    let sec = Core.ask("vault_get", ["id": id])
+                    if let pw = sec["pass"] as? String { self.app.vault.copySecret(pw) }
+                }
+            }
+            return [Sheet.card(rows)]
+        }
+    }
+
+    private func syncSheet() -> Sheet {
+        Sheet({ Core.word("Sync") }, behind: behind) { [self] sheet in
+            let mode = app.prefs["sync_mode"] as? String ?? "off"
+            let st = Core.ask("sync_status")
+            let providers: [(String, String)] = [
+                ("off", Core.word("Off")),
+                ("folder", Core.word("Folder")),
+                ("gdrive", "Google Drive"),
+                ("onedrive", "OneDrive"),
+                ("icloud", "iCloud+"),
+                ("dropbox", "Dropbox"),
+                ("webdav", Core.word("WebDAV")),
+                ("sftp", "SSH / SFTP"),
+                ("ftp", "FTP / FTPS"),
+                ("smb", "SMB"),
+                ("nfs", "NFS"),
+            ]
+            var cards: [UIView] = [
+                Sheet.card([
+                    Sheet.block(Core.word("Sync method"), Core.word("Encrypts bookmarks, keywords, hidden items and open tabs on this device before syncing"),
+                                Sheet.choices(providers, mode) { [weak sheet] v in
+                                    self.set("sync_mode", v, sheet)
+                                })
+                ])
+            ]
+            if mode != "off" {
+                let inc = app.prefs["sync_include_vault"] as? Bool ?? false
+                let ftpTls = app.prefs["sync_ftp_tls"] as? Bool ?? true
+                let isOAuth = (mode == "gdrive" || mode == "onedrive" || mode == "dropbox")
+                var rows: [UIView] = []
+                if isOAuth {
+                    let note = (st["oauth_connected"] as? Bool == true) ? "Connected" : Core.word("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.")
+                    rows.append(Row(Look.globe, Core.word("Connect account"), note: note) { [weak sheet] in
+                        let cid = self.app.prefs["sync_oauth_client_id"] as? String ?? ""
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let r = Core.ask("sync_oauth_start", ["provider": mode, "client_id": cid])
+                            DispatchQueue.main.async {
+                                if let auth = r["auth_url"] as? String, let u = URL(string: auth) {
+                                    UIApplication.shared.open(u)
+                                } else {
+                                    self.say((r["error"] as? String) ?? "OAuth error", sheet)
+                                }
+                            }
+                        }
+                    })
+                }
+                if mode == "ftp" {
+                    rows.append(Row(nil, Core.word("Require FTPS (TLS)"), note: Core.word("Encrypt FTP control and data connections with TLS"), .toggle(ftpTls)) { [weak sheet] in
+                        self.set("sync_ftp_tls", !ftpTls, sheet)
+                    })
+                }
+                rows.append(Row(nil, Core.word("Include encrypted vault"), note: Core.word("Sync vault.enc alongside bookmarks. It stays encrypted with your master password"), .toggle(inc)) { [weak sheet] in
+                    self.set("sync_include_vault", !inc, sheet)
+                })
+                rows.append(Row(Look.lock, Core.word("Setup"), note: (st["configured"] as? Bool == true) ? (st["device_name"] as? String) : Core.word("Use any synced folder (Syncthing, Nextcloud, Drive) or a self-hosted WebDAV server.")) { [weak sheet] in
+                    let defaultIcloud = (mode == "icloud") ? (FileManager.default.url(forUbiquityContainerIdentifier: nil)?.appendingPathComponent("Documents/AntarjalaSync").path ?? "") : ""
+                    let fields: [(UITextField) -> Void]
+                    switch mode {
+                    case "folder", "icloud":
+                        let cur = (self.app.prefs["sync_folder"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? defaultIcloud
+                        fields = [Self.plain("/path/to/synced-folder", cur), { $0.placeholder = "Passphrase"; $0.isSecureTextEntry = true }]
+                    case "gdrive", "onedrive", "dropbox":
+                        fields = [Self.plain("OAuth Client ID", self.app.prefs["sync_oauth_client_id"] as? String ?? ""), { $0.placeholder = "Access token (optional)"; $0.isSecureTextEntry = true }, { $0.placeholder = "Passphrase"; $0.isSecureTextEntry = true }]
+                    case "sftp", "ftp":
+                        let pstr = (self.app.prefs["sync_nas_port"] as? Int).flatMap { $0 == 0 ? nil : String($0) } ?? ""
+                        fields = [Self.plain("Host", self.app.prefs["sync_nas_host"] as? String ?? ""), Self.plain(mode == "sftp" ? "Port (22)" : "Port (21)", pstr), Self.plain("Username", self.app.prefs["sync_nas_user"] as? String ?? ""), { $0.placeholder = "Password"; $0.isSecureTextEntry = true }, Self.plain("Remote path", self.app.prefs["sync_nas_path"] as? String ?? ""), { $0.placeholder = "Passphrase"; $0.isSecureTextEntry = true }]
+                    case "smb":
+                        fields = [Self.plain("Host", self.app.prefs["sync_nas_host"] as? String ?? ""), Self.plain("Share", self.app.prefs["sync_nas_share"] as? String ?? ""), Self.plain("Username", self.app.prefs["sync_nas_user"] as? String ?? ""), { $0.placeholder = "Password"; $0.isSecureTextEntry = true }, Self.plain("Path / mount", self.app.prefs["sync_nas_path"] as? String ?? ""), { $0.placeholder = "Passphrase"; $0.isSecureTextEntry = true }]
+                    case "nfs":
+                        fields = [Self.plain("Host", self.app.prefs["sync_nas_host"] as? String ?? ""), Self.plain("Export", self.app.prefs["sync_nas_share"] as? String ?? ""), Self.plain("Mount path", self.app.prefs["sync_nas_path"] as? String ?? ""), { $0.placeholder = "Passphrase"; $0.isSecureTextEntry = true }]
+                    default:
+                        fields = [Self.plain("https://nas.example.com/dav", self.app.prefs["sync_webdav_url"] as? String ?? ""), Self.plain("Username", self.app.prefs["sync_webdav_user"] as? String ?? ""), { $0.placeholder = "Password"; $0.isSecureTextEntry = true }, { $0.placeholder = "Passphrase"; $0.isSecureTextEntry = true }]
+                    }
+                    sheet?.ask(Core.word("Sync"), fields: fields, yes: Core.word("Save & sync")) { said in
+                        var args: [String: Any] = ["mode": mode, "include_vault": inc, "ftp_tls": ftpTls]
+                        switch mode {
+                        case "folder", "icloud": args["folder"] = said[0]; args["passphrase"] = said[1]
+                        case "gdrive", "onedrive", "dropbox": args["oauth_client_id"] = said[0]; args["oauth_token"] = said[1]; args["passphrase"] = said[2]
+                        case "sftp", "ftp": args["nas_host"] = said[0]; args["nas_port"] = Int(said[1]) ?? 0; args["nas_user"] = said[2]; args["nas_pass"] = said[3]; args["nas_path"] = said[4]; args["passphrase"] = said[5]
+                        case "smb": args["nas_host"] = said[0]; args["nas_share"] = said[1]; args["nas_user"] = said[2]; args["nas_pass"] = said[3]; args["nas_path"] = said[4]; args["passphrase"] = said[5]
+                        case "nfs": args["nas_host"] = said[0]; args["nas_share"] = said[1]; args["nas_path"] = said[2]; args["passphrase"] = said[3]
+                        default: args["webdav_url"] = said[0]; args["webdav_user"] = said[1]; args["webdav_pass"] = said[2]; args["passphrase"] = said[3]
+                        }
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let r = Core.ask("sync_configure", args)
+                            let sr = r["error"] == nil ? Core.ask("sync_now") : r
+                            DispatchQueue.main.async {
+                                self.say((sr["error"] as? String) ?? Core.word("Sync complete"), sheet)
+                                sheet?.refresh()
+                            }
+                        }
+                    }
+                })
+                if st["configured"] as? Bool == true {
+                    rows.append(Row(Look.reload, Core.word("Sync now")) { [weak sheet] in
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let sr = Core.ask("sync_now")
+                            DispatchQueue.main.async {
+                                self.say((sr["error"] as? String) ?? Core.word("Sync complete"), sheet)
+                                sheet?.refresh()
+                            }
+                        }
+                    })
+                }
+                rows.append(Row(Look.close, Core.word("Reset")) { [weak sheet] in
+                    _ = Core.ask("sync_reset")
+                    self.say(Core.word("Sync reset"), sheet)
+                    sheet?.refresh()
+                })
+                cards.append(Sheet.card(rows))
+            }
+            return cards
+        }
+    }
+
+    private func aiSheet() -> Sheet {
+        Sheet({ Core.word("AI Assistant") }, behind: behind) { [self] sheet in
+            let enabled = app.prefs["ai_enabled"] as? Bool ?? false
+            let prov = app.prefs["ai_provider"] as? String ?? "ollama"
+            var cards: [UIView] = [
+                Sheet.card([
+                    Row(nil, Core.word("Enable AI assistant"), note: Core.word("Summarize pages, ask questions, or tidy tabs. Off until switched on"), .toggle(enabled)) { [weak sheet] in
+                        self.set("ai_enabled", !enabled, sheet)
+                    }
+                ])
+            ]
+            if enabled {
+                cards.append(Sheet.card([
+                    Sheet.block(Core.word("Provider"), Core.word("Run locally with Ollama or bring your own API key"),
+                                Sheet.choices([("ollama", Core.word("Ollama (Local)")), ("gemini", "Gemini"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter")], prov) { [weak sheet] v in
+                                    self.set("ai_provider", v, sheet)
+                                }),
+                    Row(Look.lock, Core.word("Connection"), note: app.prefs["ai_model"] as? String) { [weak sheet] in
+                        sheet?.ask(Core.word("AI Assistant"), fields: [
+                            Self.plain("http://127.0.0.1:11434", self.app.prefs["ai_endpoint"] as? String ?? ""),
+                            Self.plain("llama3.2", self.app.prefs["ai_model"] as? String ?? ""),
+                            { $0.placeholder = "API key"; $0.isSecureTextEntry = true },
+                        ], yes: Core.word("Save")) { said in
+                            self.app.set("ai_endpoint", said[0])
+                            self.app.set("ai_model", said[1])
+                            if !said[2].isEmpty { _ = Core.ask("ai_set_key", ["provider": prov, "key": said[2]]) }
+                            self.say(Core.word("API key saved privately"), sheet)
+                            sheet?.refresh()
+                        }
+                    },
+                ]))
+            }
+            return cards
         }
     }
 

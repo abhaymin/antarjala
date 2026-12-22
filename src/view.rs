@@ -52,6 +52,8 @@ pub struct Pal {
     pub card: Hsla,
     pub frame: Hsla,
     pub shadow: Hsla,
+    /// Words that report a failure: light enough to read on the dark card, dark enough on the light one.
+    pub danger: Hsla,
 }
 
 fn grey(v: f32) -> Hsla {
@@ -72,6 +74,7 @@ pub fn pal(dark: bool) -> Pal {
         card: pick(0.965, 0.15),
         frame: pick(0.955, 0.075),
         shadow: hsla(0., 0., 0., if dark { 0.5 } else { 0.14 }),
+        danger: if dark { rgb(0xf28b82).into() } else { rgb(0xc5221f).into() },
     }
 }
 
@@ -107,13 +110,15 @@ impl Render for Browser {
         FLOATS.with(|f| f.borrow_mut().clear());
         let p = pal(self.dark());
         let top = self.settings.layout == "top";
-        let hides = self.settings.side_hides && !top && !self.full;
+        let hides = (self.settings.side_hides || self.settings.folded) && !top && !self.full;
         // Where nothing can be drawn over a web page (Windows, macOS: the page is a window of its
         // own above the app's drawing), the column brought back by the edge pushes the page aside.
         let pushes = hides && self.side_shown && !OVER_PAGES;
-        let side = !top && !self.settings.folded && !self.full && (!hides || pushes);
+        let side = !top && !self.full && (!hides || pushes);
         let right = self.settings.side_position == "right";
         let behind = self.wall_behind();
+        let carded = self.carded();
+        let edge_in_flow = hides && !self.side_shown && !OVER_PAGES && !carded;
         // Keys reach the browser along the focused path: with nothing focused, the browser is.
         if self.refocus || window.focused(cx).is_none() {
             self.refocus = false;
@@ -127,7 +132,6 @@ impl Render for Browser {
                 self.glass_box = Some(region);
             }
         }
-        let carded = self.carded();
         let gap = px(8.);
         let main = div()
             .flex_1()
@@ -138,6 +142,7 @@ impl Render for Browser {
             .when(top && !self.full, |d| d.child(self.strip(&p, cx)))
             // A card keeps 8 px from the window's edges; the column is its other neighbour.
             .when(carded, |d| d.pt(gap).pb(gap).when(!(side && !right), |d| d.pl(gap)).when(!(side && right), |d| d.pr(gap)))
+            .children(self.agent_bar(&p, cx))
             .children(self.store_bar(&p, cx))
             .child(self.stage(&p, window, cx));
         div()
@@ -165,27 +170,15 @@ impl Render for Browser {
                     .size_full()
                     .flex()
                     .flex_row()
+                    .when(edge_in_flow && !right, |d| d.child(self.edge_trigger(&p, right, true, cx)))
                     .when(side && !right, |d| d.child(self.side_in_flow(&p, pushes, cx)))
                     .child(main)
-                    .when(side && right, |d| d.child(self.side_in_flow(&p, pushes, cx))),
+                    .when(side && right, |d| d.child(self.side_in_flow(&p, pushes, cx)))
+                    .when(edge_in_flow && right, |d| d.child(self.edge_trigger(&p, right, true, cx))),
             )
-            .when(hides && !self.side_shown, |d| {
+            .when(hides && !self.side_shown && !edge_in_flow, |d| {
                 // The window's edge brings the column back over the page.
-                let strip = div()
-                    .id("side-edge")
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(6.))
-                    .when(right, |d| d.right_0())
-                    .when(!right, |d| d.left_0())
-                    .on_hover(cx.listener(|b, on: &bool, _, cx| {
-                        if *on {
-                            b.side_shown = true;
-                            cx.notify();
-                        }
-                    }));
-                d.child(deferred(strip).with_priority(1))
+                d.child(deferred(self.edge_trigger(&p, right, false, cx)).with_priority(1))
             })
             .when(hides && self.side_shown && OVER_PAGES, |d| {
                 let col = div()
@@ -209,6 +202,40 @@ impl Render for Browser {
 }
 
 impl Browser {
+    /// Visible banner while an MCP agent interacts with tabs, with a one-click Stop button.
+    fn agent_bar(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ag = self.agent_active.as_ref()?;
+        Some(
+            div()
+                .flex_none()
+                .h(px(42.))
+                .mt(px(8.))
+                .mx(px(8.))
+                .px(px(14.))
+                .rounded(px(10.))
+                .bg(p.ground)
+                .border_1()
+                .border_color(rgb(LAGOON))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_color(p.ink)
+                .child(div().flex_none().text_color(rgb(LAGOON)).child(icon("bot", 16.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(ag.client.clone()))
+                        .child(div().text_size(px(12.)).text_color(p.muted).truncate().child(ag.last_action.clone())),
+                )
+                .child(button("agent-stop", "Stop", p, cx, |b, _, cx| b.stop_agent(cx)))
+                .into_any_element(),
+        )
+    }
+
     /// Over an extension's Chrome Web Store page: what it is, and the browser's own Add button,
     /// in the window's flow above the page (it shows on every system, nothing sits over the page).
     fn store_bar(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -441,14 +468,47 @@ impl Browser {
         }
     }
 
+    /// The thin edge trigger that brings a collapsed or auto-hidden sidebar back.
+    fn edge_trigger(&self, p: &Pal, right: bool, in_flow: bool, cx: &mut Context<Self>) -> AnyElement {
+        let strip = div()
+            .id("side-edge")
+            .relative()
+            .child(probe("side-edge"))
+            .w(px(8.))
+            .h_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .when(in_flow && !self.glassy, |d| d.bg(p.frame))
+            .when(!in_flow, |d| d.absolute().top_0().bottom_0().when(right, |d| d.right_0()).when(!right, |d| d.left_0()))
+            .hover(|st| st.bg(Hsla { a: 0.08, ..p.ink }))
+            .child(div().w(px(3.)).h(px(36.)).rounded_full().bg(Hsla { a: 0.28, ..p.muted }))
+            .on_hover(cx.listener(|b, on: &bool, _, cx| {
+                if *on {
+                    b.side_shown = true;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(|b, _, _, cx| {
+                b.side_shown = true;
+                cx.notify();
+            }));
+        strip.into_any_element()
+    }
+
     /// The column; `over` when it has come back over the page (Settings › Tabs › hide the sidebar).
-    fn column(&self, p: &Pal, over: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn column(&self, p: &Pal, over: bool, cx: &mut Context<Self>) -> AnyElement {
         let s = self.cur();
         let shown = self.shown();
         let pins: Vec<&Tab> = s.tabs.iter().filter(|t| t.pinned).collect();
         let (ground, tint) = self.chrome_ground(p, over);
         let right = self.settings.side_position == "right";
         let p = &if self.glassy && !over { on_glass(*p, self.dark()) } else { *p };
+        if self.settings.side_compact && !over {
+            return self.compact_column(&pins, p, ground, tint, right, cx);
+        }
         let dragging = cx.has_active_drag();
         let pal = *p;
         let mut rows: Vec<AnyElement> = vec![];
@@ -481,6 +541,42 @@ impl Browser {
             .when(over, |d| d.shadow(vec![BoxShadow { color: p.shadow, offset: point(px(0.), px(0.)), blur_radius: px(32.), spread_radius: px(0.), inset: false }]))
             .when_some(tint, |d, tint| d.child(div().absolute().top_0().left_0().size_full().bg(tint)))
             .child(self.lights(px(52.), Some(p), cx))
+            .when(self.settings.show_address_bar, |d| {
+                let cur_url = self.tab(self.active()).map(|t| t.url.clone()).unwrap_or_default();
+                let secure = cur_url.is_empty() || cur_url.starts_with("https://") || cur_url.starts_with("search://");
+                let label = if cur_url.is_empty() {
+                    tr("Search or enter address").to_string()
+                } else if cur_url == crate::browser::SETTINGS_URL {
+                    tr("Settings").to_string()
+                } else if cur_url == crate::browser::DOWNLOADS_URL {
+                    tr("Downloads").to_string()
+                } else {
+                    address::bare(&cur_url)
+                };
+                d.child(
+                    div()
+                        .id("side-addrbar")
+                        .mx(px(10.))
+                        .mb(px(8.))
+                        .h(px(30.))
+                        .px(px(9.))
+                        .rounded(px(8.))
+                        .bg(if self.carded() { p.ground } else { p.hover })
+                        .border_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(6.))
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .text_color(if cur_url.is_empty() { p.muted } else { p.ink })
+                        .hover(|st| st.border_color(p.muted))
+                        .child(div().flex_none().text_color(if secure { p.muted } else { rgb(0xd97706).into() }).child(icon(if secure { "lock" } else { "lock-open" }, 12.)))
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .on_click(cx.listener(|b, _, w, cx| b.open_field(Mode::Address, w, cx))),
+                )
+            })
             // With no pins yet, the place to make one takes the buttons' room while a tab is
             // carried: the rows stay where they are under the pointer.
             .when(pins.is_empty() && dragging, |d| {
@@ -631,6 +727,25 @@ impl Browser {
                         d.child(div().ml(px(6.)).text_size(px(12.)).text_color(p.muted).child(s.name.clone()))
                     })
                     .child(div().flex_1())
+                    .when(self.settings.ai_enabled, |d| {
+                        d.child(
+                            div()
+                                .id("ai-door")
+                                .relative()
+                                .child(probe("ai-door"))
+                                .size(px(26.))
+                                .rounded(px(7.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(p.muted)
+                                .hover(|st| st.bg(p.hover).text_color(p.ink))
+                                .child(icon("sparkles", 15.))
+                                .tooltip(named("AI Assistant"))
+                                .on_click(cx.listener(|b, _, w, cx| b.open_panel("ai", w, cx))),
+                        )
+                    })
                     .children(self.ext_buttons(p, cx))
                     .child(
                         div()
@@ -663,6 +778,307 @@ impl Browser {
                         .on_mouse_down(MouseButton::Left, cx.listener(|b, _, _, cx| { b.dragging = Some("side"); cx.notify() })),
                 )
             })
+            .into_any_element()
+    }
+
+    /// The compact 56 px icons-only rail (Zen Browser-style collapsed sidebar).
+    fn compact_column(&self, pins: &[&Tab], p: &Pal, ground: Hsla, tint: Option<Hsla>, right: bool, cx: &mut Context<Self>) -> AnyElement {
+        let s = self.cur();
+        let shown = self.shown();
+        let pal = *p;
+        let glyph = if right { "sidebar-right" } else { "sidebar" };
+        let mut rows: Vec<AnyElement> = vec![];
+        let mut seen = vec![];
+        for t in s.tabs.iter().filter(|t| !t.pinned) {
+            let group = (t.group != 0).then(|| s.group(t.group)).flatten();
+            if let Some(g) = group {
+                if !seen.contains(&g.id) {
+                    seen.push(g.id);
+                    let gid = g.id;
+                    let gname = g.name.clone();
+                    rows.push(
+                        div()
+                            .id(("cgroup", gid))
+                            .w(px(36.))
+                            .h(px(18.))
+                            .rounded(px(6.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .hover(|st| st.bg(p.hover))
+                            .tooltip(named_owned(gname))
+                            .child(div().size(px(8.)).rounded_full().bg(rgb(GROUP_COLOURS[g.colour].0)))
+                            .drag_over::<Dragged>(move |st, _, _, _| st.bg(pal.wash))
+                            .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Heading(gid), cx)))
+                            .on_click(cx.listener(move |b, _, _, cx| {
+                                if b.renaming != Some(gid) {
+                                    b.toggle_group(gid, cx)
+                                }
+                            }))
+                            .on_mouse_down(MouseButton::Right, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
+                                b.menu = Some((MenuFor::Group(gid), ev.position));
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                if g.collapsed && !shown.contains(&t.id) {
+                    continue;
+                }
+            }
+            let id = t.id;
+            let live = shown.contains(&id);
+            let name_s = t.name();
+            let name: SharedString = name_s.clone().into();
+            let bar = group.filter(|g| g.colour != 0).map(|g| rgb(GROUP_COLOURS[g.colour].0));
+            rows.push(
+                div()
+                    .id(("ctab", id))
+                    .relative()
+                    .child(probe(format!("row {} {}", address::bare(&t.url), t.title)))
+                    .w(px(36.))
+                    .h(px(34.))
+                    .rounded(px(9.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(live, |d| d.bg(if id == self.active() { p.wash } else { p.hover }).overflow_hidden())
+                    .when(!live, |d| d.hover(|st| st.bg(p.hover)))
+                    .when_some(bar, |d, c| d.child(div().absolute().left(px(3.)).top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_full().bg(c)))
+                    .child(if crate::browser::own_page(&t.url) {
+                        div().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon(if t.url == crate::browser::SETTINGS_URL { "settings" } else { "download" }, 15.)).into_any_element()
+                    } else {
+                        mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live)
+                    })
+                    .tooltip(named_owned(name_s))
+                    .on_drag(Dragged(id), move |_, at, _, cx| cx.new(|_| DragChip(name.clone(), pal, at)))
+                    .when(cx.has_active_drag(), |d| d.children(self.drop_zones(id, false, p, cx)))
+                    .on_click(cx.listener(move |b, _, w, cx| b.tab_clicked(id, w, cx)))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(move |b, _, w, cx| b.close(id, w, cx)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
+                        b.menu = Some((MenuFor::Tab(id), ev.position));
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        div()
+            .w(px(56.))
+            .flex_none()
+            .h_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .bg(ground)
+            .when(!right && !self.carded(), |d| d.border_r_1())
+            .when(right && !self.carded(), |d| d.border_l_1())
+            .border_color(p.hairline)
+            .when_some(tint, |d, tint| d.child(div().absolute().top_0().left_0().size_full().bg(tint)))
+            .child(
+                div()
+                    .id("lights")
+                    .w_full()
+                    .h(px(if keys::MAC { 40. } else { 30. }))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(5.))
+                    .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
+                        if ev.click_count == 2 {
+                            window.zoom_window()
+                        } else {
+                            window.start_window_move()
+                        }
+                    })
+                    .children(LIGHTS.iter().filter(|_| !keys::MAC).map(|(colour, what)| {
+                        let what = *what;
+                        div()
+                            .id(what)
+                            .size(px(10.))
+                            .rounded_full()
+                            .bg(rgb(*colour))
+                            .hover(|st| st.opacity(0.8))
+                            .tooltip(named(match what { "close" => "Close", "min" => "Minimize", _ => "Zoom" }))
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |b, _, window, cx| {
+                                cx.stop_propagation();
+                                match what {
+                                    "close" => b.quit(cx),
+                                    "min" => window.minimize_window(),
+                                    _ => window.zoom_window(),
+                                }
+                            }))
+                    })),
+            )
+            .child(
+                div()
+                    .id("side-toggle")
+                    .relative()
+                    .child(probe("side-toggle"))
+                    .mb(px(8.))
+                    .w(px(36.))
+                    .h(px(28.))
+                    .flex_none()
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_color(p.muted)
+                    .hover(|st| st.bg(p.hover).text_color(p.ink))
+                    .child(icon(glyph, 15.))
+                    .tooltip(named("Expand sidebar"))
+                    .on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar_button(cx))),
+            )
+            .child(
+                div()
+                    .id("pins")
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.))
+                    .when(!pins.is_empty(), |d| d.pb(px(6.)))
+                    .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Pins, cx)))
+                    .children(pins.iter().map(|t| {
+                        let (id, live) = (t.id, shown.contains(&t.id));
+                        let name_s = t.name();
+                        let name: SharedString = name_s.clone().into();
+                        div()
+                            .id(("pin", id))
+                            .relative()
+                            .child(probe(format!("pin {} {}", address::bare(&t.url), t.title)))
+                            .w(px(36.))
+                            .h(px(34.))
+                            .rounded(px(9.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(if live { p.wash } else { p.hover })
+                            .text_color(if live { p.ink } else { p.muted })
+                            .font_weight(FontWeight::MEDIUM)
+                            .hover(|st| st.bg(p.wash))
+                            .tooltip(named_owned(name_s))
+                            .child(mark(t.icon.clone(), &address::letter(&t.title, &t.url), 18., p, false))
+                            .on_drag(Dragged(id), move |_, at, _, cx| cx.new(|_| DragChip(name.clone(), pal, at)))
+                            .drag_over::<Dragged>(move |st, _, _, _| st.border_2().border_color(pal.muted))
+                            .on_drop(cx.listener(move |b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::Before(id), cx)))
+                            .on_click(cx.listener(move |b, _, w, cx| b.select(id, w, cx)))
+                            .on_mouse_down(MouseButton::Right, cx.listener(move |b, ev: &MouseDownEvent, _, cx| {
+                                b.menu = Some((MenuFor::Tab(id), ev.position));
+                                cx.notify();
+                            }))
+                    })),
+            )
+            .child(
+                div()
+                    .id("rows")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(3.))
+                    .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::End, cx)))
+                    .children(rows)
+                    .when(!self.settings.hide_new_tab_row, |d| {
+                        d.child(
+                            div()
+                                .id("newtab")
+                                .relative()
+                                .child(probe("newtab"))
+                                .w(px(36.))
+                                .h(px(30.))
+                                .rounded(px(9.))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(p.muted)
+                                .hover(|st| st.bg(p.hover).text_color(p.ink))
+                                .drag_over::<Dragged>(move |st, _, _, _| st.bg(pal.wash))
+                                .tooltip(named("New tab"))
+                                .child(icon("plus", 14.))
+                                .on_click(cx.listener(|b, _, w, cx| b.new_tab_and_field(false, w, cx))),
+                        )
+                    })
+                    .child(div().id("rows-rest").flex_1().w_full().min_h(px(24.)).on_click(cx.listener(|b, ev: &ClickEvent, w, cx| {
+                        if ev.click_count() == 2 {
+                            b.new_tab_and_field(false, w, cx)
+                        }
+                    }))),
+            )
+            .when_some(self.pill.clone(), |d, pill| {
+                d.child(
+                    div()
+                        .id("pill")
+                        .mb(px(6.))
+                        .w(px(36.))
+                        .h(px(28.))
+                        .rounded(px(8.))
+                        .bg(p.frame)
+                        .text_color(p.muted)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .tooltip(named_owned(pill))
+                        .child(icon("download", 14.))
+                        .on_click(cx.listener(|b, _, w, cx| b.open_panel("downloads", w, cx))),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.))
+                    .py(px(8.))
+                    .child(
+                        div()
+                            .id("door")
+                            .relative()
+                            .child(probe("door"))
+                            .size(px(28.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover))
+                            .child(icon("settings", 15.))
+                            .tooltip(named("Settings"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("settings", w, cx))),
+                    )
+                    .children(self.ext_buttons(p, cx))
+                    .child(
+                        div()
+                            .id("ext-door")
+                            .relative()
+                            .child(probe("ext-door"))
+                            .size(px(28.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover))
+                            .child(icon("puzzle", 15.))
+                            .tooltip(named("Extensions"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("extensions", w, cx))),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// The address of the tab in front, typed over in the tab itself.
@@ -711,8 +1127,8 @@ impl Browser {
                 d.child(div().absolute().top_0().bottom_0().left_0().w(relative(t.read.min(1.))).bg(Hsla { a: 0.055, ..p.ink }))
             })
             .when_some(bar, |d, c| d.child(div().absolute().left(px(6.)).top(px(7.)).bottom(px(7.)).w(px(3.)).rounded_full().bg(c)))
-            .child(if t.url == crate::browser::SETTINGS_URL {
-                div().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon("settings", 15.)).into_any_element()
+            .child(if crate::browser::own_page(&t.url) {
+                div().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon(if t.url == crate::browser::SETTINGS_URL { "settings" } else { "download" }, 15.)).into_any_element()
             } else {
                 mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live)
             })
@@ -833,13 +1249,14 @@ impl Browser {
     }
 
     /// Back, forward and reload: three doors beside the lights (Search's helm).
-    fn helm(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn helm(&self, p: &Pal, small: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let side_sz = if small { 24. } else { 26. };
         [("back", "Back", keys::Cmd::Back), ("forward", "Forward", keys::Cmd::Forward), ("reload", "Reload", keys::Cmd::Reload)]
             .into_iter()
             .map(|(name, says, cmd)| {
                 div()
                     .id(name)
-                    .size(px(26.))
+                    .size(px(side_sz))
                     .flex_none()
                     .rounded(px(7.))
                     .flex()
@@ -847,7 +1264,7 @@ impl Browser {
                     .justify_center()
                     .text_color(p.muted)
                     .hover(|st| st.bg(p.hover).text_color(p.ink))
-                    .child(icon(name, 16.))
+                    .child(icon(name, if small { 15. } else { 16. }))
                     .tooltip(named(says))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |b, _, w, cx| {
@@ -859,17 +1276,47 @@ impl Browser {
     }
 
     /// The window's three lights, in a band that moves the window; `helm` adds back,
-    /// forward and reload after them, as the column has them.
+    /// forward, reload and the sidebar toggle after them, as the column has them.
     fn lights(&self, height: Pixels, helm: Option<&Pal>, cx: &mut Context<Self>) -> impl IntoElement {
-        let doors = helm.map(|p| self.helm(p, cx)).unwrap_or_default();
+        let has_helm = helm.is_some();
+        let doors = helm
+            .map(|p| {
+                let mut d = self.helm(p, true, cx);
+                let floating = self.settings.folded || self.settings.side_hides;
+                let right = self.settings.side_position == "right";
+                let tip = if floating { "Keep sidebar open" } else { "Collapse sidebar" };
+                d.push(
+                    div()
+                        .id("side-toggle")
+                        .relative()
+                        .child(probe("side-toggle"))
+                        .size(px(24.))
+                        .flex_none()
+                        .rounded(px(7.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(floating, |st| st.bg(p.wash).text_color(p.ink))
+                        .when(!floating, |st| st.text_color(p.muted))
+                        .hover(|st| st.bg(p.hover).text_color(p.ink))
+                        .child(icon(if right { "sidebar-right" } else { "sidebar" }, 15.))
+                        .tooltip(named(tip))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|b, _, _, cx| b.toggle_sidebar_button(cx)))
+                        .into_any_element(),
+                );
+                d
+            })
+            .unwrap_or_default();
         div()
             .id("lights")
             .h(height)
             .flex_none()
             .flex()
             .items_center()
-            .px(px(16.))
-            .gap(px(8.))
+            .px(px(if has_helm { 10. } else { 16. }))
+            .gap(px(if has_helm { 6. } else { 8. }))
             .on_mouse_down(MouseButton::Left, |ev: &MouseDownEvent, window, _| {
                 if ev.click_count == 2 {
                     window.zoom_window()
@@ -897,7 +1344,7 @@ impl Browser {
             }))
             .when(!doors.is_empty(), |d| {
                 // The Mac draws its own lights here; the doors keep clear of them either way.
-                d.child(div().flex().gap(px(4.)).ml(px(if keys::MAC { 64. } else { 11. })).children(doors))
+                d.child(div().flex().items_center().gap(px(2.)).ml(px(if keys::MAC { 64. } else { 6. })).children(doors))
             })
     }
 
@@ -983,7 +1430,7 @@ impl Browser {
                     window.start_window_move()
                 }
             }))
-            .children(self.helm(p, cx))
+            .children(self.helm(p, false, cx))
     }
 
     // ---- the page and what lies over it ----
@@ -1169,6 +1616,9 @@ impl Browser {
     fn half(&self, id: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         if self.tab(id).map_or(false, |t| t.url == crate::browser::SETTINGS_URL) {
             return self.settings_page(p, cx);
+        }
+        if self.tab(id).map_or(false, |t| t.url == crate::browser::DOWNLOADS_URL) {
+            return self.downloads_page(p, cx);
         }
         let floating = self.floating.as_ref().map(|f| f.0) == Some(id);
         match self.view(id) {
@@ -1615,8 +2065,8 @@ impl Browser {
         let title = match which.as_str() {
             "history" => "History".to_string(),
             "bookmarks" => "Bookmarks".into(),
-            "downloads" => "Downloads".into(),
             "passwords" => "Passwords".into(),
+            "ai" => "AI Assistant".into(),
             "hidden" => fill("Hidden on {site}", &[("site", host.trim_start_matches("www."))]),
             "extensions" => "Extensions".into(),
             _ => "Settings".into(),
@@ -1624,13 +2074,13 @@ impl Browser {
         let body: Vec<AnyElement> = match which.as_str() {
             "history" => self.history_rows(&q, p, cx),
             "bookmarks" => self.bookmark_rows(&q, p, cx),
-            "downloads" => self.download_rows(&q, p, cx),
             "passwords" => self.password_rows(&q, p, cx),
+            "ai" => self.ai_panel_rows(p, cx),
             "hidden" => self.hidden_rows(&q, &host, p, cx),
             "extensions" => self.extension_rows(p, cx),
             _ => vec![],
         };
-        let searchable = which != "settings" && which != "extensions";
+        let searchable = which != "settings" && which != "extensions" && which != "ai";
         div().absolute().top(px(64.)).left_0().right_0().flex().justify_center().child(
             self.card(p)
                 .id("panel")
@@ -1752,16 +2202,129 @@ impl Browser {
                         .into_any_element(),
                 )
             }
-            "passwords" => Some(
-                div()
-                    .p(px(6.))
-                    .text_size(px(12.))
-                    .text_color(p.muted)
-                    .child(fill(if self.settings.password_saving == "ask" { "Kept in your desktop keyring. {app} offers to save a sign-in once the page moves on." } else { "Kept in your desktop keyring. {app} saves a sign-in once the page moves on, with Undo." }, &[]))
-                    .into_any_element(),
-            ),
+            "passwords" => {
+                let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
+                let bw = antarjala_core::bitwarden::status();
+                let mut bar = div().flex().items_center().gap(px(6.)).mb(px(6.));
+                bar = bar.child(icon_button("pw-gen", "key", "Generate", p, cx, |b, _, cx| {
+                    let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
+                    crate::vault::copy_secret(b, pw, cx);
+                }));
+                if is_bw && bw.connected {
+                    bar = bar.child(icon_button("pw-sync", "reload", "Sync", p, cx, |b, _, cx| crate::vault::bw_sync(b, cx)));
+                }
+                bar = bar.child(icon_button("pw-lock", "lock", "Lock", p, cx, |b, _, cx| crate::vault::lock_all(b, cx)));
+                let desc = if is_bw {
+                    if bw.unlocked {
+                        fill("Bitwarden: {email} ({n} logins)", &[("email", &bw.email), ("n", &bw.count.to_string())])
+                    } else if bw.connected {
+                        fill("Signed in as {email} (locked)", &[("email", &bw.email)])
+                    } else {
+                        tr("Sign in to Bitwarden or Vaultwarden in Settings › Passwords").to_string()
+                    }
+                } else if self.settings.password_saving == "ask" {
+                    fill("Saved on this device. {app} offers to save a sign-in once the page moves on.", &[])
+                } else {
+                    fill("Saved on this device. {app} saves a sign-in once the page moves on, with Undo.", &[])
+                };
+                Some(div().p(px(6.)).flex().flex_col().gap(px(4.)).child(bar).child(div().text_size(px(12.)).text_color(p.muted).child(desc)).into_any_element())
+            }
             _ => None,
         }
+    }
+
+    fn ai_panel_rows(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = vec![];
+        rows.push(
+            div()
+                .px(px(10.))
+                .py(px(6.))
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(icon_button("ai-sum", "sparkles", "Summarize page", p, cx, |b, _, cx| b.ai_summarize(cx)))
+                .child(icon_button("ai-tidy", "tabs", "Tidy tabs", p, cx, |b, _, cx| b.ai_tidy_tabs(cx)))
+                .into_any_element(),
+        );
+        rows.push(
+            div()
+                .px(px(10.))
+                .pb(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(34.))
+                        .px(px(10.))
+                        .rounded(px(8.))
+                        .bg(p.hover)
+                        .border_1()
+                        .border_color(p.faint)
+                        .flex()
+                        .items_center()
+                        .child(Input::new(&self.ai_input).appearance(false).small()),
+                )
+                .child(button("ai-ask", "Ask", p, cx, |b, _, cx| b.ai_ask(cx)))
+                .into_any_element(),
+        );
+        if self.ai_busy {
+            rows.push(div().px(px(12.)).py(px(10.)).text_color(p.muted).child(tr("Thinking…")).into_any_element());
+        } else if !self.ai_error.is_empty() {
+            rows.push(
+                div()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(p.hairline)
+                    .text_size(px(13.))
+                    .text_color(p.danger)
+                    .child(self.ai_error.clone())
+                    .into_any_element(),
+            );
+        } else if !self.ai_answer.is_empty() {
+            let answer_copy = self.ai_answer.clone();
+            rows.push(
+                // On the card itself, under a hairline: a box inside the card would be a card in a card.
+                div()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(p.hairline)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(13.)).text_color(p.ink).child(self.ai_answer.clone()))
+                    .child(
+                        div().flex().justify_end().child(icon_button("ai-copy", "copy", "Copy", p, cx, move |b, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(answer_copy.clone()));
+                            b.note("Copied", cx);
+                        })),
+                    )
+                    .into_any_element(),
+            );
+        } else if !self.settings.ai_enabled {
+            rows.push(
+                div()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .text_color(p.muted)
+                    .child(tr("Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions."))
+                    .into_any_element(),
+            );
+        } else {
+            rows.push(
+                div()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .text_size(px(12.5))
+                    .text_color(p.muted)
+                    .child(fill("Provider: {p} ({m})", &[("p", antarjala_core::ai::display_name(&self.settings.ai_provider)), ("m", &self.settings.ai_model)]))
+                    .into_any_element(),
+            );
+        }
+        rows
     }
 
     fn history_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1787,12 +2350,66 @@ impl Browser {
                 let sub = if bm.folder.is_empty() { address::bare(&bm.url) } else { format!("{} · {}", bm.folder, address::bare(&bm.url)) };
                 let del = button(("del-b", i), "Delete", p, cx, move |b, _, cx| {
                     b.bookmarks.retain(|m| m.url != gone);
+                    antarjala_core::sync::mark_bookmark_deleted(&gone);
                     b.save_soon(cx);
                     cx.notify();
                 });
                 list_row(("b", i), if bm.title.is_empty() { &bm.url } else { &bm.title }, &sub, vec![del.into_any_element()], p, cx, move |b, w, cx| go_to(b, &url, w, cx))
             })
             .collect()
+    }
+
+    /// Downloads, as a tab: what is coming and what came, newest first, with a box to search them.
+    fn downloads_page(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let q = self.downloads_find.read(cx).value().to_string();
+        let rows = self.download_rows(&q, p, cx);
+        let none = if !rows.is_empty() {
+            None
+        } else if q.trim().is_empty() {
+            Some(tr("No downloads yet").to_string())
+        } else {
+            Some(fill("Nothing matches “{words}”", &[("words", q.trim())]))
+        };
+        div()
+            .id("downloads-page")
+            .size_full()
+            .bg(p.ground)
+            .when(self.carded(), |d| d.rounded(px(9.)))
+            .text_color(p.ink)
+            .overflow_y_scroll()
+            .px(px(40.))
+            .py(px(26.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .relative()
+                    .child(probe("downloads-page"))
+                    .w_full()
+                    .max_w(px(760.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(tr("Downloads")))
+                    .child(
+                        div()
+                            .h(px(32.))
+                            .px(px(8.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(p.faint)
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_color(p.muted)
+                            .child(icon("search", 13.))
+                            .child(div().flex_1().text_color(p.ink).child(Input::new(&self.downloads_find).appearance(false).small())),
+                    )
+                    .children(none.map(|said| div().py(px(40.)).text_center().text_size(px(13.)).text_color(p.muted).child(said)))
+                    .child(div().flex().flex_col().gap(px(4.)).children(rows)),
+            )
+            .into_any_element()
     }
 
     fn download_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1803,25 +2420,47 @@ impl Browser {
             .iter()
             .enumerate()
             .map(|(i, said)| {
-                let shut = button(("told-x", i), "Close", p, cx, move |b, _, cx| {
+                let shut = icon_button(("told-x", i), "close", "Close", p, cx, move |b, _, cx| {
                     if i < b.told.len() {
                         b.told.remove(i);
                     }
                     cx.notify();
                 });
-                div().px(px(10.)).py(px(6.)).rounded(px(8.)).bg(p.wash).flex().items_center().gap(px(8.)).child(div().flex_1().text_size(px(12.)).child(said.clone())).child(shut).into_any_element()
+                div()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .bg(p.wash)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_none().text_color(rgb(0x9a5b00)).child(icon("alert", 14.)))
+                    .child(div().flex_1().min_w_0().text_size(px(12.)).child(said.clone()))
+                    .child(shut)
+                    .into_any_element()
             })
             .collect();
         rows.extend(self.downloads.iter().rev().filter(|d| matches(q, &d.path)).enumerate().map(|(i, d)| {
-            let name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let mut name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if name.trim().is_empty() {
+                let url_tail = d.url.split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("").trim();
+                name = if !url_tail.is_empty() {
+                    url_tail.to_string()
+                } else {
+                    let h = address::host(&d.url);
+                    if !h.is_empty() { h } else { tr("Download").to_string() }
+                };
+            }
             let (file, dir) = (d.path.clone(), std::path::Path::new(&d.path).parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default());
             let seen = fetch::seen(self, &d.path);
             let path = d.path.clone();
             let mut buttons: Vec<AnyElement> = vec![];
             let host = address::host(&d.url);
             let of = |got: u64, all: u64| if all > 0 { fill("{got} of {all}", &[("got", &fetch::size(got)), ("all", &fetch::size(all))]) } else { fetch::size(got) };
+            let mut lead = "alert";
             let sub = match &seen {
                 Some(s) if s.state == State::Going => {
+                    lead = "download";
                     let mut said = vec![of(s.got, s.size)];
                     if s.speed > 1. {
                         said.push(fill("{speed}/s", &[("speed", &fetch::size(s.speed as u64))]));
@@ -1837,34 +2476,37 @@ impl Browser {
                         div().h_full().flex_basis(px(0.)).flex_grow(share.max(0.01)).rounded(px(2.)).bg(p.faint).child(div().h_full().w(relative(done.clamp(0., 1.))).rounded(px(2.)).bg(p.ink))
                     }));
                     buttons.push(bar.into_any_element());
-                    buttons.push(button(("pause-d", i), "Pause", p, cx, move |b, _, cx| fetch::pause(b, &path, cx)).into_any_element());
+                    buttons.push(icon_button(("pause-d", i), "pause", "Pause", p, cx, move |b, _, cx| fetch::pause(b, &path, cx)).into_any_element());
                     said.join(" · ")
                 }
                 Some(s) => {
-                    buttons.push(button(("resume-d", i), "Resume", p, cx, move |b, _, cx| fetch::resume(b, &path, cx)).into_any_element());
+                    lead = "pause";
+                    buttons.push(icon_button(("resume-d", i), "play", "Resume", p, cx, move |b, _, cx| fetch::resume(b, &path, cx)).into_any_element());
                     format!("{} · {}", tr("Paused"), of(s.got, s.size))
                 }
                 None if d.done => {
-                    buttons.push(button(("show-d", i), "Show in Folder", p, cx, move |_, _, cx| cx.open_url(&format!("file://{dir}"))).into_any_element());
+                    lead = "check";
+                    buttons.push(icon_button(("show-d", i), "folder", "Show in Folder", p, cx, move |_, _, cx| cx.open_url(&format!("file://{dir}"))).into_any_element());
                     [tr("Done").to_string(), if d.size > 0 { fetch::size(d.size) } else { String::new() }, host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                 }
                 None if fetch::can_resume(std::path::Path::new(&d.path)) => {
-                    buttons.push(button(("resume-d", i), "Resume", p, cx, move |b, _, cx| fetch::resume(b, &path, cx)).into_any_element());
+                    lead = "pause";
+                    buttons.push(icon_button(("resume-d", i), "play", "Resume", p, cx, move |b, _, cx| fetch::resume(b, &path, cx)).into_any_element());
                     [tr("Paused").to_string(), host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                 }
                 None => {
                     if !d.url.is_empty() {
-                        buttons.push(button(("again-d", i), "Try again", p, cx, move |b, _, cx| fetch::resume(b, &path, cx)).into_any_element());
+                        buttons.push(icon_button(("again-d", i), "reload", "Try again", p, cx, move |b, _, cx| fetch::resume(b, &path, cx)).into_any_element());
                     }
                     [tr("Stopped").to_string(), host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                 }
             };
             if seen.as_ref().map_or(true, |s| s.state != State::Going) {
                 let gone = d.path.clone();
-                buttons.push(button(("remove-d", i), "Remove from list", p, cx, move |b, _, cx| fetch::remove(b, &gone, cx)).into_any_element());
+                buttons.push(icon_button(("remove-d", i), "trash", "Remove from list", p, cx, move |b, _, cx| fetch::remove(b, &gone, cx)).into_any_element());
             }
             let done = d.done;
-            list_row(("d", i), &name, &sub, buttons, p, cx, move |_, _, cx| {
+            icon_list_row(("d", i), lead, &name, &sub, buttons, p, cx, move |_, _, cx| {
                 if done {
                     cx.open_url(&format!("file://{file}"))
                 }
@@ -1874,18 +2516,179 @@ impl Browser {
     }
 
     fn password_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
+        if is_bw {
+            let items = match antarjala_core::bitwarden::search(q) {
+                Ok(list) => list,
+                Err(_) => {
+                    return vec![div()
+                        .p(px(12.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(13.))
+                        .text_color(p.muted)
+                        .child(icon("lock", 14.))
+                        .child(div().flex_1().child(tr("Vault is locked")))
+                        .child(icon_button("pw-open-set", "settings", "Settings", p, cx, |b, w, cx| {
+                            b.settings_section = "passwords".into();
+                            b.open_settings(w, cx);
+                        }))
+                        .into_any_element()];
+                }
+            };
+            return items
+                .into_iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let (id1, id2, id3, id4) = (item.id.clone(), item.id.clone(), item.id.clone(), item.id.clone());
+                    let revealed = self.vault_reveal.contains(&item.id);
+                    let mut btns: Vec<AnyElement> = vec![];
+                    if item.has_totp {
+                        btns.push(
+                            icon_button(("totp-p", i), "shield", "Copy TOTP", p, cx, move |b, _, cx| {
+                                if let Ok(sec) = antarjala_core::bitwarden::get_secret(&id4, None, false) {
+                                    if let Some(code) = sec.totp_code {
+                                        crate::vault::copy_secret(b, code, cx);
+                                    }
+                                }
+                            })
+                            .into_any_element(),
+                        );
+                    }
+                    btns.push(
+                        icon_button(("eye-p", i), if revealed { "eye-off" } else { "eye" }, if revealed { "Hide" } else { "Reveal" }, p, cx, move |b, _, cx| {
+                            if !b.vault_reveal.remove(&id3) {
+                                b.vault_reveal.insert(id3.clone());
+                            }
+                            cx.notify();
+                        })
+                        .into_any_element(),
+                    );
+                    btns.push(
+                        icon_button(("copy-p", i), "copy", "Copy Password", p, cx, move |b, _, cx| {
+                            if let Ok(sec) = antarjala_core::bitwarden::get_secret(&id1, None, false) {
+                                crate::vault::copy_secret(b, sec.pass.to_string(), cx);
+                            }
+                        })
+                        .into_any_element(),
+                    );
+                    btns.push(
+                        icon_button(("del-p", i), "trash", "Delete", p, cx, move |_b, _, cx| {
+                            let del_id = id2.clone();
+                            let task = cx.background_executor().spawn(async move { antarjala_core::bitwarden::delete_cipher(&del_id) });
+                            cx.spawn(async move |this, cx| {
+                                let res = task.await;
+                                let _ = this.update(cx, |b, cx| match res {
+                                    Ok(()) => {
+                                        b.note("Deleted from Bitwarden", cx);
+                                        cx.notify();
+                                    }
+                                    Err(err) => b.note(&format!("Bitwarden: {err}"), cx),
+                                });
+                            })
+                            .detach();
+                        })
+                        .into_any_element(),
+                    );
+                    let sub = if revealed {
+                        antarjala_core::bitwarden::get_secret(&item.id, None, false)
+                            .map(|s| s.pass.to_string())
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let title = if item.user.is_empty() { item.host.clone() } else { format!("{} · {}", item.host.trim_start_matches("www."), item.user) };
+                    icon_list_row(("p", i), "key", &title, &sub, btns, p, cx, |_, _, _| {})
+                })
+                .collect();
+        }
+        if !crate::vault::ensure_self_vault_open() {
+            return vec![div()
+                .p(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(13.))
+                .text_color(p.muted)
+                .child(icon("lock", 14.))
+                .child(div().flex_1().child(tr("Vault is locked")))
+                .child(icon_button("pw-open-set", "settings", "Settings", p, cx, |b, w, cx| {
+                    b.settings_section = "passwords".into();
+                    b.open_settings(w, cx);
+                }))
+                .into_any_element()];
+        }
+        if let Ok(items) = antarjala_core::vault::search(q) {
+            return items
+                .into_iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let (id1, id2, id3, id4) = (item.id.clone(), item.id.clone(), item.id.clone(), item.id.clone());
+                    let (h2, u2) = (item.host.clone(), item.user.clone());
+                    let revealed = self.vault_reveal.contains(&item.id);
+                    let mut btns: Vec<AnyElement> = vec![];
+                    if item.has_totp {
+                        btns.push(
+                            icon_button(("totp-p", i), "shield", "Copy TOTP", p, cx, move |b, _, cx| {
+                                if let Ok(sec) = antarjala_core::vault::get_secret(&id4, None, false) {
+                                    if let Some(code) = sec.totp_code {
+                                        crate::vault::copy_secret(b, code, cx);
+                                    }
+                                }
+                            })
+                            .into_any_element(),
+                        );
+                    }
+                    btns.push(
+                        icon_button(("eye-p", i), if revealed { "eye-off" } else { "eye" }, if revealed { "Hide" } else { "Reveal" }, p, cx, move |b, _, cx| {
+                            if !b.vault_reveal.remove(&id3) {
+                                b.vault_reveal.insert(id3.clone());
+                            }
+                            cx.notify();
+                        })
+                        .into_any_element(),
+                    );
+                    btns.push(
+                        icon_button(("copy-p", i), "copy", "Copy Password", p, cx, move |b, _, cx| {
+                            if let Ok(sec) = antarjala_core::vault::get_secret(&id1, None, false) {
+                                crate::vault::copy_secret(b, sec.pass.to_string(), cx);
+                            }
+                        })
+                        .into_any_element(),
+                    );
+                    btns.push(
+                        icon_button(("del-p", i), "trash", "Delete", p, cx, move |_, _, cx| {
+                            let _ = antarjala_core::vault::delete_entry(&id2);
+                            crate::vault::forget(&h2, &u2);
+                            cx.notify();
+                        })
+                        .into_any_element(),
+                    );
+                    let sub = if revealed {
+                        antarjala_core::vault::get_secret(&item.id, None, false)
+                            .map(|s| s.pass.to_string())
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let title = if item.user.is_empty() { item.host.clone() } else { format!("{} · {}", item.host.trim_start_matches("www."), item.user) };
+                    icon_list_row(("p", i), "key", &title, &sub, btns, p, cx, |_, _, _| {})
+                })
+                .collect();
+        }
         crate::vault::accounts()
             .into_iter()
             .filter(|a| matches(q, &format!("{} {}", a.host, a.user)))
             .enumerate()
             .map(|(i, a)| {
                 let (h1, u1, h2, u2) = (a.host.clone(), a.user.clone(), a.host.clone(), a.user.clone());
-                let copy = button(("copy-p", i), "Copy Password", p, cx, move |b, _, cx| crate::vault::copy(b, &h1, &u1, cx));
-                let del = button(("del-p", i), "Delete", p, cx, move |_, _, cx| {
+                let copy = icon_button(("copy-p", i), "copy", "Copy Password", p, cx, move |b, _, cx| crate::vault::copy(b, &h1, &u1, cx));
+                let del = icon_button(("del-p", i), "trash", "Delete", p, cx, move |_, _, cx| {
                     crate::vault::forget(&h2, &u2);
                     cx.notify();
                 });
-                list_row(("p", i), &format!("{} · {}", a.host.trim_start_matches("www."), a.user), "", vec![copy.into_any_element(), del.into_any_element()], p, cx, |_, _, _| {})
+                icon_list_row(("p", i), "key", &format!("{} · {}", a.host.trim_start_matches("www."), a.user), "", vec![copy.into_any_element(), del.into_any_element()], p, cx, |_, _, _| {})
             })
             .collect()
     }
@@ -2180,6 +2983,10 @@ impl Browser {
             add("appearance", "Window", "Transparency", "How much of the desktop shows through", false, choices("clear", &clears, clear_now, p, cx, |b, v| b.settings.glass_clear = v.parse().unwrap_or(0.5)));
         }
         add("appearance", "Pages", "Darken pages that stay light", "In dark mode, pages with no dark look of their own are darkened", false, toggle("set-dusk", s.dusk, p, cx, |b, _, _| b.settings.dusk = !b.settings.dusk));
+        let sizes = [("phone", "Default"), ("large", "Large"), ("larger", "Larger"), ("largest", "Largest")].map(|(a, b)| (a.to_string(), b.to_string()));
+        add("appearance", "Reading", "Text size", "The app's words and the pages, larger for easier reading", true, choices("text-size", &sizes, &s.text_size, p, cx, |b, v| b.settings.text_size = v));
+        add("appearance", "Reading", "Easier to read pages", "A plain font, with more room between letters, words and lines. It can help with dyslexia", false, toggle("set-easy-read", s.easy_read, p, cx, |b, _, _| b.settings.easy_read = !b.settings.easy_read));
+        add("appearance", "Reading", "Fewer distractions", "Nothing on a page moves or plays until you tap it, and the app keeps still", false, toggle("set-calm", s.calm, p, cx, |b, _, _| b.settings.calm = !b.settings.calm));
         let walls = [("none", "Off"), ("colour", "A colour"), ("gradient", "A gradient"), ("picture", "A picture")].map(|(a, b)| (a.to_string(), b.to_string()));
         let mut wall = vec![choices("wall", &walls, &s.wall, p, cx, |b, v| b.settings.wall = v)];
         match s.wall.as_str() {
@@ -2209,6 +3016,10 @@ impl Browser {
             }
         }));
         add("tabs", "Window", "The page", "As a card leaves a little room around the page, with rounded corners", true, pictures("page", &[("card", "As a card"), ("edge", "Edge to edge")], if s.page_card { "card" } else { "edge" }, p, cx, |b, v| b.settings.page_card = v == "card"));
+        let side_modes = [("expanded", "Expanded"), ("compact", "Icons only")].map(|(a, b)| (a.to_string(), b.to_string()));
+        add("tabs", "Window", "Sidebar", "Full column with titles, a slim icon rail, or tucked to the edge", false, choices("sidebar", &side_modes, if s.side_compact { "compact" } else { "expanded" }, p, cx, |b, v| {
+            b.settings.side_compact = v == "compact";
+        }));
         add("tabs", "Window", "Hide the column until the pointer reaches the edge", "The page takes the whole window", false, toggle("set-hides", s.side_hides, p, cx, |b, _, _| {
             b.settings.side_hides = !b.settings.side_hides;
             b.side_shown = false;
@@ -2216,6 +3027,8 @@ impl Browser {
         add("tabs", "Tabs", "Hide the New tab row", "Open a new tab with the keyboard or the plus instead", false, toggle("set-newtab", s.hide_new_tab_row, p, cx, |b, _, _| b.settings.hide_new_tab_row = !b.settings.hide_new_tab_row));
         add("tabs", "Tabs", "Site tiles on a new tab", "The sites in the Home folder of your bookmarks", false, toggle("set-tiles", s.tiles, p, cx, |b, _, _| b.settings.tiles = !b.settings.tiles));
         add("tabs", "Tabs", "Show how far you've read", "The tab in front fills as you scroll down its page", false, toggle("set-reading", s.shows_reading, p, cx, |b, _, _| b.settings.shows_reading = !b.settings.shows_reading));
+        add("tabs", "Window", "Always show the address bar", "Shows a compact address and security bar at the top of the sidebar", false, toggle("set-addrbar", s.show_address_bar, p, cx, |b, _, _| b.settings.show_address_bar = !b.settings.show_address_bar));
+        add("tabs", "Window", "Separate cookies per space", "Keep Work and Personal sign-ins isolated in each space", false, toggle("set-containers", s.space_containers, p, cx, |b, _, _| b.settings.space_containers = !b.settings.space_containers));
 
         // Browsing
         let sleeps = [("15", "{n} min"), ("30", "{n} min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), fill(b, &[("n", a)])));
@@ -2237,13 +3050,169 @@ impl Browser {
         }).into_any_element());
 
         // Passwords, Extensions
-        let keepers = [("browser", "This browser"), ("app", "A password manager app"), ("extension", "A password manager extension")].map(|(a, b)| (a.to_string(), b.to_string()));
+        let keepers = [
+            ("browser", "This browser"),
+            ("bitwarden", "Bitwarden / Vaultwarden"),
+            ("app", "A password manager app"),
+            ("extension", "A password manager extension"),
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()));
         add("passwords", "Passwords", "Who keeps your passwords", "Choose a password manager to have it save and fill sign-ins instead", true, choices("keeper", &keepers, &s.passwords, p, cx, |b, v| b.settings.passwords = v));
-        match crate::vault::keeper(&s) {
+        let keeper_kind = crate::vault::keeper(&s);
+        if matches!(keeper_kind, crate::vault::Keeper::Browser | crate::vault::Keeper::Bitwarden) {
+            let saving = [("save", "Save on its own"), ("ask", "Ask each time")].map(|(a, b)| (a.to_string(), b.to_string()));
+            add("passwords", "Passwords", "When you sign in", "Save new and changed passwords on their own, with Undo, or ask each time", true, choices("saving", &saving, &s.password_saving, p, cx, |b, v| b.settings.password_saving = v));
+            let locks = [("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), b.to_string()));
+            add("passwords", "Security", "Auto-lock vault", "Locks your passwords automatically after you step away", true, choices("vault-lock", &locks, &s.vault_lock_minutes.to_string(), p, cx, |b, v| b.settings.vault_lock_minutes = v.parse().unwrap_or(15)));
+            let clips = [("15", "15 s"), ("30", "30 s"), ("60", "60 s")].map(|(a, b)| (a.to_string(), b.to_string()));
+            add("passwords", "Security", "Clipboard auto-clear", "Clears a copied password from the clipboard after a short time", false, choices("vault-clip", &clips, &s.vault_clipboard_seconds.to_string(), p, cx, |b, v| b.settings.vault_clipboard_seconds = v.parse().unwrap_or(30)));
+            add("passwords", "Security", "HTTPS only", "Fill passwords on secure https sites only", false, toggle("set-https-only", s.vault_require_https, p, cx, |b, _, _| b.settings.vault_require_https = !b.settings.vault_require_https));
+        }
+        match keeper_kind {
             crate::vault::Keeper::Browser => {
-                let saving = [("save", "Save on its own"), ("ask", "Ask each time")].map(|(a, b)| (a.to_string(), b.to_string()));
-                add("passwords", "Passwords", "When you sign in", "Save new and changed passwords on their own, with Undo, or ask each time", true, choices("saving", &saving, &s.password_saving, p, cx, |b, v| b.settings.password_saving = v));
-                add("passwords", "Passwords", "Saved passwords", "Kept in your desktop's keyring, never in a file", false, button("show-pw", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)).into_any_element())
+                let unlocked = crate::vault::ensure_self_vault_open();
+                let has_master = antarjala_core::vault::has_master();
+                let hr = antarjala_core::vault::health_report();
+                let status_line = if unlocked {
+                    if hr.weak > 0 || hr.reused > 0 {
+                        fill("{n} saved logins. {w} short, {r} reused.", &[("n", &hr.total.to_string()), ("w", &hr.weak.to_string()), ("r", &hr.reused.to_string())])
+                    } else {
+                        fill("{n} saved logins, encrypted on this device", &[("n", &hr.total.to_string())])
+                    }
+                } else {
+                    tr("Locked. Enter your master password to unlock").to_string()
+                };
+                let mut acts = div().flex().items_center().gap(px(6.));
+                if unlocked {
+                    acts = acts
+                        .child(icon_button("show-pw", "key", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)))
+                        .child(icon_button("gen-pw", "plus", "Generate", p, cx, |b, _, cx| {
+                            let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
+                            crate::vault::copy_secret(b, pw, cx);
+                        }))
+                        .child(icon_button("lock-pw", "lock", "Lock", p, cx, |b, _, cx| crate::vault::lock_all(b, cx)));
+                }
+                add("passwords", "Local vault", "Saved passwords", &status_line, false, acts.into_any_element());
+                if !unlocked && has_master {
+                    if let Some(i) = input("vault_master") {
+                        add("passwords", "Local vault", "Unlock vault", "Enter your master password", true, div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i))).child(icon_button("unlock-pw", "key", "Unlock", p, cx, |b, w, cx| {
+                            let pw = b.settings_inputs.iter().find(|(k, _)| k == "vault_master").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                            b.sync_input("vault_master", "", w, cx);
+                            crate::vault::self_vault_unlock(b, pw, cx);
+                        })).into_any_element());
+                    }
+                } else if let Some(i_new) = input("vault_master_new") {
+                    let cur_opt = if has_master { input("vault_master") } else { None };
+                    let mut col = div().flex().flex_col().gap(px(6.));
+                    if let Some(ic) = cur_opt {
+                        col = col.child(box_row(ic));
+                    }
+                    col = col.child(div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i_new))).child(icon_button("set-master-pw", "lock", "Set", p, cx, |b, w, cx| {
+                        let cur = b.settings_inputs.iter().find(|(k, _)| k == "vault_master").map(|(_, i)| i.read(cx).value().to_string()).filter(|s| !s.is_empty());
+                        let next = b.settings_inputs.iter().find(|(k, _)| k == "vault_master_new").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                        b.sync_input("vault_master", "", w, cx);
+                        b.sync_input("vault_master_new", "", w, cx);
+                        crate::vault::self_vault_set_master(b, cur, next, cx);
+                    })));
+                    add("passwords", "Local vault", "Master password", "Lock your saved passwords with a master password", true, col.into_any_element());
+                }
+            }
+            crate::vault::Keeper::Bitwarden => {
+                let bw = antarjala_core::bitwarden::status();
+                let presets = [
+                    ("https://vault.bitwarden.com", "Bitwarden US"),
+                    ("https://vault.bitwarden.eu", "Bitwarden EU"),
+                ];
+                let preset_row = div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(4.))
+                    .children(presets.iter().enumerate().map(|(i, &(url, label))| {
+                        let on = s.bitwarden_server == url;
+                        let url = url.to_string();
+                        keyed(div().id(("bw-preset", i)), p)
+                            .relative()
+                            .child(probe(format!("choice bw-preset {label}")))
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(8.))
+                            .text_size(px(12.))
+                            .cursor_pointer()
+                            .bg(if on { p.ink } else { p.wash })
+                            .text_color(if on { p.ground } else { p.ink })
+                            .when(!on, |d| d.hover(|st| st.bg(p.hairline)))
+                            .child(tr(label).to_string())
+                            .on_click(cx.listener(move |b, _, w, cx| {
+                                b.settings.bitwarden_server = url.clone();
+                                b.sync_input("bw_server", &url, w, cx);
+                                b.settings_changed(w, cx);
+                            }))
+                    }));
+                let mut srv = div().flex().flex_col().gap(px(6.)).child(preset_row);
+                if let Some(i) = input("bw_server") {
+                    srv = srv.child(box_row(i));
+                }
+                if let Some(i) = input("bw_ca_pem") {
+                    srv = srv.child(box_row(i));
+                }
+                add("passwords", "Bitwarden", "Server URL", "Sign in directly to Bitwarden or your own Vaultwarden server, with no extension", true, srv.into_any_element());
+                if bw.connected {
+                    let line = if bw.unlocked {
+                        fill("Signed in as {email} ({n} logins)", &[("email", &bw.email), ("n", &bw.count.to_string())])
+                    } else {
+                        fill("Signed in as {email} (locked)", &[("email", &bw.email)])
+                    };
+                    let mut acts = div().flex().items_center().gap(px(6.));
+                    if bw.unlocked {
+                        acts = acts
+                            .child(icon_button("show-pw", "key", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)))
+                            .child(icon_button("bw-sync", "reload", "Sync", p, cx, |b, _, cx| crate::vault::bw_sync(b, cx)))
+                            .child(icon_button("bw-lock", "lock", "Lock", p, cx, |b, _, cx| crate::vault::lock_all(b, cx)));
+                    }
+                    acts = acts.child(icon_button("bw-out", "trash", "Sign out", p, cx, |b, _, cx| crate::vault::bw_logout(b, cx)));
+                    add("passwords", "Bitwarden", "Account", &line, false, acts.into_any_element());
+                    if !bw.unlocked {
+                        if let Some(i) = input("bw_password") {
+                            add("passwords", "Bitwarden", "Unlock Bitwarden", "Enter your master password to unlock saved logins offline", true, div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i))).child(icon_button("bw-unlock", "key", "Unlock", p, cx, |b, w, cx| {
+                                let pw = b.settings_inputs.iter().find(|(k, _)| k == "bw_password").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                                b.sync_input("bw_password", "", w, cx);
+                                crate::vault::bw_unlock(b, pw, cx);
+                            })).into_any_element());
+                        }
+                    }
+                } else {
+                    let mut form = div().flex().flex_col().gap(px(6.));
+                    if let Some(i) = input("bw_email") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("bw_password") {
+                        form = form.child(box_row(i));
+                    }
+                    if !self.bw_two_factor.is_empty() {
+                        if let Some(i) = input("bw_2fa") {
+                            form = form.child(box_row(i));
+                        }
+                    }
+                    form = form.child(icon_button("bw-login", "check", "Sign in", p, cx, |b, w, cx| {
+                        let get = |key: &str| b.settings_inputs.iter().find(|(k, _)| k == key).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                        let server = if get("bw_server").trim().is_empty() { b.settings.bitwarden_server.clone() } else { get("bw_server").trim().to_string() };
+                        let email = get("bw_email").trim().to_string();
+                        let pw = get("bw_password");
+                        let ca = get("bw_ca_pem").trim().to_string();
+                        let code = get("bw_2fa").trim().to_string();
+                        // Clear sensitive inputs immediately after reading.
+                        b.sync_input("bw_password", "", w, cx);
+                        b.sync_input("bw_2fa", "", w, cx);
+                        let tf = if !code.is_empty() {
+                            let prov = b.bw_two_factor.first().map(|p| p.id).unwrap_or(0);
+                            Some((prov, code))
+                        } else {
+                            None
+                        };
+                        crate::vault::bw_sign_in(b, server, email, pw, tf, ca, cx);
+                    }));
+                    add("passwords", "Bitwarden", "Sign in", "Your master password stays on this device. Only a proof of it is sent to sign in.", true, form.into_any_element());
+                }
             }
             crate::vault::Keeper::Extension => add("passwords", "Passwords", "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", false, button("pw-store", "Open the store", p, cx, |b, w, cx| {
                 let t = b.new_tab("https://chromewebstore.google.com/search/password%20manager", false, Some(b.active()));
@@ -2273,9 +3242,280 @@ impl Browser {
                         })).into_any_element());
                     }
                 }
-                add("passwords", "Passwords", "Check the connection", "Asks the app whether it is set up and unlocked", false, button("pw-check", "Check", p, cx, |b, _, cx| crate::vault::check(b, cx)).into_any_element());
+                add("passwords", "Passwords", "Check the connection", "Asks the app whether it is set up and unlocked", false, icon_button("pw-check", "check", "Check", p, cx, |b, _, cx| crate::vault::check(b, cx)).into_any_element());
             }
         }
+        // Sync (zero-server E2E encrypted: Cloud, iCloud+, Folder, WebDAV, and local NAS)
+        let sync_st = antarjala_core::sync::status();
+        let sync_modes = [
+            ("off", "Off"),
+            ("folder", "Folder"),
+            ("gdrive", "Google Drive"),
+            ("onedrive", "OneDrive"),
+            ("icloud", "iCloud+"),
+            ("dropbox", "Dropbox"),
+            ("webdav", "WebDAV"),
+            ("sftp", "SSH / SFTP"),
+            ("ftp", "FTP / FTPS"),
+            ("smb", "SMB"),
+            ("nfs", "NFS"),
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()));
+        add(
+            "sync",
+            "Encrypted sync",
+            "Sync method",
+            "Encrypts bookmarks, keywords, hidden items and open tabs on this device before syncing",
+            true,
+            choices("sync-mode", &sync_modes, &s.sync_mode, p, cx, |b, v| b.settings.sync_mode = v),
+        );
+        if s.sync_mode != "off" {
+            let mut form = div().flex().flex_col().gap(px(6.));
+            if let Some(i) = input("sync_device_name") {
+                form = form.child(box_row(i));
+            }
+            match s.sync_mode.as_str() {
+                "folder" | "icloud" => {
+                    if let Some(i) = input("sync_folder") {
+                        form = form.child(box_row(i));
+                    }
+                }
+                "gdrive" | "onedrive" | "dropbox" => {
+                    if let Some(i) = input("sync_oauth_client_id") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_oauth_client_secret") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_oauth_token") {
+                        form = form.child(box_row(i));
+                    }
+                }
+                "webdav" => {
+                    if let Some(i) = input("sync_webdav_url") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_webdav_user") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_webdav_pass") {
+                        form = form.child(box_row(i));
+                    }
+                }
+                "sftp" | "ftp" => {
+                    if let Some(i) = input("sync_nas_host") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_nas_port") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_nas_user") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_nas_pass") {
+                        form = form.child(box_row(i));
+                    }
+                    if s.sync_mode == "sftp" {
+                        if let Some(i) = input("sync_ssh_key") {
+                            form = form.child(box_row(i));
+                        }
+                    }
+                    if let Some(i) = input("sync_nas_path") {
+                        form = form.child(box_row(i));
+                    }
+                }
+                "smb" => {
+                    if let Some(i) = input("sync_nas_host") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_nas_share") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_nas_user") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_nas_pass") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_nas_path") {
+                        form = form.child(box_row(i));
+                    }
+                }
+                "nfs" => {
+                    if let Some(i) = input("sync_nas_host") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_nas_share") {
+                        form = form.child(box_row(i));
+                    }
+                    if let Some(i) = input("sync_nas_path") {
+                        form = form.child(box_row(i));
+                    }
+                }
+                _ => {}
+            }
+            if let Some(i) = input("sync_passphrase") {
+                form = form.child(box_row(i));
+            }
+            let is_oauth = matches!(s.sync_mode.as_str(), "gdrive" | "onedrive" | "dropbox");
+            let acts = div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .when(is_oauth, |d| {
+                    d.child(icon_button("sync-oauth", "globe", "Connect account", p, cx, |b, w, cx| {
+                        b.start_sync_oauth(w, cx);
+                    }))
+                })
+                .child(icon_button("sync-save", "check", "Save & sync", p, cx, |b, w, cx| {
+                    let get = |k: &str| b.settings_inputs.iter().find(|(key, _)| key == k).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                    let cfg = antarjala_core::sync::SyncConfig {
+                        mode: b.settings.sync_mode.clone(),
+                        passphrase: get("sync_passphrase"),
+                        folder: get("sync_folder"),
+                        webdav_url: get("sync_webdav_url"),
+                        webdav_user: get("sync_webdav_user"),
+                        webdav_pass: get("sync_webdav_pass"),
+                        oauth_client_id: get("sync_oauth_client_id"),
+                        oauth_client_secret: get("sync_oauth_client_secret"),
+                        oauth_token: get("sync_oauth_token"),
+                        nas_host: get("sync_nas_host"),
+                        nas_port: get("sync_nas_port").trim().parse().unwrap_or(0),
+                        nas_user: get("sync_nas_user"),
+                        nas_pass: get("sync_nas_pass"),
+                        nas_share: get("sync_nas_share"),
+                        nas_path: get("sync_nas_path"),
+                        ssh_key: get("sync_ssh_key"),
+                        ftp_tls: b.settings.sync_ftp_tls,
+                        device_name: get("sync_device_name"),
+                        include_vault: b.settings.sync_include_vault,
+                    };
+                    for secret_k in ["sync_webdav_pass", "sync_oauth_client_secret", "sync_oauth_token", "sync_nas_pass", "sync_passphrase"] {
+                        b.sync_input(secret_k, "", w, cx);
+                    }
+                    match antarjala_core::sync::configure_full(cfg) {
+                        Ok(_) => {
+                            b.settings = store::load_settings();
+                            b.sync_now(cx);
+                        }
+                        Err(e) => {
+                            b.sync_status_msg = e.clone();
+                            b.note(&e, cx);
+                        }
+                    }
+                    cx.notify();
+                }))
+                .when(sync_st.configured, |d| d.child(icon_button("sync-now", "reload", "Sync now", p, cx, |b, _, cx| b.sync_now(cx))))
+                .child(icon_button("sync-reset", "trash", "Reset", p, cx, |b, _, cx| {
+                    let _ = antarjala_core::sync::reset();
+                    b.settings = store::load_settings();
+                    b.other_devices.clear();
+                    b.sync_status_msg.clear();
+                    b.note("Sync reset", cx);
+                    cx.notify();
+                }));
+            form = form.child(acts);
+            let sync_desc = if !self.sync_status_msg.is_empty() {
+                self.sync_status_msg.clone()
+            } else if sync_st.configured {
+                fill("Connected as {name} ({n} other devices)", &[("name", &sync_st.device_name), ("n", &sync_st.other_devices.to_string())])
+            } else {
+                match s.sync_mode.as_str() {
+                    "gdrive" | "onedrive" | "dropbox" => tr("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.").to_string(),
+                    "icloud" => tr("Uses your local iCloud+ Drive folder (leave path blank to auto-detect on Mac/Windows).").to_string(),
+                    "sftp" => tr("Syncs over SSH/SFTP using OpenSSH and your SSH key or password (never stored in settings.json).").to_string(),
+                    "ftp" => tr("Connects directly over explicit FTPS (TLS) or FTP on trusted LANs.").to_string(),
+                    "smb" => tr("Auto-detects mounted SMB shares or connects with smbclient / Windows UNC.").to_string(),
+                    "nfs" => tr("Auto-detects mounted NFS exports or uses the local mount path you enter.").to_string(),
+                    _ => tr("Use any synced folder (Syncthing, Nextcloud, Drive) or a self-hosted WebDAV server.").to_string(),
+                }
+            };
+            add("sync", "Encrypted sync", "Setup", &sync_desc, true, form.into_any_element());
+            if s.sync_mode == "ftp" {
+                add("sync", "Encrypted sync", "Require FTPS (TLS)", "Encrypt FTP control and data connections with TLS", false, toggle("set-sync-ftps", s.sync_ftp_tls, p, cx, |b, _, _| b.settings.sync_ftp_tls = !b.settings.sync_ftp_tls));
+            }
+            add("sync", "Encrypted sync", "Include encrypted vault", "Sync vault.enc alongside bookmarks. It stays encrypted with your master password", false, toggle("set-sync-vault", s.sync_include_vault, p, cx, |b, _, _| b.settings.sync_include_vault = !b.settings.sync_include_vault));
+            if !self.other_devices.is_empty() {
+                let mut dev_box = div().flex().flex_col().gap(px(6.));
+                for (di, dev) in self.other_devices.iter().enumerate() {
+                    let mut list = div().flex().flex_col().gap(px(2.));
+                    list = list.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(dev.device_name.clone()));
+                    for (ti, tab) in dev.tabs.iter().take(6).enumerate() {
+                        let url = tab.url.clone();
+                        list = list.child(
+                            div()
+                                .id(("sync-tab", di * 100 + ti))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|st| st.bg(p.wash))
+                                .text_size(px(12.))
+                                .text_color(p.ink)
+                                .truncate()
+                                .child(if tab.title.is_empty() { tab.url.clone() } else { tab.title.clone() })
+                                .on_click(cx.listener(move |b, _, w, cx| {
+                                    let id = b.new_tab("", false, None);
+                                    b.load(id, &url, w, cx);
+                                })),
+                        );
+                    }
+                    dev_box = dev_box.child(list);
+                }
+                add("sync", "Devices", "Tabs from other devices", "Open any tab from your other synced devices", true, dev_box.into_any_element());
+            }
+        }
+
+        // AI & Agent (BYOK / Local AI + built-in MCP server)
+        add("ai", "AI Assistant", "Enable AI assistant", "Summarize pages, ask questions, or tidy tabs. Off until switched on", false, toggle("set-ai", s.ai_enabled, p, cx, |b, _, _| b.settings.ai_enabled = !b.settings.ai_enabled));
+        if s.ai_enabled {
+            let provs = [("ollama", "Ollama (Local)"), ("gemini", "Gemini"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter")].map(|(a, b)| (a.to_string(), b.to_string()));
+            add("ai", "AI Assistant", "Provider", "Run locally with Ollama or bring your own API key", true, choices("ai-provider", &provs, &s.ai_provider, p, cx, |b, v| {
+                b.settings.ai_endpoint = antarjala_core::ai::default_endpoint(&v).into();
+                b.settings.ai_model = antarjala_core::ai::default_model(&v).into();
+                b.settings.ai_provider = v;
+            }));
+            let mut ai_form = div().flex().flex_col().gap(px(6.));
+            if let Some(i) = input("ai_endpoint") {
+                ai_form = ai_form.child(box_row(i));
+            }
+            if let Some(i) = input("ai_model") {
+                ai_form = ai_form.child(box_row(i));
+            }
+            if s.ai_provider != "ollama" {
+                if let Some(i) = input("ai_api_key") {
+                    ai_form = ai_form.child(box_row(i));
+                }
+            }
+            let ai_acts = div()
+                .flex()
+                .gap(px(6.))
+                .when(s.ai_provider != "ollama", |d| {
+                    d.child(icon_button("ai-save-key", "key", "Save key", p, cx, |b, w, cx| {
+                        let key = b.settings_inputs.iter().find(|(k, _)| k == "ai_api_key").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                        let prov = b.settings.ai_provider.clone();
+                        b.sync_input("ai_api_key", "", w, cx);
+                        match antarjala_core::ai::set_key(&prov, &key) {
+                            Ok(()) => b.note("API key saved privately", cx),
+                            Err(e) => b.note(&e, cx),
+                        }
+                    }))
+                })
+                .child(icon_button("ai-open", "sparkles", "Open AI Assistant", p, cx, |b, w, cx| b.open_panel("ai", w, cx)));
+            ai_form = ai_form.child(ai_acts);
+            add("ai", "AI Assistant", "Connection", "Your API key is kept on this device where only you can read it. It's never synced.", true, ai_form.into_any_element());
+        }
+        add("ai", "Agent / MCP", "Enable MCP server", "Lets Claude Code, Cursor, or Antigravity drive visible tabs via `antarjala --mcp`", false, toggle("set-mcp", s.mcp_enabled, p, cx, |b, _, _| {
+            b.settings.mcp_enabled = !b.settings.mcp_enabled;
+            if b.settings.mcp_enabled {
+                crate::mcp::start_live_server();
+            } else {
+                b.agent_active = None;
+            }
+        }));
+        add("ai", "Agent / MCP", "Allow page clicks and typing", "Password fields, private tabs, and Settings are always blocked", false, toggle("set-mcp-act", s.mcp_allow_interact, p, cx, |b, _, _| b.settings.mcp_allow_interact = !b.settings.mcp_allow_interact));
+
+        // Extensions
         add("extensions", "Get extensions", "Chrome Web Store", "Choose an extension there, then Add to {app} at the top of its page", false, button("open-store", "Open the store", p, cx, |b, w, cx| {
             let t = b.new_tab("https://chromewebstore.google.com/", false, Some(b.active()));
             b.select(t, w, cx);
@@ -2402,6 +3642,38 @@ fn hit_row(i: usize, title: &str, sub: &str, on: bool, p: &Pal, cx: &mut Context
         }))
 }
 
+fn icon_list_row(
+    id: impl Into<ElementId>,
+    lead: &str,
+    title: &str,
+    sub: &str,
+    buttons: Vec<AnyElement>,
+    p: &Pal,
+    cx: &mut Context<Browser>,
+    act: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(10.))
+        .py(px(5.))
+        .rounded(px(8.))
+        .hover(|st| st.bg(p.wash))
+        .child(div().flex_none().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon(lead, 14.)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(title.to_string()))
+                .when(!sub.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(p.muted).truncate().child(sub.to_string()))),
+        )
+        .children(buttons)
+        .on_click(cx.listener(move |b, _, w, cx| act(b, w, cx)))
+        .into_any_element()
+}
+
 fn list_row(
     id: impl Into<ElementId>,
     title: &str,
@@ -2437,6 +3709,10 @@ fn named(name: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |w, cx| Tooltip::new(tr(name).to_string()).text_size(px(12.)).build(w, cx)
 }
 
+fn named_owned(name: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |w, cx| Tooltip::new(name.clone()).text_size(px(12.)).build(w, cx)
+}
+
 /// Reached with Tab, worked with Enter or Space, and ringed only while the keyboard is in use.
 fn keyed(d: Stateful<Div>, p: &Pal) -> Stateful<Div> {
     let (ink, gap) = (p.ink, p.ground);
@@ -2449,6 +3725,37 @@ fn ask_remove(b: &mut Browser, id: &str, cx: &mut Context<Browser>) {
     let Some(name) = b.exts.get(id).map(|e| e.info.name.clone()) else { return };
     let id = id.to_string();
     b.offer(&fill("Remove {name} and everything it has stored?", &[("name", &name)]), Some(("Remove", Rc::new(move |b, _, cx| crate::ext::remove(b, &id, true, cx)))), cx);
+}
+
+fn icon_button(
+    id: impl Into<ElementId>,
+    glyph_name: &str,
+    label: &str,
+    p: &Pal,
+    cx: &mut Context<Browser>,
+    act: impl Fn(&mut Browser, &mut Window, &mut Context<Browser>) + 'static,
+) -> Stateful<Div> {
+    keyed(div().id(id), p)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .px(px(9.))
+        .py(px(3.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .bg(p.wash)
+        .text_size(px(12.))
+        .hover(|st| st.bg(p.faint))
+        .relative()
+        .child(probe(format!("button {label}")))
+        .child(div().flex_none().text_color(p.muted).child(icon(glyph_name, 13.)))
+        .child(tr(label).to_string())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |b, _, w, cx| {
+            act(b, w, cx);
+            cx.notify();
+        }))
 }
 
 fn button(
@@ -2509,6 +3816,11 @@ pub fn icon(name: &str, size: f32) -> Icon {
         "forward" => r#"<path d="M5.96 12.08L10.04 8L5.96 3.92"/>"#,
         "reload" => r#"<path d="M13.4 8A5.4 5.4 0 1 1 8 2.6C9.512 2.6 10.958 3.2 12.044 4.244L13.4 5.6M13.4 2.6L13.4 5.6L10.4 5.6"/>"#,
         "split" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM8 2.6L8 13.4"/>"#,
+        "sparkles" => r#"<path d="M8 2.2L9.4 6.6L13.8 8L9.4 9.4L8 13.8L6.6 9.4L2.2 8L6.6 6.6Z"/>"#,
+        "bot" => r#"<path d="M4 6.2L12 6.2A1.4 1.4 0 0 1 13.4 7.6L13.4 12A1.4 1.4 0 0 1 12 13.4L4 13.4A1.4 1.4 0 0 1 2.6 12L2.6 7.6A1.4 1.4 0 0 1 4 6.2ZM8 6.2L8 3.2M6 3.2L10 3.2M5.8 9.6L5.81 9.6M10.2 9.6L10.21 9.6"/>"#,
+        "cloud" => r#"<path d="M4.6 12.6L11.8 12.6A2.6 2.6 0 0 0 12.2 7.4A3.8 3.8 0 0 0 5.1 6.1A3.3 3.3 0 0 0 4.6 12.6Z"/>"#,
+        "sidebar" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM6.2 2.6L6.2 13.4"/>"#,
+        "sidebar-right" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM9.8 2.6L9.8 13.4"/>"#,
         "plus" => r#"<path d="M3.24 8L12.76 8M8 3.24L8 12.76"/>"#,
         "more" => r#"<path d="M3.2 8h.01M8 8h.01M12.8 8h.01" stroke-width="2.4"/>"#,
         "close" => r#"<path d="M11.96 4.04L4.04 11.96M4.04 4.04L11.96 11.96"/>"#,
@@ -2528,6 +3840,16 @@ pub fn icon(name: &str, size: f32) -> Icon {
         "key" => r#"<path d="M2.446 11.194A1.18 1.18 0 0 0 2.1 12.029L2.1 13.31A0.59 0.59 0 0 0 2.69 13.9L4.46 13.9A0.59 0.59 0 0 0 5.05 13.31L5.05 12.72A0.59 0.59 0 0 1 5.64 12.13L6.23 12.13A0.59 0.59 0 0 0 6.82 11.54L6.82 10.95A0.59 0.59 0 0 1 7.41 10.36L7.511 10.36A1.18 1.18 0 0 0 8.346 10.014L8.826 9.534A3.835 3.835 0 1 0 6.466 7.174ZM10.655 5.345L10.667 5.345"/>"#,
         "shield" => r#"<path d="M12.8 8.6C12.8 11.6 10.7 13.1 8.204 13.97A0.6 0.6 0 0 1 7.802 13.964C5.3 13.1 3.2 11.6 3.2 8.6L3.2 4.4A0.6 0.6 0 0 1 3.8 3.8C5 3.8 6.5 3.08 7.544 2.168A0.702 0.702 0 0 1 8.456 2.168C9.506 3.086 11 3.8 12.2 3.8A0.6 0.6 0 0 1 12.8 4.4Z"/>"#,
         "info" => r#"<path d="M13.8 8A5.8 5.8 0 1 1 2.2 8A5.8 5.8 0 1 1 13.8 8ZM8 10.32L8 8M8 5.68L8.006 5.68"/>"#,
+        "pause" => r#"<path d="M9.86 2.42L11.72 2.42A0.62 0.62 0 0 1 12.34 3.04L12.34 12.96A0.62 0.62 0 0 1 11.72 13.58L9.86 13.58A0.62 0.62 0 0 1 9.24 12.96L9.24 3.04A0.62 0.62 0 0 1 9.86 2.42ZM4.28 2.42L6.14 2.42A0.62 0.62 0 0 1 6.76 3.04L6.76 12.96A0.62 0.62 0 0 1 6.14 13.58L4.28 13.58A0.62 0.62 0 0 1 3.66 12.96L3.66 3.04A0.62 0.62 0 0 1 4.28 2.42Z"/>"#,
+        "play" => r#"<path d="M3.66 3.66A1.24 1.24 0 0 1 5.525 2.589L12.963 6.927A1.24 1.24 0 0 1 12.965 9.071L5.525 13.411A1.24 1.24 0 0 1 3.66 12.34Z"/>"#,
+        "folder" => r#"<path d="M4.52 9.16L5.39 7.478A1.16 1.16 0 0 1 6.399 6.84L12.64 6.84A1.16 1.16 0 0 1 13.765 8.29L12.872 11.77A1.16 1.16 0 0 1 11.741 12.64L3.36 12.64A1.16 1.16 0 0 1 2.2 11.48L2.2 3.94A1.16 1.16 0 0 1 3.36 2.78L5.622 2.78A1.16 1.16 0 0 1 6.602 3.302L7.072 3.998A1.16 1.16 0 0 0 8.041 4.52L11.48 4.52A1.16 1.16 0 0 1 12.64 5.68L12.64 6.84"/>"#,
+        "trash" => r#"<path d="M6.82 7.41L6.82 10.95M9.18 7.41L9.18 10.95M12.13 4.46L12.13 12.72A1.18 1.18 0 0 1 10.95 13.9L5.05 13.9A1.18 1.18 0 0 1 3.87 12.72L3.87 4.46M2.69 4.46L13.31 4.46M5.64 4.46L5.64 3.28A1.18 1.18 0 0 1 6.82 2.1L9.18 2.1A1.18 1.18 0 0 1 10.36 3.28L10.36 4.46"/>"#,
+        "copy" => r#"<path d="M6.82 5.64L12.72 5.64A1.18 1.18 0 0 1 13.9 6.82L13.9 12.72A1.18 1.18 0 0 1 12.72 13.9L6.82 13.9A1.18 1.18 0 0 1 5.64 12.72L5.64 6.82A1.18 1.18 0 0 1 6.82 5.64ZM3.28 10.36C2.631 10.36 2.1 9.829 2.1 9.18L2.1 3.28C2.1 2.631 2.631 2.1 3.28 2.1L9.18 2.1C9.829 2.1 10.36 2.631 10.36 3.28"/>"#,
+        "lock" => r#"<path d="M3.8 7.4L12.2 7.4A1.2 1.2 0 0 1 13.4 8.6L13.4 12.8A1.2 1.2 0 0 1 12.2 14L3.8 14A1.2 1.2 0 0 1 2.6 12.8L2.6 8.6A1.2 1.2 0 0 1 3.8 7.4ZM5 7.4L5 5A3 3 0 0 1 11 5L11 7.4"/>"#,
+        "eye" => r#"<path d="M2.236 8.202A0.58 0.58 0 0 1 2.236 7.798A6.235 6.235 0 0 1 13.764 7.798A0.58 0.58 0 0 1 13.764 8.202A6.235 6.235 0 0 1 2.236 8.202ZM9.74 8A1.74 1.74 0 1 1 6.26 8A1.74 1.74 0 1 1 9.74 8Z"/>"#,
+        "eye-off" => r#"<path d="M7.265 3.984A6.232 6.232 0 0 1 13.764 7.798A0.58 0.58 0 0 1 13.764 8.201A6.264 6.264 0 0 1 12.927 9.645M9.209 9.252A1.74 1.74 0 0 1 6.748 6.791M11.178 11.189A6.235 6.235 0 0 1 2.236 8.202A0.58 0.58 0 0 1 2.236 7.798A6.235 6.235 0 0 1 4.815 4.815M2.2 2.2L13.8 13.8"/>"#,
+        "check" => r#"<path d="M13.12 4.16L6.08 11.2L2.88 8"/>"#,
+        "alert" => r#"<path d="M13.643 11.48L9.003 3.36A1.16 1.16 0 0 0 6.985 3.36L2.345 11.48A1.16 1.16 0 0 0 3.36 13.22L12.64 13.22A1.16 1.16 0 0 0 13.643 11.48ZM8 6.26L8 8.58M8 10.9L8.006 10.9"/>"#,
         _ => r#"<circle cx="8" cy="8" r="5.5"/>"#,
     };
     let svg = format!(
@@ -2840,13 +4162,15 @@ mod palette_tests {
 }
 
 /// Settings' sections: id, name, icon, and whether a little space comes before it.
-const SECTIONS: [(&str, &str, &str, bool); 8] = [
+const SECTIONS: [(&str, &str, &str, bool); 10] = [
     ("general", "General", "settings", false),
     ("appearance", "Appearance", "pen", false),
     ("tabs", "Tabs", "tabs", false),
     ("browsing", "Browsing", "globe", false),
     ("privacy", "Privacy", "shield", true),
     ("passwords", "Passwords", "key", false),
+    ("sync", "Sync", "cloud", false),
+    ("ai", "AI & Agent", "sparkles", false),
     ("extensions", "Extensions", "puzzle", false),
     ("about", "About", "info", true),
 ];

@@ -73,7 +73,7 @@ pub fn sync_once<S: Store>(
 #[cfg(feature = "sync-network")]
 mod cloud {
     use super::*;
-    use crate::sync::cloud::{CloudError, Dropbox, GoogleDrive, OneDrive};
+    use crate::sync_generations::cloud::{CloudError, Dropbox, GoogleDrive, OneDrive};
 
     impl Store for Dropbox<'_> {
         type Error = CloudError;
@@ -104,7 +104,7 @@ mod cloud {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::{Bookmark, Record, Revision};
+    use crate::sync_generations::{Bookmark, Record, Revision};
     use std::{cell::RefCell, collections::BTreeMap};
 
     #[derive(Default)]

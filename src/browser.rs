@@ -61,6 +61,8 @@ impl Tab {
     pub fn name(&self) -> String {
         if self.url == SETTINGS_URL {
             tr("Settings").into()
+        } else if self.url == DOWNLOADS_URL {
+            tr("Downloads").into()
         } else if !self.title.is_empty() {
             self.title.clone()
         } else if !self.url.is_empty() {
@@ -87,6 +89,13 @@ pub const GROUP_COLOURS: [(u32, &str); 6] =
 /// Settings is a tab of its own, drawn by the app. Only the app opens this address:
 /// typed text, links, redirects and extensions never reach it (see `new_tab` and `load`).
 pub const SETTINGS_URL: &str = "search://settings";
+/// Downloads too.
+pub const DOWNLOADS_URL: &str = "search://downloads";
+
+/// One of the app's own pages, which has no web view.
+pub fn own_page(url: &str) -> bool {
+    url == SETTINGS_URL || url == DOWNLOADS_URL
+}
 
 pub struct Space {
     pub name: String,
@@ -324,6 +333,7 @@ pub struct Browser {
     /// Settings: the section shown, and "Find a setting".
     pub settings_section: String,
     pub settings_find: Entity<InputState>,
+    pub downloads_find: Entity<InputState>,
     /// SEARCH_TEST's script while it runs (selftest.rs).
     pub selftest: Option<crate::selftest::SelfTest>,
     pub find: Entity<InputState>,
@@ -343,6 +353,20 @@ pub struct Browser {
     pub vault_pending: Option<(u64, String, String, String)>,
     /// What a password manager's app listed for each tab's site, so a pick fills by its id.
     pub vault_items: std::collections::HashMap<u64, Vec<crate::vault::Item>>,
+    /// Bitwarden 2FA providers requested during direct sign-in.
+    pub bw_two_factor: Vec<antarjala_core::bitwarden::TwoFactorProvider>,
+    /// IDs of vault entries whose passwords are temporarily revealed in the Passwords panel.
+    pub vault_reveal: std::collections::HashSet<String>,
+    /// Live MCP agent banner shown when an agent controls tabs.
+    pub agent_active: Option<crate::mcp::AgentBanner>,
+    /// AI Assistant panel state.
+    pub ai_busy: bool,
+    pub ai_answer: String,
+    pub ai_error: String,
+    pub ai_input: Entity<InputState>,
+    /// Sync UI status line & cached peer devices.
+    pub sync_status_msg: String,
+    pub other_devices: Vec<antarjala_core::sync::OtherDevice>,
     pub dragging: Option<&'static str>,
     /// Where the pages are, as last drawn: a split's lines are dragged against it.
     pub stage_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
@@ -387,8 +411,20 @@ impl Browser {
         let edit = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search or enter address")));
         let tile = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Site address")));
         let settings_find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find a setting")));
+        let downloads_find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search downloads")));
+        let ai_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Ask about this page…")));
         let mut subs = vec![
+            cx.subscribe_in(&ai_input, window, |b, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    b.ai_ask(cx);
+                }
+            }),
             cx.subscribe_in(&settings_find, window, |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&downloads_find, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
                 }
@@ -469,6 +505,7 @@ impl Browser {
             // SEARCH_POSE=settings:<section> opens Settings at that section (for screenshots; inert unset).
             settings_section: std::env::var("SEARCH_POSE").ok().and_then(|p| p.strip_prefix("settings:").map(str::to_string)).unwrap_or_else(|| "general".into()),
             settings_find: settings_find.clone(),
+            downloads_find: downloads_find.clone(),
             selftest: None,
             find,
             find_open: false,
@@ -484,6 +521,15 @@ impl Browser {
             floating: None,
             vault_pending: None,
             vault_items: Default::default(),
+            bw_two_factor: vec![],
+            vault_reveal: Default::default(),
+            agent_active: None,
+            ai_busy: false,
+            ai_answer: String::new(),
+            ai_error: String::new(),
+            ai_input,
+            sync_status_msg: String::new(),
+            other_devices: antarjala_core::sync::other_devices(),
             dragging: None,
             stage_at: Default::default(),
             full: false,
@@ -505,6 +551,14 @@ impl Browser {
         b.offer_keeper = (b.settings.passwords.clone(), b.settings.password_app.clone());
         b.restore();
         web::prepare(&mut b);
+        // Drain IPC / MCP UI requests every 60 ms.
+        cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(60)).await;
+            if this.update_in(cx, |b, w, cx| crate::ipc::drain_ui(b, w, cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
         // Tabs not looked at for a while give their page back.
         cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(60)).await;
@@ -702,7 +756,7 @@ impl Browser {
     pub fn new_tab(&mut self, url: &str, private: bool, after: Option<u64>) -> u64 {
         let id = self.next;
         self.next += 1;
-        let url = if url == SETTINGS_URL { "" } else { url };
+        let url = if own_page(url) { "" } else { url };
         let s = self.cur_mut();
         let mut tab = Tab::new(id, url, "", false, private);
         match after.and_then(|a| s.tabs.iter().position(|t| t.id == a)) {
@@ -720,7 +774,7 @@ impl Browser {
     /// to its address, selected and ready to change.
     pub fn tab_clicked(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let url = self.tab(id).map(|t| t.url.clone()).unwrap_or_default();
-        if id != self.active() || url.is_empty() || url == SETTINGS_URL {
+        if id != self.active() || url.is_empty() || own_page(&url) {
             return self.select(id, window, cx);
         }
         if self.editing == Some(id) {
@@ -827,7 +881,7 @@ impl Browser {
             return Some(v);
         }
         let (url, private) = self.tab(id).map(|t| (t.url.clone(), t.private))?;
-        if url == SETTINGS_URL {
+        if own_page(&url) {
             return None;
         }
         let v = web::make(self, id, private, window, cx)?;
@@ -844,8 +898,8 @@ impl Browser {
     }
 
     pub fn load(&mut self, id: u64, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // Nothing navigates to Settings or away from it: it is opened and closed as a tab.
-        if url == SETTINGS_URL || self.tab(id).map_or(false, |t| t.url == SETTINGS_URL) {
+        // Nothing navigates to Settings or Downloads or away from them: they are opened and closed as tabs.
+        if own_page(url) || self.tab(id).map_or(false, |t| own_page(&t.url)) {
             return;
         }
         if let Some(t) = self.tab_mut(id) {
@@ -910,6 +964,9 @@ impl Browser {
             // Settings closed comes back as Settings (the app opens it; nothing else may).
             if t.url == SETTINGS_URL {
                 return self.open_settings(window, cx);
+            }
+            if t.url == DOWNLOADS_URL {
+                return self.open_own(DOWNLOADS_URL, "Downloads", window, cx);
             }
             let id = self.new_tab(&t.url, false, None);
             if let Some(tab) = self.tab_mut(id) {
@@ -977,6 +1034,7 @@ impl Browser {
         }
         let added = if self.bookmarks.iter().any(|b| b.url == url) {
             self.bookmarks.retain(|b| b.url != url);
+            antarjala_core::sync::mark_bookmark_deleted(&url);
             false
         } else {
             self.bookmarks.push(Bookmark { url, title, folder: String::new() });
@@ -1194,6 +1252,12 @@ impl Browser {
                 }
             }
             (Mode::Address, None, None) => {
+                if let Some(cmd) = address::palette_commands(&text).first().copied() {
+                    if text.trim_start().starts_with('>') || cmd.keywords.iter().any(|k| *k == text.trim().to_lowercase()) {
+                        self.run_palette_cmd(cmd.id, window, cx);
+                        return;
+                    }
+                }
                 if let Some(u) = address::destination(&text, &template, &self.settings.keywords) {
                     self.load(here, &u, window, cx)
                 }
@@ -1207,6 +1271,9 @@ impl Browser {
     pub fn open_panel(&mut self, which: &str, window: &mut Window, cx: &mut Context<Self>) {
         if which == "settings" {
             return self.open_settings(window, cx);
+        }
+        if which == "downloads" {
+            return self.open_own(DOWNLOADS_URL, "Downloads", window, cx);
         }
         // Extensions live in Settings › Extensions.
         if which == "extensions" {
@@ -1235,16 +1302,20 @@ impl Browser {
         cx.notify();
     }
 
-    /// Settings as a tab: the one already open in this space, else a new one beside this tab.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_own(SETTINGS_URL, "Settings", window, cx);
+    }
+
+    /// Settings or Downloads as a tab: the one already open in this space, else a new one beside this tab.
+    fn open_own(&mut self, url: &str, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.close_panel(cx);
         self.field_open = false;
-        let open = self.cur().tabs.iter().find(|t| t.url == SETTINGS_URL).map(|t| t.id);
+        let open = self.cur().tabs.iter().find(|t| t.url == url).map(|t| t.id);
         let id = open.unwrap_or_else(|| {
             let id = self.new_tab("", false, Some(self.active()));
             if let Some(t) = self.tab_mut(id) {
-                t.url = SETTINGS_URL.into();
-                t.title = "Settings".into();
+                t.url = url.into();
+                t.title = title.into();
             }
             id
         });
@@ -1267,9 +1338,50 @@ impl Browser {
                 ("ext_store", String::new(), "chromewebstore.google.com/detail/…"),
                 ("ext_folder", String::new(), "~/my-extension"),
                 ("password_app_path", if crate::vault::APPS.iter().any(|a| a.0 == self.settings.password_app) { String::new() } else { self.settings.password_app.clone() }, "/full/path/to/your-adapter"),
+                ("bw_server", self.settings.bitwarden_server.clone(), "https://vault.bitwarden.com"),
+                ("bw_email", self.settings.bitwarden_email.clone(), "you@example.com"),
+                ("bw_password", String::new(), "Master password"),
+                ("bw_2fa", String::new(), "2FA code"),
+                ("bw_ca_pem", self.settings.bitwarden_ca_pem.clone(), "/path/to/ca.pem (optional)"),
+                ("vault_master", String::new(), "Master password"),
+                ("vault_master_new", String::new(), "New master password"),
+                ("sync_folder", self.settings.sync_folder.clone(), "/path/to/synced-folder"),
+                ("sync_webdav_url", self.settings.sync_webdav_url.clone(), "https://nas.example.com/dav"),
+                ("sync_webdav_user", self.settings.sync_webdav_user.clone(), "Username"),
+                ("sync_webdav_pass", String::new(), "WebDAV password"),
+                ("sync_oauth_client_id", self.settings.sync_oauth_client_id.clone(), "OAuth Client ID (optional if built-in)"),
+                ("sync_oauth_client_secret", String::new(), "OAuth Client Secret (optional, stored in 0600)"),
+                ("sync_oauth_token", String::new(), "Access token (optional manual override)"),
+                ("sync_nas_host", self.settings.sync_nas_host.clone(), "nas.local or 192.168.1.10"),
+                ("sync_nas_port", if self.settings.sync_nas_port == 0 { String::new() } else { self.settings.sync_nas_port.to_string() }, "Port (default: 22 / 21 / 445 / 2049)"),
+                ("sync_nas_user", self.settings.sync_nas_user.clone(), "Username"),
+                ("sync_nas_pass", String::new(), "NAS password (stored in 0600)"),
+                ("sync_nas_share", self.settings.sync_nas_share.clone(), "Share name or NFS export (/volume1/sync)"),
+                ("sync_nas_path", self.settings.sync_nas_path.clone(), "Remote subfolder or local mount path"),
+                ("sync_ssh_key", self.settings.sync_ssh_key.clone(), "~/.ssh/id_ed25519 (optional)"),
+                ("sync_passphrase", String::new(), "Encryption passphrase (min 8 chars)"),
+                ("sync_device_name", self.settings.sync_device_name.clone(), "Linux Laptop"),
+                ("ai_endpoint", self.settings.ai_endpoint.clone(), "http://127.0.0.1:11434"),
+                ("ai_model", self.settings.ai_model.clone(), "llama3.2"),
+                ("ai_api_key", String::new(), "API key"),
             ];
             for (key, value, hint) in fields {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(hint).to_string()).default_value(value));
+                let masked = matches!(
+                    key,
+                    "bw_password"
+                        | "vault_master"
+                        | "vault_master_new"
+                        | "sync_webdav_pass"
+                        | "sync_oauth_client_secret"
+                        | "sync_oauth_token"
+                        | "sync_nas_pass"
+                        | "sync_passphrase"
+                        | "ai_api_key"
+                );
+                let input = cx.new(|cx| {
+                    let s = InputState::new(window, cx).placeholder(tr(hint).to_string()).default_value(value);
+                    if masked { s.masked(true) } else { s }
+                });
                 let k = key.to_string();
                 let sub = cx.subscribe_in(&input, window, move |b, s, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
@@ -1277,7 +1389,34 @@ impl Browser {
                         match k.as_str() {
                             "custom_engine" => b.settings.custom_engine = v,
                             "wall_value" => b.settings.wall_value = v,
+                            "bw_server" => b.settings.bitwarden_server = v.trim().trim_end_matches('/').to_string(),
+                            "bw_email" => b.settings.bitwarden_email = v.trim().to_string(),
+                            "bw_ca_pem" => b.settings.bitwarden_ca_pem = v.trim().to_string(),
+                            "sync_folder" => b.settings.sync_folder = v.trim().to_string(),
+                            "sync_webdav_url" => b.settings.sync_webdav_url = v.trim().trim_end_matches('/').to_string(),
+                            "sync_webdav_user" => b.settings.sync_webdav_user = v.trim().to_string(),
+                            "sync_oauth_client_id" => b.settings.sync_oauth_client_id = v.trim().to_string(),
+                            "sync_nas_host" => b.settings.sync_nas_host = v.trim().to_string(),
+                            "sync_nas_port" => b.settings.sync_nas_port = v.trim().parse().unwrap_or(0),
+                            "sync_nas_user" => b.settings.sync_nas_user = v.trim().to_string(),
+                            "sync_nas_share" => b.settings.sync_nas_share = v.trim().to_string(),
+                            "sync_nas_path" => b.settings.sync_nas_path = v.trim().to_string(),
+                            "sync_ssh_key" => b.settings.sync_ssh_key = v.trim().to_string(),
+                            "sync_device_name" => b.settings.sync_device_name = v.trim().to_string(),
+                            "ai_endpoint" => b.settings.ai_endpoint = v.trim().trim_end_matches('/').to_string(),
+                            "ai_model" => b.settings.ai_model = v.trim().to_string(),
                             "space" if !v.trim().is_empty() => b.cur_mut().name = v.trim().to_string(),
+                            // Never persist master passwords, 2FA tokens, sync secrets, OAuth tokens, or AI keys in settings.json.
+                            "bw_password"
+                            | "bw_2fa"
+                            | "vault_master"
+                            | "vault_master_new"
+                            | "sync_webdav_pass"
+                            | "sync_oauth_client_secret"
+                            | "sync_oauth_token"
+                            | "sync_nas_pass"
+                            | "sync_passphrase"
+                            | "ai_api_key" => return,
                             _ => {}
                         }
                         b.save_soon(cx);
@@ -1634,9 +1773,274 @@ impl Browser {
     pub fn toggle_fold(&mut self, cx: &mut Context<Self>) {
         if self.settings.layout != "top" {
             self.settings.folded = !self.settings.folded;
+            self.side_shown = false;
             self.save_soon(cx);
             cx.notify();
         }
+    }
+
+    pub fn stop_agent(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_enabled = false;
+        self.agent_active = None;
+        self.save_soon(cx);
+        self.note("MCP agent stopped", cx);
+        cx.notify();
+    }
+
+    pub fn run_palette_cmd(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match id {
+            "settings" => self.open_settings(window, cx),
+            "passwords" => self.open_panel("passwords", window, cx),
+            "downloads" => self.open_panel("downloads", window, cx),
+            "history" => self.open_panel("history", window, cx),
+            "bookmarks" => self.open_panel("bookmarks", window, cx),
+            "extensions" => {
+                self.settings_section = "extensions".into();
+                self.open_settings(window, cx);
+            }
+            "sync" => self.sync_now(cx),
+            "ai" => self.open_panel("ai", window, cx),
+            "compact" => self.toggle_compact_side(cx),
+            "fold" => self.toggle_fold(cx),
+            "split" => self.split(window, cx),
+            "dusk" => web::dusk_here(self, cx),
+            "private" => self.new_tab_and_field(true, window, cx),
+            _ => {}
+        }
+    }
+
+    pub fn start_sync_oauth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.settings.sync_mode.clone();
+        let get = |b: &Browser, k: &str, cx: &Context<Browser>| {
+            b.settings_inputs.iter().find(|(key, _)| key == k).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default()
+        };
+        let cid = get(self, "sync_oauth_client_id", cx);
+        let csec = get(self, "sync_oauth_client_secret", cx);
+        self.sync_input("sync_oauth_client_secret", "", window, cx);
+        match antarjala_core::sync::start_oauth_login(&mode, &cid, &csec) {
+            Ok(start) => {
+                self.settings.sync_oauth_client_id = cid.trim().to_string();
+                self.save_soon(cx);
+                self.sync_status_msg = tr("Waiting for browser authorization…").into();
+                self.note("Waiting for browser authorization…", cx);
+                let id = self.new_tab(&start.auth_url, false, None);
+                self.select(id, window, cx);
+                std::thread::spawn(move || {
+                    for _ in 0..360 {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        let prog = antarjala_core::sync::oauth_poll();
+                        match prog.status.as_str() {
+                            "ok" => {
+                                crate::ipc::post_ui(move |b, _, cx| {
+                                    b.sync_status_msg = prog.message.clone();
+                                    b.note(&prog.message, cx);
+                                    cx.notify();
+                                });
+                                break;
+                            }
+                            "error" => {
+                                crate::ipc::post_ui(move |b, _, cx| {
+                                    b.sync_status_msg = prog.message.clone();
+                                    b.note(&prog.message, cx);
+                                    cx.notify();
+                                });
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+            }
+            Err(e) => {
+                self.sync_status_msg = e.clone();
+                self.note(&e, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn sync_now(&mut self, cx: &mut Context<Self>) {
+        let tabs: Vec<antarjala_core::sync::SyncTab> = self
+            .spaces
+            .iter()
+            .flat_map(|s| s.tabs.iter())
+            .filter(|t| !t.private && (t.url.starts_with("http://") || t.url.starts_with("https://")))
+            .map(|t| antarjala_core::sync::SyncTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned })
+            .collect();
+        self.sync_status_msg = tr("Syncing…").into();
+        cx.notify();
+        std::thread::spawn(move || {
+            let res = antarjala_core::sync::sync_now(tabs);
+            crate::ipc::post_ui(move |b, _, cx| {
+                match res {
+                    Ok(rep) => {
+                        b.bookmarks = store::load("bookmarks.json");
+                        b.settings = store::load_settings();
+                        b.hidden = store::load("hidden.json");
+                        b.other_devices = antarjala_core::sync::other_devices();
+                        b.sync_status_msg = fill("Synced ({p} devices, {b} bookmarks)", &[("p", &rep.peers_seen.to_string()), ("b", &rep.bookmarks_merged.to_string())]);
+                        b.note("Sync complete", cx);
+                    }
+                    Err(e) => {
+                        b.sync_status_msg = e.clone();
+                        b.note(&e, cx);
+                    }
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    pub fn ai_summarize(&mut self, cx: &mut Context<Self>) {
+        let tid = self.active();
+        let settings = self.settings.clone();
+        let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
+        let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+        self.ai_busy = true;
+        self.ai_error.clear();
+        self.ai_answer.clear();
+        cx.notify();
+        web::eval_json(self, tid, "window.__searchAgentText ? window.__searchAgentText() : JSON.stringify({title:document.title,url:location.href,text:(document.body&&document.body.innerText||'').slice(0,24000)})", cx, move |res| {
+            std::thread::spawn(move || {
+                let raw = res.unwrap_or_default();
+                let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+                let page = antarjala_core::ai::PageContext {
+                    title: v["title"].as_str().unwrap_or(&fallback_title).into(),
+                    url: v["url"].as_str().unwrap_or(&fallback_url).into(),
+                    text: v["text"].as_str().unwrap_or("").into(),
+                };
+                let ans = antarjala_core::ai::summarize(&settings, &page);
+                crate::ipc::post_ui(move |b, _, cx| {
+                    b.ai_busy = false;
+                    match ans {
+                        Ok(t) => b.ai_answer = t,
+                        Err(e) => b.ai_error = e,
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
+    pub fn ai_ask(&mut self, cx: &mut Context<Self>) {
+        let q = self.ai_input.read(cx).value().trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        let tid = self.active();
+        let settings = self.settings.clone();
+        let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
+        let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+        self.ai_busy = true;
+        self.ai_error.clear();
+        self.ai_answer.clear();
+        cx.notify();
+        web::eval_json(self, tid, "window.__searchAgentText ? window.__searchAgentText() : JSON.stringify({title:document.title,url:location.href,text:(document.body&&document.body.innerText||'').slice(0,24000)})", cx, move |res| {
+            std::thread::spawn(move || {
+                let raw = res.unwrap_or_default();
+                let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+                let page = antarjala_core::ai::PageContext {
+                    title: v["title"].as_str().unwrap_or(&fallback_title).into(),
+                    url: v["url"].as_str().unwrap_or(&fallback_url).into(),
+                    text: v["text"].as_str().unwrap_or("").into(),
+                };
+                let pages = if page.text.trim().is_empty() { vec![] } else { vec![page] };
+                let ans = antarjala_core::ai::ask(&settings, &q, &pages);
+                crate::ipc::post_ui(move |b, _, cx| {
+                    b.ai_busy = false;
+                    match ans {
+                        Ok(t) => b.ai_answer = t,
+                        Err(e) => b.ai_error = e,
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
+    pub fn ai_tidy_tabs(&mut self, cx: &mut Context<Self>) {
+        let tabs: Vec<(u64, String, String)> = self
+            .cur()
+            .tabs
+            .iter()
+            .filter(|t| !t.pinned && !t.private && (t.url.starts_with("http://") || t.url.starts_with("https://")))
+            .map(|t| (t.id, t.title.clone(), t.url.clone()))
+            .collect();
+        if tabs.is_empty() {
+            self.note("No open web tabs to tidy", cx);
+            return;
+        }
+        let settings = self.settings.clone();
+        self.ai_busy = true;
+        self.ai_error.clear();
+        cx.notify();
+        std::thread::spawn(move || {
+            let res = antarjala_core::ai::tidy_tabs(&settings, &tabs);
+            crate::ipc::post_ui(move |b, _, cx| {
+                b.ai_busy = false;
+                match res {
+                    Ok(items) => {
+                        let mut grouped = 0usize;
+                        for (ci, item) in items.iter().enumerate() {
+                            let gname = item.group.trim();
+                            if gname.is_empty() || b.tab(item.tab_id).is_none() {
+                                continue;
+                            }
+                            let existing = b.cur().groups.iter().find(|g| g.name.eq_ignore_ascii_case(gname)).map(|g| g.id);
+                            let gid = match existing {
+                                Some(id) => id,
+                                None => {
+                                    let nid = b.next;
+                                    b.next += 1;
+                                    if let Some(id) = b.cur_mut().new_group(item.tab_id, nid) {
+                                        if let Some(g) = b.cur_mut().groups.iter_mut().find(|x| x.id == id) {
+                                            g.name = gname.into();
+                                            g.colour = (ci % (GROUP_COLOURS.len() - 1)) + 1;
+                                        }
+                                        id
+                                    } else {
+                                        continue;
+                                    }
+                                }
+                            };
+                            if let Some(t) = b.tab_mut(item.tab_id) {
+                                if !t.pinned && !t.private {
+                                    t.group = gid;
+                                    grouped += 1;
+                                }
+                            }
+                        }
+                        b.cur_mut().tidy();
+                        b.save_soon(cx);
+                        b.ai_answer = fill("Organized {n} tabs into groups.", &[("n", &grouped.to_string())]);
+                    }
+                    Err(e) => b.ai_error = e,
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    pub fn toggle_compact_side(&mut self, cx: &mut Context<Self>) {
+        if self.settings.layout != "top" {
+            self.settings.side_compact = !self.settings.side_compact;
+            self.settings.folded = false;
+            self.side_shown = false;
+            self.save_soon(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_sidebar_button(&mut self, cx: &mut Context<Self>) {
+        if self.settings.folded || self.settings.side_hides {
+            self.settings.folded = false;
+            self.settings.side_hides = false;
+            self.side_shown = false;
+        } else {
+            self.settings.side_compact = !self.settings.side_compact;
+        }
+        self.save_soon(cx);
+        cx.notify();
     }
 
     pub fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1653,6 +2057,7 @@ impl Browser {
                 (&self.edit, "Search or enter address"),
                 (&self.tile, "Site address"),
                 (&self.settings_find, "Find a setting"),
+                (&self.downloads_find, "Search downloads"),
             ] {
                 input.update(cx, |s, cx| s.set_placeholder(tr(hint), window, cx));
             }
@@ -1838,6 +2243,7 @@ impl Browser {
             Jump(n) => self.jump(n, window, cx),
             Layout => self.toggle_layout(cx),
             Fold => self.toggle_fold(cx),
+            CompactSide => self.toggle_compact_side(cx),
             Bookmark => self.toggle_bookmark(id, cx),
             Read => web::read(self, cx),
             Float => web::float(self, cx),
@@ -1853,6 +2259,7 @@ impl Browser {
             Downloads => self.open_panel("downloads", window, cx),
             Settings => self.open_panel("settings", window, cx),
             Passwords => self.open_panel("passwords", window, cx),
+            Ai => self.open_panel("ai", window, cx),
             Reload => {
                 if let Some(p) = page {
                     let _ = p.raw().reload();

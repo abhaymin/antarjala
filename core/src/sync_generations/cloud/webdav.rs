@@ -1,7 +1,7 @@
 //! HTTPS WebDAV, restricted to a user-selected existing collection.
 //! No implicit collection creation, DELETE, plaintext HTTP or redirect following.
 use super::{agent, bounded_text, check_status, dropbox_path, random_name, read_sealed, CloudError};
-use crate::sync::{engine::Store, sealed::SealedBlob, Manifest};
+use crate::sync_generations::{engine::Store, sealed::SealedBlob, Manifest};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use roxmltree::{Document, Node};
 use url::Url;

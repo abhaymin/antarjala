@@ -50,11 +50,13 @@
     var p = password(t.form || document);
     return !!p && userFor(p) === t;
   }
-  document.addEventListener('mousedown', function (e) {
+  function onPress(e) {
     if (!e.isTrusted) return;
     if (menu && e.composedPath()[0] !== menu && !menu.contains(e.target)) close();
     if (signIn(e.target)) { field = e.target; post({ kind: 'focus' }); }
-  }, true);
+  }
+  document.addEventListener('mousedown', onPress, true);
+  document.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'mouse') onPress(e); }, true);
   var CSS = ':host{all:initial;position:fixed;z-index:2147483647}' +
     '.m{background:#fff8ee;color:#1e1e1e;border:1px solid #e9dcc8;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.16);' +
     'padding:4px;font:13px system-ui,sans-serif;min-width:200px}' +

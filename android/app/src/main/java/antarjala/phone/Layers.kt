@@ -221,7 +221,12 @@ class Ask(
             textSize = 16f
             setTextColor(Look.ink)
             setHintTextColor(Look.quiet)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            val isSecret = hint.contains("password", ignoreCase = true) || hint.contains("passphrase", ignoreCase = true)
+            inputType = if (isSecret) {
+                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            } else {
+                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            }
             textDirection = View.TEXT_DIRECTION_LTR
             background = Look.round(app, Look.wash, 12)
             setPadding(app.dp(12), 0, app.dp(12), 0)
