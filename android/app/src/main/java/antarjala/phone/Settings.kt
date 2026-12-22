@@ -568,7 +568,8 @@ class Settings(private val app: MainActivity) {
                     val fields = listOf(
                         Core.word("Server URL") to prefs.optString("ai_endpoint", "http://127.0.0.1:11434"),
                         Core.word("Model") to prefs.optString("ai_model", "llama3.2"),
-                    ) + if (prov == "ollama") emptyList() else listOf(Core.word("API key") to "")
+                        Core.word("API key") to "",
+                    )
                     app.lay(Ask(app, Core.word("AI Assistant"), Core.word("Save"), false, null, fields) { said ->
                         app.set("ai_endpoint", said[0])
                         app.set("ai_model", said[1])

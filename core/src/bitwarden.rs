@@ -784,6 +784,12 @@ pub fn list_for_url(page_url: &str, require_https: bool) -> Result<Vec<VaultSumm
         return Err("locked".into());
     }
     st.touch();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for e in &st.entries {
+        if !e.pass.is_empty() {
+            *counts.entry(e.pass.as_str()).or_insert(0) += 1;
+        }
+    }
     Ok(st
         .entries
         .iter()
@@ -792,9 +798,12 @@ pub fn list_for_url(page_url: &str, require_https: bool) -> Result<Vec<VaultSumm
             id: e.id.clone(),
             name: if e.name.is_empty() { e.host() } else { e.name.clone() },
             host: e.host(),
+            url: e.uris.first().map(|u| u.uri.clone()).unwrap_or_default(),
             user: e.user.clone(),
             has_totp: !e.totp.trim().is_empty(),
             favorite: e.favorite,
+            is_weak: !e.pass.is_empty() && e.pass.len() < 12,
+            is_reused: !e.pass.is_empty() && counts.get(e.pass.as_str()).copied().unwrap_or(0) > 1,
             source: "bitwarden".into(),
         })
         .collect())
@@ -809,6 +818,12 @@ pub fn search(query: &str) -> Result<Vec<VaultSummary>, String> {
         return Err("locked".into());
     }
     st.touch();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for e in &st.entries {
+        if !e.pass.is_empty() {
+            *counts.entry(e.pass.as_str()).or_insert(0) += 1;
+        }
+    }
     let q = query.trim().to_ascii_lowercase();
     let mut out: Vec<VaultSummary> = st
         .entries
@@ -824,9 +839,12 @@ pub fn search(query: &str) -> Result<Vec<VaultSummary>, String> {
             id: e.id.clone(),
             name: if e.name.is_empty() { e.host() } else { e.name.clone() },
             host: e.host(),
+            url: e.uris.first().map(|u| u.uri.clone()).unwrap_or_default(),
             user: e.user.clone(),
             has_totp: !e.totp.trim().is_empty(),
             favorite: e.favorite,
+            is_weak: !e.pass.is_empty() && e.pass.len() < 12,
+            is_reused: !e.pass.is_empty() && counts.get(e.pass.as_str()).copied().unwrap_or(0) > 1,
             source: "bitwarden".into(),
         })
         .collect();

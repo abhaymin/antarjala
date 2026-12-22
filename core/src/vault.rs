@@ -83,9 +83,12 @@ pub struct VaultSummary {
     pub id: String,
     pub name: String,
     pub host: String,
+    pub url: String,
     pub user: String,
     pub has_totp: bool,
     pub favorite: bool,
+    pub is_weak: bool,
+    pub is_reused: bool,
     pub source: String,
 }
 
@@ -351,11 +354,17 @@ pub fn list_for_url(page_url: &str, require_https: bool) -> Result<Vec<VaultSumm
         return Err("locked".into());
     }
     st.touch();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for e in &st.entries {
+        if !e.pass.is_empty() {
+            *counts.entry(e.pass.as_str()).or_insert(0) += 1;
+        }
+    }
     Ok(st
         .entries
         .iter()
         .filter(|e| e.uris.iter().any(|u| crypto::same_site(page_url, &u.uri, u.match_mode, require_https)))
-        .map(summary)
+        .map(|e| summary(e, &counts))
         .collect())
 }
 
@@ -368,6 +377,12 @@ pub fn search(query: &str) -> Result<Vec<VaultSummary>, String> {
         return Err("locked".into());
     }
     st.touch();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for e in &st.entries {
+        if !e.pass.is_empty() {
+            *counts.entry(e.pass.as_str()).or_insert(0) += 1;
+        }
+    }
     let q = query.trim().to_ascii_lowercase();
     let mut out: Vec<VaultSummary> = st
         .entries
@@ -379,22 +394,40 @@ pub fn search(query: &str) -> Result<Vec<VaultSummary>, String> {
             let hay = format!("{} {} {}", e.name, e.host(), e.user).to_ascii_lowercase();
             q.split_whitespace().all(|w| hay.contains(w))
         })
-        .map(summary)
+        .map(|e| summary(e, &counts))
         .collect();
     out.sort_by(|a, b| b.favorite.cmp(&a.favorite).then_with(|| a.host.cmp(&b.host)).then_with(|| a.user.cmp(&b.user)));
     Ok(out)
 }
 
-fn summary(e: &VaultEntry) -> VaultSummary {
+fn summary(e: &VaultEntry, counts: &HashMap<&str, usize>) -> VaultSummary {
+    let is_reused = !e.pass.is_empty() && counts.get(e.pass.as_str()).copied().unwrap_or(0) > 1;
+    let is_weak = !e.pass.is_empty() && e.pass.len() < 12;
     VaultSummary {
         id: e.id.clone(),
         name: if e.name.is_empty() { e.host() } else { e.name.clone() },
         host: e.host(),
+        url: e.uris.first().map(|u| u.uri.clone()).unwrap_or_default(),
         user: e.user.clone(),
         has_totp: !e.totp.trim().is_empty(),
         favorite: e.favorite,
+        is_weak,
+        is_reused,
         source: if e.source.is_empty() { "self".into() } else { e.source.clone() },
     }
+}
+
+/// Returns the full unlocked entry for editing in the full-page Password Manager UI.
+pub fn get_entry(id: &str) -> Result<VaultEntry, String> {
+    let s = store::load_settings();
+    let mut st = state().lock().unwrap();
+    st.sync_home();
+    st.check_auto_lock(s.vault_lock_minutes);
+    if !st.unlocked {
+        return Err("locked".into());
+    }
+    st.touch();
+    st.entries.iter().find(|e| e.id == id).cloned().ok_or_else(|| "entry not found".into())
 }
 
 pub fn get_secret(id: &str, verify_url: Option<&str>, require_https: bool) -> Result<VaultSecret, String> {

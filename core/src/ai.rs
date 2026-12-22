@@ -79,7 +79,7 @@ pub fn status(s: &store::Settings) -> AiStatus {
         provider: s.ai_provider.clone(),
         endpoint: s.ai_endpoint.clone(),
         model: s.ai_model.clone(),
-        has_key: s.ai_provider == "ollama" || has_key(&s.ai_provider),
+        has_key: has_key(&s.ai_provider),
     }
 }
 
@@ -203,7 +203,11 @@ fn send_completion(
                     { "role": "user", "content": user }
                 ]
             });
-            agent.post(&url).send_json(&body).map_err(|e| reach_error(prov, endpoint, e))?
+            let mut req = agent.post(&url);
+            if !key.trim().is_empty() {
+                req = req.header("Authorization", &format!("Bearer {}", key.trim()));
+            }
+            req.send_json(&body).map_err(|e| reach_error(prov, endpoint, e))?
         }
         "gemini" => {
             let enc_model = urlencoding::encode(model);
@@ -450,5 +454,16 @@ mod tests {
         let got = send_completion(&agent, "ollama", &format!("http://{addr}"), "llama3.2", "", "sys", "usr").unwrap();
         handle.join().unwrap();
         assert_eq!(got, "Concise summary of the page.");
+    }
+
+    #[test]
+    fn ollama_sends_bearer_token_when_key_is_set() {
+        let (got_auth, req_auth) = served("ollama", "ollama-secret-42", r#"{"message":{"content":"Auth OK"}}"#);
+        assert_eq!(got_auth, "Auth OK");
+        assert!(req_auth.to_ascii_lowercase().contains("authorization: bearer ollama-secret-42"), "{req_auth}");
+
+        let (got_open, req_open) = served("ollama", "", r#"{"message":{"content":"Open OK"}}"#);
+        assert_eq!(got_open, "Open OK");
+        assert!(!req_open.to_ascii_lowercase().contains("authorization:"), "{req_open}");
     }
 }

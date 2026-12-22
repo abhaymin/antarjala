@@ -69,6 +69,8 @@ impl Tab {
             tr("Settings").into()
         } else if self.url == DOWNLOADS_URL {
             tr("Downloads").into()
+        } else if self.url == PASSWORDS_URL {
+            tr("Passwords").into()
         } else if !self.title.is_empty() {
             self.title.clone()
         } else if !self.url.is_empty() {
@@ -97,10 +99,12 @@ pub const GROUP_COLOURS: [(u32, &str); 6] =
 pub const SETTINGS_URL: &str = "search://settings";
 /// Downloads too.
 pub const DOWNLOADS_URL: &str = "search://downloads";
+/// Passwords too.
+pub const PASSWORDS_URL: &str = "search://passwords";
 
 /// One of the app's own pages, which has no web view.
 pub fn own_page(url: &str) -> bool {
-    url == SETTINGS_URL || url == DOWNLOADS_URL
+    url == SETTINGS_URL || url == DOWNLOADS_URL || url == PASSWORDS_URL
 }
 
 pub struct Space {
@@ -340,6 +344,16 @@ pub struct Browser {
     pub settings_section: String,
     pub settings_find: Entity<InputState>,
     pub downloads_find: Entity<InputState>,
+    pub passwords_find: Entity<InputState>,
+    pub passwords_filter: String,
+    pub pw_form_open: bool,
+    pub pw_edit_id: String,
+    pub pw_name: Entity<InputState>,
+    pub pw_url: Entity<InputState>,
+    pub pw_user: Entity<InputState>,
+    pub pw_pass: Entity<InputState>,
+    pub pw_totp: Entity<InputState>,
+    pub pw_notes: Entity<InputState>,
     /// SEARCH_TEST's script while it runs (selftest.rs).
     pub selftest: Option<crate::selftest::SelfTest>,
     pub find: Entity<InputState>,
@@ -429,8 +443,20 @@ impl Browser {
         let tile = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Site address")));
         let settings_find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find a setting")));
         let downloads_find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search downloads")));
+        let passwords_find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search passwords")));
+        let pw_name = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Site or name")));
+        let pw_url = cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com"));
+        let pw_user = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Username or email")));
+        let pw_pass = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Password")).masked(true));
+        let pw_totp = cx.new(|cx| InputState::new(window, cx).placeholder(tr("2FA secret (optional)")));
+        let pw_notes = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Notes (optional)")));
         let ai_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Ask about this page…")));
         let mut subs = vec![
+            cx.subscribe_in(&passwords_find, window, |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&ai_input, window, |b, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
                     b.ai_ask(cx);
@@ -523,6 +549,16 @@ impl Browser {
             settings_section: std::env::var("SEARCH_POSE").ok().and_then(|p| p.strip_prefix("settings:").map(str::to_string)).unwrap_or_else(|| "general".into()),
             settings_find: settings_find.clone(),
             downloads_find: downloads_find.clone(),
+            passwords_find: passwords_find.clone(),
+            passwords_filter: "all".into(),
+            pw_form_open: false,
+            pw_edit_id: String::new(),
+            pw_name,
+            pw_url,
+            pw_user,
+            pw_pass,
+            pw_totp,
+            pw_notes,
             selftest: None,
             find,
             find_open: false,
@@ -1058,6 +1094,9 @@ impl Browser {
             if t.url == DOWNLOADS_URL {
                 return self.open_own(DOWNLOADS_URL, "Downloads", window, cx);
             }
+            if t.url == PASSWORDS_URL {
+                return self.open_own(PASSWORDS_URL, "Passwords", window, cx);
+            }
             let id = self.new_tab(&t.url, false, None);
             if let Some(tab) = self.tab_mut(id) {
                 tab.title = t.title;
@@ -1365,6 +1404,9 @@ impl Browser {
         if which == "downloads" {
             return self.open_own(DOWNLOADS_URL, "Downloads", window, cx);
         }
+        if which == "passwords" {
+            return self.open_own(PASSWORDS_URL, "Passwords", window, cx);
+        }
         // Extensions live in Settings › Extensions.
         if which == "extensions" {
             self.settings_section = "extensions".into();
@@ -1469,7 +1511,7 @@ impl Browser {
                 ("sync_device_name", self.settings.sync_device_name.clone(), "Linux Laptop"),
                 ("ai_endpoint", self.settings.ai_endpoint.clone(), "http://127.0.0.1:11434"),
                 ("ai_model", self.settings.ai_model.clone(), "llama3.2"),
-                ("ai_api_key", String::new(), "API key"),
+                ("ai_api_key", String::new(), "API key (optional for Ollama)"),
             ];
             for (key, value, hint) in fields {
                 let masked = matches!(
@@ -1995,6 +2037,84 @@ impl Browser {
                 cx.notify();
             });
         });
+    }
+
+    pub fn pw_start_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pw_edit_id.clear();
+        for inp in [&self.pw_name, &self.pw_url, &self.pw_user, &self.pw_pass, &self.pw_totp, &self.pw_notes] {
+            inp.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.pw_form_open = true;
+        self.pw_name.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn pw_start_edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(e) = antarjala_core::vault::get_entry(id) else { return };
+        self.pw_edit_id = e.id;
+        let url = e.uris.first().map(|u| u.uri.clone()).unwrap_or_default();
+        self.pw_name.update(cx, |s, cx| s.set_value(e.name, window, cx));
+        self.pw_url.update(cx, |s, cx| s.set_value(url, window, cx));
+        self.pw_user.update(cx, |s, cx| s.set_value(e.user, window, cx));
+        self.pw_pass.update(cx, |s, cx| s.set_value(e.pass, window, cx));
+        self.pw_totp.update(cx, |s, cx| s.set_value(e.totp, window, cx));
+        self.pw_notes.update(cx, |s, cx| s.set_value(e.notes, window, cx));
+        self.pw_form_open = true;
+        self.pw_name.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn pw_save_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.pw_name.read(cx).value().trim().to_string();
+        let url_raw = self.pw_url.read(cx).value().trim().to_string();
+        let user = self.pw_user.read(cx).value().trim().to_string();
+        let pass = self.pw_pass.read(cx).value().to_string();
+        let totp = self.pw_totp.read(cx).value().trim().to_string();
+        let notes = self.pw_notes.read(cx).value().trim().to_string();
+        if url_raw.is_empty() && name.is_empty() {
+            self.note("Enter a site or name", cx);
+            return;
+        }
+        let uri = if url_raw.is_empty() {
+            String::new()
+        } else if url_raw.contains("://") {
+            url_raw
+        } else {
+            format!("https://{url_raw}")
+        };
+        let uris = if uri.is_empty() {
+            vec![]
+        } else {
+            vec![antarjala_core::vault::VaultUri { uri, match_mode: 0 }]
+        };
+        let entry = antarjala_core::vault::VaultEntry {
+            id: self.pw_edit_id.clone(),
+            name,
+            uris,
+            user,
+            pass,
+            totp,
+            notes,
+            ..Default::default()
+        };
+        let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
+        let res = if is_bw {
+            antarjala_core::bitwarden::save_cipher(entry)
+        } else {
+            antarjala_core::vault::save_entry(entry)
+        };
+        match res {
+            Ok(_) => {
+                self.pw_form_open = false;
+                self.pw_edit_id.clear();
+                for inp in [&self.pw_name, &self.pw_url, &self.pw_user, &self.pw_pass, &self.pw_totp, &self.pw_notes] {
+                    inp.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+                self.note("Login saved", cx);
+            }
+            Err(e) => self.note(&e, cx),
+        }
+        cx.notify();
     }
 
     pub fn toggle_ai_dock_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
