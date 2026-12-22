@@ -391,6 +391,9 @@ pub fn lock_all(b: &mut Browser, cx: &mut Context<Browser>) {
     core_vault::lock();
     bitwarden::lock();
     b.vault_reveal.clear();
+    b.vault_hibp_results.clear();
+    b.vault_hibp_checked = false;
+    b.vault_hibp_error.clear();
     b.note("Vault locked", cx);
     cx.notify();
 }

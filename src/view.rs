@@ -174,7 +174,8 @@ impl Render for Browser {
                     .when(side && !right, |d| d.child(self.side_in_flow(&p, pushes, cx)))
                     .child(main)
                     .when(side && right, |d| d.child(self.side_in_flow(&p, pushes, cx)))
-                    .when(edge_in_flow && right, |d| d.child(self.edge_trigger(&p, right, true, cx))),
+                    .when(edge_in_flow && right, |d| d.child(self.edge_trigger(&p, right, true, cx)))
+                    .when(self.ai_dock_open && !self.full, |d| d.child(self.ai_dock_pane(&p, cx))),
             )
             .when(hides && !self.side_shown && !edge_in_flow, |d| {
                 // The window's edge brings the column back over the page.
@@ -736,6 +737,44 @@ impl Browser {
                         d.child(div().ml(px(6.)).text_size(px(12.)).text_color(p.muted).child(s.name.clone()))
                     })
                     .child(div().flex_1())
+                    .child({
+                        let dl_active = crate::fetch::active_count(self);
+                        div()
+                            .id("dl-door")
+                            .relative()
+                            .child(probe("dl-door"))
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(if dl_active > 0 { rgb(LAGOON).into() } else { p.muted })
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .child(icon("download", 15.))
+                            .when(dl_active > 0, |d| {
+                                d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(rgb(LAGOON)))
+                            })
+                            .tooltip(named("Downloads"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("downloads", w, cx)))
+                    })
+                    .child(
+                        div()
+                            .id("pw-door")
+                            .relative()
+                            .child(probe("pw-door"))
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .child(icon("key", 15.))
+                            .tooltip(named("Passwords"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("passwords", w, cx))),
+                    )
                     .when(self.settings.ai_enabled, |d| {
                         d.child(
                             div()
@@ -748,7 +787,7 @@ impl Browser {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .text_color(p.muted)
+                                .text_color(if self.ai_dock_open { rgb(LAGOON).into() } else { p.muted })
                                 .hover(|st| st.bg(p.hover).text_color(p.ink))
                                 .child(icon("sparkles", 15.))
                                 .tooltip(named("AI Assistant"))
@@ -1068,6 +1107,63 @@ impl Browser {
                             .tooltip(named("Settings"))
                             .on_click(cx.listener(|b, _, w, cx| b.open_panel("settings", w, cx))),
                     )
+                    .child({
+                        let dl_active = crate::fetch::active_count(self);
+                        div()
+                            .id("dl-door")
+                            .relative()
+                            .child(probe("dl-door"))
+                            .size(px(28.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(if dl_active > 0 { rgb(LAGOON).into() } else { p.muted })
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .child(icon("download", 15.))
+                            .when(dl_active > 0, |d| {
+                                d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(rgb(LAGOON)))
+                            })
+                            .tooltip(named("Downloads"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("downloads", w, cx)))
+                    })
+                    .child(
+                        div()
+                            .id("pw-door")
+                            .relative()
+                            .child(probe("pw-door"))
+                            .size(px(28.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .child(icon("key", 15.))
+                            .tooltip(named("Passwords"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("passwords", w, cx))),
+                    )
+                    .when(self.settings.ai_enabled, |d| {
+                        d.child(
+                            div()
+                                .id("ai-door")
+                                .relative()
+                                .child(probe("ai-door"))
+                                .size(px(28.))
+                                .rounded(px(7.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(if self.ai_dock_open { rgb(LAGOON).into() } else { p.muted })
+                                .hover(|st| st.bg(p.hover).text_color(p.ink))
+                                .child(icon("sparkles", 15.))
+                                .tooltip(named("AI Assistant"))
+                                .on_click(cx.listener(|b, _, w, cx| b.open_panel("ai", w, cx))),
+                        )
+                    })
                     .children(self.ext_buttons(p, cx))
                     .child(
                         div()
@@ -2105,6 +2201,23 @@ impl Browser {
                         .px(px(10.))
                         .py(px(4.))
                         .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(tr(&title).to_string()))
+                        .when(which == "ai", |d| {
+                            d.child(
+                                div()
+                                    .id("ai-dock-btn")
+                                    .size(px(24.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(p.muted)
+                                    .hover(|st| st.bg(p.hover).text_color(p.ink))
+                                    .tooltip(named("Dock to side"))
+                                    .child(icon("sidebar-right", 14.))
+                                    .on_click(cx.listener(|b, _, w, cx| b.toggle_ai_dock_mode(w, cx))),
+                            )
+                        })
                         .child(glyph("panel-x", "close", p, cx, |b, _, cx| b.close_panel(cx))),
                 )
                 .when(searchable, |d| {
@@ -2214,11 +2327,18 @@ impl Browser {
             "passwords" => {
                 let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
                 let bw = antarjala_core::bitwarden::status();
-                let mut bar = div().flex().items_center().gap(px(6.)).mb(px(6.));
+                let unlocked = if is_bw { bw.unlocked } else { crate::vault::ensure_self_vault_open() };
+                let health = if is_bw { bw.health } else { antarjala_core::vault::health_report() };
+                let breached = self.vault_hibp_results.values().filter(|&&c| c > 0).count();
+                let mut bar = div().flex().flex_wrap().items_center().gap(px(6.)).mb(px(4.));
                 bar = bar.child(icon_button("pw-gen", "key", "Generate", p, cx, |b, _, cx| {
                     let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
                     crate::vault::copy_secret(b, pw, cx);
                 }));
+                if unlocked {
+                    let label = if self.vault_hibp_busy { "Checking…" } else { "Check breaches (HIBP)" };
+                    bar = bar.child(icon_button("pw-hibp", "shield-alert", label, p, cx, |b, _, cx| b.check_vault_breaches(cx)));
+                }
                 if is_bw && bw.connected {
                     bar = bar.child(icon_button("pw-sync", "reload", "Sync", p, cx, |b, _, cx| crate::vault::bw_sync(b, cx)));
                 }
@@ -2236,7 +2356,47 @@ impl Browser {
                 } else {
                     fill("Saved on this device. {app} saves a sign-in once the page moves on, with Undo.", &[])
                 };
-                Some(div().p(px(6.)).flex().flex_col().gap(px(4.)).child(bar).child(div().text_size(px(12.)).text_color(p.muted).child(desc)).into_any_element())
+                let mut box_col = div().p(px(8.)).border_t_1().border_color(p.hairline).flex().flex_col().gap(px(5.)).child(bar);
+                if unlocked {
+                    let mut hrow = div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(12.)).text_color(p.muted);
+                    hrow = hrow
+                        .child(fill("{n} logins", &[("n", &health.total.to_string())]))
+                        .child(fill("{n} weak", &[("n", &health.weak.to_string())]))
+                        .child(fill("{n} reused", &[("n", &health.reused.to_string())]));
+                    if self.vault_hibp_checked {
+                        if breached > 0 {
+                            hrow = hrow.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_color(p.danger)
+                                    .child(icon("shield-alert", 13.))
+                                    .child(fill("{n} breached", &[("n", &breached.to_string())])),
+                            );
+                        } else {
+                            hrow = hrow.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_color(rgb(LAGOON))
+                                    .child(icon("shield-check", 13.))
+                                    .child(tr("No breaches found")),
+                            );
+                        }
+                    }
+                    box_col = box_col.child(hrow);
+                }
+                if !self.vault_hibp_error.is_empty() {
+                    box_col = box_col.child(div().text_size(px(12.)).text_color(p.danger).child(self.vault_hibp_error.clone()));
+                }
+                box_col = box_col.child(div().text_size(px(11.5)).text_color(p.muted).child(if unlocked {
+                    format!("{desc}  {}", tr("Have I Been Pwned checks only the first 5 characters of a SHA-1 hash."))
+                } else {
+                    desc
+                }));
+                Some(box_col.into_any_element())
             }
             _ => None,
         }
@@ -2459,16 +2619,325 @@ impl Browser {
             .collect()
     }
 
-    /// Downloads, as a tab: what is coming and what came, newest first, with a box to search them.
+    /// Persistent right-side AI chat panel that stays open while you browse and switch sites.
+    fn ai_dock_pane(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let active_tab = self.tab(self.active());
+        let active_host = active_tab
+            .map(|t| address::host(&t.url).trim_start_matches("www.").to_string())
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| tr("New tab").to_string());
+        let context_label = if self.ai_all_tabs { tr("All open tabs").to_string() } else { active_host };
+        let has_output = !self.ai_history.is_empty() || !self.ai_answer.is_empty();
+        let scope_label = if self.ai_all_tabs { "All open tabs" } else { "This tab" };
+        let scope_chip = keyed(div().id("ai-dock-scope"), p)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if self.ai_all_tabs { rgb(LAGOON).into() } else { p.faint })
+            .bg(p.wash)
+            .text_size(px(11.5))
+            .text_color(if self.ai_all_tabs { rgb(LAGOON).into() } else { p.muted })
+            .hover(|st| st.bg(p.faint))
+            .child(div().flex_none().child(icon("globe", 12.)))
+            .child(tr(scope_label).to_string())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|b, _, _, cx| {
+                b.ai_all_tabs = !b.ai_all_tabs;
+                cx.notify();
+            }));
+
+        let mut thread: Vec<AnyElement> = vec![];
+        if !self.settings.ai_enabled {
+            thread.push(
+                div()
+                    .p(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(div().text_size(px(13.)).text_color(p.muted).child(tr("Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.")))
+                    .child(div().flex().child(button("ai-dock-open-set", "Open AI settings", p, cx, |b, w, cx| {
+                        b.settings_section = "ai".into();
+                        b.open_settings(w, cx);
+                    })))
+                    .into_any_element(),
+            );
+        } else if !self.ai_history.is_empty() {
+            let last_assistant = self.ai_history.iter().rev().find(|t| t.role != "user").map(|t| t.content.clone());
+            for turn in &self.ai_history {
+                let is_user = turn.role == "user";
+                thread.push(
+                    div()
+                        .px(px(12.))
+                        .py(px(9.))
+                        .border_b_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .when(is_user && !turn.site.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_size(px(11.))
+                                    .text_color(p.muted)
+                                    .child(icon("globe", 11.))
+                                    .child(turn.site.clone()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_size(px(if is_user { 12.5 } else { 13. }))
+                                .when(is_user, |d| d.font_weight(FontWeight::SEMIBOLD).text_color(p.muted))
+                                .when(!is_user, |d| d.text_color(p.ink))
+                                .child(turn.content.clone()),
+                        )
+                        .into_any_element(),
+                );
+            }
+            if let Some(copy_text) = last_assistant {
+                thread.push(
+                    div()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .flex()
+                        .justify_end()
+                        .child(icon_button("ai-dock-copy", "copy", "Copy", p, cx, move |b, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                            b.note("Copied", cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+        } else if !self.ai_answer.is_empty() {
+            let answer_copy = self.ai_answer.clone();
+            thread.push(
+                div()
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(13.)).text_color(p.ink).child(self.ai_answer.clone()))
+                    .child(div().flex().justify_end().child(icon_button("ai-dock-copy", "copy", "Copy", p, cx, move |b, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(answer_copy.clone()));
+                        b.note("Copied", cx);
+                    })))
+                    .into_any_element(),
+            );
+        } else {
+            thread.push(
+                div()
+                    .p(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(div().text_size(px(13.)).text_color(p.muted).child(tr("Browse any site and ask questions here. This panel stays open as you switch tabs.")))
+                    .child(div().text_size(px(12.)).text_color(p.muted).child(fill("Provider: {p} ({m})", &[("p", antarjala_core::ai::display_name(&self.settings.ai_provider)), ("m", &self.settings.ai_model)])))
+                    .into_any_element(),
+            );
+        }
+        if self.ai_busy {
+            thread.push(div().px(px(12.)).py(px(8.)).text_size(px(12.5)).text_color(p.muted).child(tr("Thinking…")).into_any_element());
+        }
+        if !self.ai_error.is_empty() {
+            thread.push(
+                div()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(p.hairline)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(12.5)).text_color(p.danger).child(self.ai_error.clone()))
+                    .child(div().flex().child(button("ai-dock-err-set", "Open AI settings", p, cx, |b, w, cx| {
+                        b.settings_section = "ai".into();
+                        b.open_settings(w, cx);
+                    })))
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .id("ai-dock")
+            .w(px(360.))
+            .flex_none()
+            .h_full()
+            .bg(p.ground)
+            .border_l_1()
+            .border_color(p.hairline)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(12.))
+                    .py(px(9.))
+                    .border_b_1()
+                    .border_color(p.hairline)
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().flex_none().text_color(rgb(LAGOON)).child(icon("sparkles", 15.)))
+                    .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(tr("AI Assistant")))
+                    .child(
+                        div()
+                            .id("ai-undock")
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .tooltip(named("Float panel"))
+                            .child(icon("panel-right-close", 14.))
+                            .on_click(cx.listener(|b, _, w, cx| b.toggle_ai_dock_mode(w, cx))),
+                    )
+                    .child(glyph("ai-dock-x", "close", p, cx, |b, _, cx| {
+                        b.ai_dock_open = false;
+                        cx.notify();
+                    })),
+            )
+            .when(self.settings.ai_enabled, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(px(12.))
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child(div().flex_none().child(icon("globe", 12.)))
+                        .child(div().flex_1().min_w_0().truncate().child(context_label)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(5.))
+                        .when(self.ai_busy, |d| d.opacity(0.55))
+                        .child(icon_button("ai-dock-sum", "sparkles", "Summarize page", p, cx, |b, _, cx| b.ai_summarize(cx)))
+                        .child(icon_button("ai-dock-cmp", "compare", "Compare tabs", p, cx, |b, _, cx| b.ai_compare_tabs(cx)))
+                        .child(icon_button("ai-dock-tidy", "tidy", "Tidy tabs", p, cx, |b, _, cx| b.ai_tidy_tabs(cx)))
+                        .when(has_output, |d| {
+                            d.child(icon_button("ai-dock-clear", "trash", "Clear chat", p, cx, |b, _, cx| b.ai_clear_chat(cx)))
+                        }),
+                )
+            })
+            .child(div().id("ai-dock-thread").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().children(thread))
+            .when(self.settings.ai_enabled, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .p(px(10.))
+                        .border_t_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(div().flex().items_center().justify_between().child(scope_chip))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h(px(34.))
+                                        .px(px(10.))
+                                        .rounded(px(8.))
+                                        .bg(p.hover)
+                                        .border_1()
+                                        .border_color(p.faint)
+                                        .flex()
+                                        .items_center()
+                                        .child(Input::new(&self.ai_input).appearance(false).small()),
+                                )
+                                .child(button("ai-dock-ask", "Ask", p, cx, |b, _, cx| b.ai_ask(cx))),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Downloads, as a tab: what is coming and what came, newest first, with search, filters, and folder actions.
     fn downloads_page(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let q = self.downloads_find.read(cx).value().to_string();
+        let active_n = crate::fetch::active_count(self);
+        let has_done = self.downloads.iter().any(|d| d.done);
         let rows = self.download_rows(&q, p, cx);
-        let none = if !rows.is_empty() {
-            None
-        } else if q.trim().is_empty() {
-            Some(tr("No downloads yet").to_string())
+        let dl_dir = store::downloads();
+        let status_label = if active_n > 0 {
+            fill("{n} active", &[("n", &active_n.to_string())])
         } else {
-            Some(fill("Nothing matches “{words}”", &[("words", q.trim())]))
+            fill("{n} files", &[("n", &self.downloads.len().to_string())])
+        };
+        let filters = [("all", "All"), ("active", "Active"), ("paused", "Paused"), ("done", "Completed")];
+        let chips = div().flex().flex_wrap().gap(px(6.)).children(filters.into_iter().map(|(id, label)| {
+            let on = self.downloads_filter == id;
+            let fid = id.to_string();
+            keyed(div().id(SharedString::from(format!("dl-flt-{id}"))), p)
+                .px(px(10.))
+                .py(px(3.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .text_size(px(12.))
+                .bg(if on { p.ink } else { p.wash })
+                .text_color(if on { p.ground } else { p.ink })
+                .hover(|st| if on { st } else { st.bg(p.faint) })
+                .child(tr(label).to_string())
+                .on_click(cx.listener(move |b, _, _, cx| {
+                    b.downloads_filter = fid.clone();
+                    cx.notify();
+                }))
+        }));
+        let empty = if !rows.is_empty() {
+            None
+        } else if self.downloads.is_empty() {
+            let dir_open = dl_dir.clone();
+            Some(
+                div()
+                    .py(px(48.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_center()
+                    .child(div().text_color(p.muted).child(icon("download", 28.)))
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(p.ink).child(tr("No downloads yet")))
+                    .child(div().text_size(px(12.5)).text_color(p.muted).child(tr("Files you download appear here with pause, resume, and folder controls.")))
+                    .child(icon_button("dl-empty-dir", "folder", "Open folder", p, cx, move |_, _, cx| {
+                        cx.open_url(&format!("file://{}", dir_open.display()));
+                    }))
+                    .into_any_element(),
+            )
+        } else {
+            let msg = if q.trim().is_empty() {
+                tr("No downloads match this filter.").to_string()
+            } else {
+                fill("Nothing matches “{words}”", &[("words", q.trim())])
+            };
+            Some(div().py(px(40.)).text_center().text_size(px(13.)).text_color(p.muted).child(msg).into_any_element())
         };
         div()
             .id("downloads-page")
@@ -2491,7 +2960,25 @@ impl Browser {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(tr("Downloads")))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().text_color(p.muted).child(icon("download", 18.)))
+                            .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(tr("Downloads")))
+                            .child(div().px(px(7.)).py(px(2.)).rounded(px(6.)).bg(p.wash).text_size(px(11.5)).text_color(p.muted).child(status_label))
+                            .child(div().flex_1())
+                            .child(icon_button("dl-open-dir", "folder", "Open folder", p, cx, move |_, _, cx| {
+                                cx.open_url(&format!("file://{}", dl_dir.display()));
+                            }))
+                            .when(has_done, |d| {
+                                d.child(icon_button("dl-clear-done", "trash", "Clear completed", p, cx, |b, _, cx| {
+                                    crate::fetch::clear_completed(b, cx);
+                                }))
+                            }),
+                    )
                     .child(
                         div()
                             .h(px(32.))
@@ -2506,7 +2993,8 @@ impl Browser {
                             .child(icon("search", 13.))
                             .child(div().flex_1().text_color(p.ink).child(Input::new(&self.downloads_find).appearance(false).small())),
                     )
-                    .children(none.map(|said| div().py(px(40.)).text_center().text_size(px(13.)).text_color(p.muted).child(said)))
+                    .child(chips)
+                    .children(empty)
                     .child(div().flex().flex_col().gap(px(4.)).children(rows)),
             )
             .into_any_element()
@@ -2540,7 +3028,21 @@ impl Browser {
                     .into_any_element()
             })
             .collect();
-        rows.extend(self.downloads.iter().rev().filter(|d| matches(q, &d.path)).enumerate().map(|(i, d)| {
+        let flt = self.downloads_filter.as_str();
+        rows.extend(self.downloads.iter().rev().filter(|d| {
+            if !matches(q, &d.path) {
+                return false;
+            }
+            let seen = fetch::seen(self, &d.path);
+            let is_going = seen.as_ref().map_or(false, |s| s.state == State::Going);
+            let is_paused = seen.as_ref().map_or(false, |s| s.state != State::Going) || (!d.done && fetch::can_resume(std::path::Path::new(&d.path)));
+            match flt {
+                "active" => is_going,
+                "paused" => is_paused,
+                "done" => d.done,
+                _ => true,
+            }
+        }).enumerate().map(|(i, d)| {
             let mut name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if name.trim().is_empty() {
                 let url_tail = d.url.split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("").trim();
@@ -2586,6 +3088,8 @@ impl Browser {
                 }
                 None if d.done => {
                     lead = "check";
+                    let open_file = file.clone();
+                    buttons.push(icon_button(("open-d", i), "external-link", "Open", p, cx, move |_, _, cx| cx.open_url(&format!("file://{open_file}"))).into_any_element());
                     buttons.push(icon_button(("show-d", i), "folder", "Show in Folder", p, cx, move |_, _, cx| cx.open_url(&format!("file://{dir}"))).into_any_element());
                     [tr("Done").to_string(), if d.size > 0 { fetch::size(d.size) } else { String::new() }, host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                 }
@@ -2601,6 +3105,13 @@ impl Browser {
                     [tr("Stopped").to_string(), host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                 }
             };
+            if !d.url.is_empty() {
+                let link = d.url.clone();
+                buttons.push(icon_button(("copy-d", i), "copy", "Copy link", p, cx, move |b, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                    b.note("Copied", cx);
+                }).into_any_element());
+            }
             if seen.as_ref().map_or(true, |s| s.state != State::Going) {
                 let gone = d.path.clone();
                 buttons.push(icon_button(("remove-d", i), "trash", "Remove from list", p, cx, move |b, _, cx| fetch::remove(b, &gone, cx)).into_any_element());
@@ -2644,6 +3155,28 @@ impl Browser {
                     let (id1, id2, id3, id4) = (item.id.clone(), item.id.clone(), item.id.clone(), item.id.clone());
                     let revealed = self.vault_reveal.contains(&item.id);
                     let mut btns: Vec<AnyElement> = vec![];
+                    if let Some(&cnt) = self.vault_hibp_results.get(&item.id) {
+                        if cnt > 0 {
+                            btns.push(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .px(px(7.))
+                                    .py(px(2.))
+                                    .rounded(px(6.))
+                                    .bg(p.wash)
+                                    .text_size(px(11.))
+                                    .text_color(p.danger)
+                                    .child(icon("shield-alert", 12.))
+                                    .child(fill("Breached ({n})", &[("n", &cnt.to_string())]))
+                                    .into_any_element(),
+                            );
+                        } else if self.vault_hibp_checked {
+                            btns.push(div().flex_none().text_color(rgb(LAGOON)).child(icon("shield-check", 14.)).into_any_element());
+                        }
+                    }
                     if item.has_totp {
                         btns.push(
                             icon_button(("totp-p", i), "shield", "Copy TOTP", p, cx, move |b, _, cx| {
@@ -2728,6 +3261,28 @@ impl Browser {
                     let (h2, u2) = (item.host.clone(), item.user.clone());
                     let revealed = self.vault_reveal.contains(&item.id);
                     let mut btns: Vec<AnyElement> = vec![];
+                    if let Some(&cnt) = self.vault_hibp_results.get(&item.id) {
+                        if cnt > 0 {
+                            btns.push(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .px(px(7.))
+                                    .py(px(2.))
+                                    .rounded(px(6.))
+                                    .bg(p.wash)
+                                    .text_size(px(11.))
+                                    .text_color(p.danger)
+                                    .child(icon("shield-alert", 12.))
+                                    .child(fill("Breached ({n})", &[("n", &cnt.to_string())]))
+                                    .into_any_element(),
+                            );
+                        } else if self.vault_hibp_checked {
+                            btns.push(div().flex_none().text_color(rgb(LAGOON)).child(icon("shield-check", 14.)).into_any_element());
+                        }
+                    }
                     if item.has_totp {
                         btns.push(
                             icon_button(("totp-p", i), "shield", "Copy TOTP", p, cx, move |b, _, cx| {
@@ -3946,6 +4501,10 @@ pub fn icon(name: &str, size: f32) -> Icon {
         "tidy" => r#"<path d="M3.2 2.6L6.2 2.6A0.6 0.6 0 0 1 6.8 3.2L6.8 6.2A0.6 0.6 0 0 1 6.2 6.8L3.2 6.8A0.6 0.6 0 0 1 2.6 6.2L2.6 3.2A0.6 0.6 0 0 1 3.2 2.6ZM9.8 2.6L12.8 2.6A0.6 0.6 0 0 1 13.4 3.2L13.4 6.2A0.6 0.6 0 0 1 12.8 6.8L9.8 6.8A0.6 0.6 0 0 1 9.2 6.2L9.2 3.2A0.6 0.6 0 0 1 9.8 2.6ZM9.8 9.2L12.8 9.2A0.6 0.6 0 0 1 13.4 9.8L13.4 12.8A0.6 0.6 0 0 1 12.8 13.4L9.8 13.4A0.6 0.6 0 0 1 9.2 12.8L9.2 9.8A0.6 0.6 0 0 1 9.8 9.2ZM3.2 9.2L6.2 9.2A0.6 0.6 0 0 1 6.8 9.8L6.8 12.8A0.6 0.6 0 0 1 6.2 13.4L3.2 13.4A0.6 0.6 0 0 1 2.6 12.8L2.6 9.8A0.6 0.6 0 0 1 3.2 9.2Z"/>"#,
         "sidebar" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM6.2 2.6L6.2 13.4"/>"#,
         "sidebar-right" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM9.8 2.6L9.8 13.4"/>"#,
+        "panel-right-close" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM9.8 2.6L9.8 13.4M5.6 6.2L7.4 8L5.6 9.8"/>"#,
+        "shield-alert" => r#"<path d="M12.8 8.6C12.8 11.6 10.7 13.1 8.204 13.97A0.6 0.6 0 0 1 7.802 13.964C5.3 13.1 3.2 11.6 3.2 8.6L3.2 4.4A0.6 0.6 0 0 1 3.8 3.8C5 3.8 6.5 3.08 7.544 2.168A0.702 0.702 0 0 1 8.456 2.168C9.506 3.086 11 3.8 12.2 3.8A0.6 0.6 0 0 1 12.8 4.4ZM8 5.6L8 8M8 10.4L8.006 10.4"/>"#,
+        "shield-check" => r#"<path d="M12.8 8.6C12.8 11.6 10.7 13.1 8.204 13.97A0.6 0.6 0 0 1 7.802 13.964C5.3 13.1 3.2 11.6 3.2 8.6L3.2 4.4A0.6 0.6 0 0 1 3.8 3.8C5 3.8 6.5 3.08 7.544 2.168A0.702 0.702 0 0 1 8.456 2.168C9.506 3.086 11 3.8 12.2 3.8A0.6 0.6 0 0 1 12.8 4.4ZM6.2 8L7.4 9.2L9.8 6.8"/>"#,
+        "external-link" => r#"<path d="M9.8 2.6L13.4 2.6L13.4 6.2M6.8 9.2L13.4 2.6M11.6 8.6L11.6 12.2A1.2 1.2 0 0 1 10.4 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 5.6A1.2 1.2 0 0 1 3.8 4.4L7.4 4.4"/>"#,
         "plus" => r#"<path d="M3.24 8L12.76 8M8 3.24L8 12.76"/>"#,
         "more" => r#"<path d="M3.2 8h.01M8 8h.01M12.8 8h.01" stroke-width="2.4"/>"#,
         "close" => r#"<path d="M11.96 4.04L4.04 11.96M4.04 4.04L11.96 11.96"/>"#,

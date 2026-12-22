@@ -32,6 +32,7 @@ pub struct TidySuggestion {
 pub struct ChatTurn {
     pub role: String,
     pub content: String,
+    pub site: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -369,8 +370,8 @@ mod tests {
     #[test]
     fn ask_chat_preserves_prior_turns() {
         let history = vec![
-            ChatTurn { role: "user".into(), content: "What engine is this?".into() },
-            ChatTurn { role: "assistant".into(), content: "WebKit.".into() },
+            ChatTurn { role: "user".into(), content: "What engine is this?".into(), site: String::new() },
+            ChatTurn { role: "assistant".into(), content: "WebKit.".into(), site: String::new() },
         ];
         let fmt = format_history(&history);
         assert!(fmt.contains("User: What engine is this?"));

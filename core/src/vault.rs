@@ -428,6 +428,19 @@ pub fn get_secret(id: &str, verify_url: Option<&str>, require_https: bool) -> Re
     })
 }
 
+/// Returns `(id, password)` pairs for unlocked entries (used by local HIBP k-anonymity audits).
+pub fn password_pairs() -> Result<Vec<(String, String)>, String> {
+    let s = store::load_settings();
+    let mut st = state().lock().unwrap();
+    st.sync_home();
+    st.check_auto_lock(s.vault_lock_minutes);
+    if !st.unlocked {
+        return Err("locked".into());
+    }
+    st.touch();
+    Ok(st.entries.iter().map(|e| (e.id.clone(), e.pass.clone())).collect())
+}
+
 /// Inserts or updates an entry. Returns `(saved_id, previous_entry)` for Undo support.
 pub fn save_entry(mut entry: VaultEntry) -> Result<(String, Option<VaultEntry>), String> {
     let s = store::load_settings();

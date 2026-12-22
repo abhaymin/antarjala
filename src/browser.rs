@@ -363,9 +363,17 @@ pub struct Browser {
     pub bw_two_factor: Vec<antarjala_core::bitwarden::TwoFactorProvider>,
     /// IDs of vault entries whose passwords are temporarily revealed in the Passwords panel.
     pub vault_reveal: std::collections::HashSet<String>,
+    /// Have I Been Pwned (k-anonymity) vault breach audit state.
+    pub vault_hibp_busy: bool,
+    pub vault_hibp_checked: bool,
+    pub vault_hibp_results: std::collections::HashMap<String, u64>,
+    pub vault_hibp_error: String,
+    /// Download Manager active filter chip: "all", "active", "paused", or "done".
+    pub downloads_filter: String,
     /// Live MCP agent banner shown when an agent controls tabs.
     pub agent_active: Option<crate::mcp::AgentBanner>,
     /// AI Assistant panel state.
+    pub ai_dock_open: bool,
     pub ai_busy: bool,
     pub ai_all_tabs: bool,
     pub ai_answer: String,
@@ -532,7 +540,13 @@ impl Browser {
             vault_items: Default::default(),
             bw_two_factor: vec![],
             vault_reveal: Default::default(),
+            vault_hibp_busy: false,
+            vault_hibp_checked: false,
+            vault_hibp_results: Default::default(),
+            vault_hibp_error: String::new(),
+            downloads_filter: "all".into(),
             agent_active: None,
+            ai_dock_open: false,
             ai_busy: false,
             ai_all_tabs: false,
             ai_answer: String::new(),
@@ -1356,6 +1370,22 @@ impl Browser {
             self.settings_section = "extensions".into();
             return self.open_settings(window, cx);
         }
+        if which == "ai" && self.settings.ai_docked {
+            if self.panel.as_deref() == Some("ai") {
+                self.panel = None;
+            }
+            self.ai_dock_open = !self.ai_dock_open;
+            if self.ai_dock_open {
+                self.field_open = false;
+                self.refocus = false;
+                self.ai_input.update(cx, |s, cx| s.focus(window, cx));
+            }
+            cx.notify();
+            return;
+        }
+        if which == "ai" && self.ai_dock_open {
+            self.ai_dock_open = false;
+        }
         if self.panel.as_deref() == Some(which) {
             self.close_panel(cx);
             return;
@@ -1967,11 +1997,82 @@ impl Browser {
         });
     }
 
+    pub fn toggle_ai_dock_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.ai_docked = !self.settings.ai_docked;
+        store::save("settings.json", &self.settings);
+        if self.settings.ai_docked {
+            self.panel = None;
+            self.ai_dock_open = true;
+            self.ai_input.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            self.ai_dock_open = false;
+            self.panel = Some("ai".into());
+            self.overlay();
+            self.ai_input.update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn check_vault_breaches(&mut self, cx: &mut Context<Self>) {
+        if self.vault_hibp_busy {
+            return;
+        }
+        let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
+        let pairs = if is_bw {
+            antarjala_core::bitwarden::password_pairs()
+        } else {
+            antarjala_core::vault::password_pairs()
+        };
+        let pairs = match pairs {
+            Ok(p) => p,
+            Err(_) => {
+                self.vault_hibp_error = tr("Vault is locked").to_string();
+                cx.notify();
+                return;
+            }
+        };
+        if pairs.is_empty() {
+            self.vault_hibp_results.clear();
+            self.vault_hibp_checked = true;
+            self.vault_hibp_error.clear();
+            self.note("No breached passwords found", cx);
+            cx.notify();
+            return;
+        }
+        self.vault_hibp_busy = true;
+        self.vault_hibp_error.clear();
+        cx.notify();
+        std::thread::spawn(move || {
+            let res = antarjala_core::hibp::audit_entries(&pairs);
+            crate::ipc::post_ui(move |b, _, cx| {
+                b.vault_hibp_busy = false;
+                match res {
+                    Ok(map) => {
+                        let breached = map.values().filter(|&&c| c > 0).count();
+                        b.vault_hibp_results = map;
+                        b.vault_hibp_checked = true;
+                        b.vault_hibp_error.clear();
+                        if breached > 0 {
+                            b.note(&fill("Found {n} breached passwords", &[("n", &breached.to_string())]), cx);
+                        } else {
+                            b.note("No breached passwords found", cx);
+                        }
+                    }
+                    Err(e) => {
+                        b.vault_hibp_error = e;
+                    }
+                }
+                cx.notify();
+            });
+        });
+    }
+
     pub fn ai_summarize(&mut self, cx: &mut Context<Self>) {
         let tid = self.active();
         let settings = self.settings.clone();
         let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
         let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+        let site_label = address::host(&fallback_url).trim_start_matches("www.").to_string();
         self.ai_busy = true;
         self.ai_error.clear();
         self.ai_answer.clear();
@@ -1989,7 +2090,17 @@ impl Browser {
                 crate::ipc::post_ui(move |b, _, cx| {
                     b.ai_busy = false;
                     match ans {
-                        Ok(t) => b.ai_answer = t,
+                        Ok(t) => {
+                            if b.ai_dock_open {
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: tr("Summarize page").into(), site: site_label.clone() });
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone(), site: site_label });
+                                if b.ai_history.len() > 24 {
+                                    let drain = b.ai_history.len() - 24;
+                                    b.ai_history.drain(..drain);
+                                }
+                            }
+                            b.ai_answer = t;
+                        }
                         Err(e) => b.ai_error = e,
                     }
                     cx.notify();
@@ -2141,10 +2252,11 @@ impl Browser {
                         b.ai_busy = false;
                         match ans {
                             Ok(t) => {
-                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: q });
-                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone() });
-                                if b.ai_history.len() > 12 {
-                                    let drain = b.ai_history.len() - 12;
+                                let site = tr("All open tabs").to_string();
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: q, site: site.clone() });
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone(), site });
+                                if b.ai_history.len() > 24 {
+                                    let drain = b.ai_history.len() - 24;
                                     b.ai_history.drain(..drain);
                                 }
                                 b.ai_answer = t;
@@ -2161,6 +2273,7 @@ impl Browser {
         let tid = self.active();
         let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
         let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+        let site_label = address::host(&fallback_url).trim_start_matches("www.").to_string();
         web::eval_json(self, tid, "window.__searchAgentText ? window.__searchAgentText() : JSON.stringify({title:document.title,url:location.href,text:(document.body&&document.body.innerText||'').slice(0,24000)})", cx, move |res| {
             std::thread::spawn(move || {
                 let raw = res.unwrap_or_default();
@@ -2176,10 +2289,10 @@ impl Browser {
                     b.ai_busy = false;
                     match ans {
                         Ok(t) => {
-                            b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: q });
-                            b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone() });
-                            if b.ai_history.len() > 12 {
-                                let drain = b.ai_history.len() - 12;
+                            b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: q, site: site_label.clone() });
+                            b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone(), site: site_label });
+                            if b.ai_history.len() > 24 {
+                                let drain = b.ai_history.len() - 24;
                                 b.ai_history.drain(..drain);
                             }
                             b.ai_answer = t;
@@ -2217,7 +2330,18 @@ impl Browser {
                 crate::ipc::post_ui(move |b, _, cx| {
                     b.ai_busy = false;
                     match ans {
-                        Ok(t) => b.ai_answer = t,
+                        Ok(t) => {
+                            if b.ai_dock_open {
+                                let site = tr("All open tabs").to_string();
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: tr("Compare tabs").into(), site: site.clone() });
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone(), site });
+                                if b.ai_history.len() > 24 {
+                                    let drain = b.ai_history.len() - 24;
+                                    b.ai_history.drain(..drain);
+                                }
+                            }
+                            b.ai_answer = t;
+                        }
                         Err(e) => b.ai_error = e,
                     }
                     cx.notify();

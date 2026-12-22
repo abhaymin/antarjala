@@ -557,6 +557,19 @@ pub fn resume(b: &mut Browser, path: &str, cx: &mut Context<Browser>) {
 }
 
 /// Off the list; a file still coming is stopped and what came of it deleted. A finished file stays.
+pub fn active_count(b: &Browser) -> usize {
+    b.fetches.iter().filter(|j| j.seen().state == State::Going).count()
+}
+
+pub fn clear_completed(b: &mut Browser, cx: &mut Context<Browser>) {
+    let before = b.downloads.len();
+    b.downloads.retain(|d| !d.done);
+    if b.downloads.len() != before {
+        b.save_soon(cx);
+        cx.notify();
+    }
+}
+
 pub fn remove(b: &mut Browser, path: &str, cx: &mut Context<Browser>) {
     if let Some(j) = job(b, path) {
         j.forget();

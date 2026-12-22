@@ -200,6 +200,8 @@ pub struct Settings {
     pub mcp_allow_interact: bool,
     /// Enable the optional BYOK / local-first AI assistant (off by default).
     pub ai_enabled: bool,
+    /// Show the AI assistant docked beside web pages so you can chat across sites.
+    pub ai_docked: bool,
     /// AI provider: "ollama", "gemini", "openai", "anthropic", or "openrouter".
     pub ai_provider: String,
     /// Base URL for Ollama / OpenAI-compatible AI providers.
@@ -364,6 +366,7 @@ impl Default for Settings {
             mcp_enabled: false,
             mcp_allow_interact: false,
             ai_enabled: false,
+            ai_docked: true,
             ai_provider: "ollama".into(),
             ai_endpoint: "http://127.0.0.1:11434".into(),
             ai_model: "llama3.2".into(),
