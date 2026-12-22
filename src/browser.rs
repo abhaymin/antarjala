@@ -1511,7 +1511,7 @@ impl Browser {
                 ("sync_device_name", self.settings.sync_device_name.clone(), "Linux Laptop"),
                 ("ai_endpoint", self.settings.ai_endpoint.clone(), "http://127.0.0.1:11434"),
                 ("ai_model", self.settings.ai_model.clone(), "llama3.2"),
-                ("ai_api_key", String::new(), "API key (optional for Ollama)"),
+                ("ai_api_key", String::new(), "API key"),
             ];
             for (key, value, hint) in fields {
                 let masked = matches!(

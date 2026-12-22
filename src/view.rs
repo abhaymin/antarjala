@@ -4667,14 +4667,6 @@ impl Browser {
             if let Some(i) = input("ai_api_key") {
                 ai_form = ai_form.child(box_row(i));
             }
-            if s.ai_provider == "ollama" {
-                ai_form = ai_form.child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(p.muted)
-                        .child(tr("Optional for Ollama. Add a Bearer token if your server requires authentication.")),
-                );
-            }
             let has_ai_key = antarjala_core::ai::has_key(&s.ai_provider);
             let ai_acts = div()
                 .flex()
