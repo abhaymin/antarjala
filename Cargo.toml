@@ -12,7 +12,7 @@ members = ["core"]
 rsa = { version = "0.9", features = ["sha2"] }
 
 [dependencies]
-antarjala-core = { path = "core" }
+antarjala-core = { path = "core", features = ["hybrid-tls"] }
 # Already in the build through GPUI; named here to decode the window icon.
 image = { version = "0.25", default-features = false, features = ["png"] }
 gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "x11", "component", "assets"] }

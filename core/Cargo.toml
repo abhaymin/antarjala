@@ -6,6 +6,7 @@ description = "What every Antarjāla shares, desktop and phone: addresses, langu
 license = "MIT"
 
 [features]
+hybrid-tls = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 sync-crypto = ["dep:ring"]
 sync-network = ["sync-crypto", "dep:url", "dep:roxmltree", "ureq/platform-verifier"]
 sync-ffi = ["sync-keyring"]
