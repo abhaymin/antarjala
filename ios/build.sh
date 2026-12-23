@@ -9,7 +9,7 @@ rustup target add $T
 # The build number: BUILD=<n>, or by default the count of commits, which only goes up.
 N=${BUILD:-$(git -C "$H" rev-list --count HEAD)}
 rm -rf "$O"; mkdir -p "$O"; cp "$H/PrivacyInfo.xcprivacy" "$O/"
-sed -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/antarjala.phone/' -e "s/\$(CURRENT_PROJECT_VERSION)/$N/" "$H/Info.plist" > "$O/Info.plist"
+sed -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/com.abhaymenon.antarjala/' -e "s/\$(CURRENT_PROJECT_VERSION)/$N/" "$H/Info.plist" > "$O/Info.plist"
 xcrun actool "$H/Assets.xcassets" --compile "$O" --platform iphonesimulator --minimum-deployment-target 17.0 --target-device iphone \
   --app-icon AppIcon --output-partial-info-plist "$H/build/icon.plist" > /dev/null
 /usr/libexec/PlistBuddy -c "Merge $H/build/icon.plist" "$O/Info.plist" > /dev/null
