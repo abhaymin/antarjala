@@ -148,7 +148,7 @@ pub fn check(b: &mut Browser, path: String, local: bool, cx: &mut Context<Browse
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{direct, fingerprint, verdict, ResultKind};
     #[test]
     fn hash_known_fixture() {
         let path = std::env::temp_dir().join(format!("antarjala-fixture-{}", std::process::id()));
