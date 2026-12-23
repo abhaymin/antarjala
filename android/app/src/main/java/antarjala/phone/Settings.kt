@@ -396,7 +396,7 @@ class Settings(private val app: MainActivity) {
                 st.optBoolean("configured") -> st.optString("device_name")
                 isOAuth -> Core.word("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.")
                 mode == "icloud" -> Core.word("Uses your local iCloud+ Drive folder (leave path blank to auto-detect on Mac/Windows).")
-                mode == "sftp" -> Core.word("Syncs over SSH/SFTP using OpenSSH and your SSH key or password (never stored in settings.json).")
+                mode == "sftp" -> Core.word("Syncs over SSH/SFTP using your SSH key or password. Credentials stay private on this device.")
                 mode == "ftp" -> Core.word("Connects directly over explicit FTPS (TLS) or FTP on trusted LANs.")
                 mode == "smb" -> Core.word("Auto-detects mounted SMB shares or connects with smbclient / Windows UNC.")
                 mode == "nfs" -> Core.word("Auto-detects mounted NFS exports or uses the local mount path you enter.")
@@ -568,7 +568,8 @@ class Settings(private val app: MainActivity) {
                     val fields = listOf(
                         Core.word("Server URL") to prefs.optString("ai_endpoint", "http://127.0.0.1:11434"),
                         Core.word("Model") to prefs.optString("ai_model", "llama3.2"),
-                    ) + if (prov == "ollama") emptyList() else listOf(Core.word("API key") to "")
+                        Core.word("API key") to "",
+                    )
                     app.lay(Ask(app, Core.word("AI Assistant"), Core.word("Save"), false, null, fields) { said ->
                         app.set("ai_endpoint", said[0])
                         app.set("ai_model", said[1])
@@ -591,6 +592,32 @@ class Settings(private val app: MainActivity) {
                             Core.ask("ai_ask", "question" to q, "pages" to org.json.JSONArray().put(org.json.JSONObject().put("title", title).put("url", url).put("text", text)))
                         }
                     })
+                },
+                Row(app, R.drawable.tabs, Core.word("Tidy tabs")) {
+                    val tabArr = org.json.JSONArray()
+                    app.tabs.filter { !it.secret && (it.url.startsWith("http://") || it.url.startsWith("https://")) }.forEachIndexed { idx, t ->
+                        tabArr.put(org.json.JSONObject().put("id", idx + 1).put("title", t.title).put("url", t.url))
+                    }
+                    if (tabArr.length() == 0) {
+                        page.say(Core.word("No open web tabs to tidy"))
+                    } else {
+                        page.say(Core.word("Thinking…"))
+                        Thread {
+                            val r = Core.ask("ai_tidy_tabs", "tabs" to tabArr)
+                            app.runOnUiThread {
+                                val sugs = r.optJSONArray("suggestions")
+                                val msg = if (sugs != null) {
+                                    (0 until sugs.length()).joinToString("\n") { i ->
+                                        val s = sugs.getJSONObject(i)
+                                        "• ${s.optString("group")}: ${s.optString("clean_title")}"
+                                    }.ifEmpty { Core.word("No open web tabs to tidy") }
+                                } else {
+                                    r.optString("error")
+                                }
+                                app.lay(Page(app, { Core.word("Tidy tabs") }) { listOf(card(app, listOf(Page.block(app, Core.word("Tidy tabs"), msg)))) })
+                            }
+                        }.start()
+                    }
                 },
             )))
         }

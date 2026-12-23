@@ -188,6 +188,8 @@ pub struct Settings {
     pub sync_ssh_key: String,
     /// Require explicit FTPS (AUTH TLS / PROT P) for FTP sync.
     pub sync_ftp_tls: bool,
+    /// Minutes between automatic background syncs (0 = manual only).
+    pub sync_interval_minutes: u32,
     /// Include the encrypted self-vault (`vault.enc`) inside synced snapshots.
     pub sync_include_vault: bool,
     /// Human-readable device label shown in "Tabs from other devices".
@@ -198,6 +200,8 @@ pub struct Settings {
     pub mcp_allow_interact: bool,
     /// Enable the optional BYOK / local-first AI assistant (off by default).
     pub ai_enabled: bool,
+    /// Show the AI assistant docked beside web pages so you can chat across sites.
+    pub ai_docked: bool,
     /// AI provider: "ollama", "gemini", "openai", "anthropic", or "openrouter".
     pub ai_provider: String,
     /// Base URL for Ollama / OpenAI-compatible AI providers.
@@ -263,6 +267,9 @@ impl Settings {
         self.sync_nas_share = self.sync_nas_share.trim().to_string();
         self.sync_nas_path = self.sync_nas_path.trim().to_string();
         self.sync_ssh_key = self.sync_ssh_key.trim().to_string();
+        if !matches!(self.sync_interval_minutes, 0 | 5 | 15 | 30 | 60) {
+            self.sync_interval_minutes = 15;
+        }
         self.sync_device_name = self.sync_device_name.trim().to_string();
         if !matches!(self.ai_provider.as_str(), "ollama" | "gemini" | "openai" | "anthropic" | "openrouter") {
             self.ai_provider = "ollama".into();
@@ -353,11 +360,13 @@ impl Default for Settings {
             sync_nas_path: String::new(),
             sync_ssh_key: String::new(),
             sync_ftp_tls: true,
+            sync_interval_minutes: 15,
             sync_include_vault: false,
             sync_device_name: String::new(),
             mcp_enabled: false,
             mcp_allow_interact: false,
             ai_enabled: false,
+            ai_docked: true,
             ai_provider: "ollama".into(),
             ai_endpoint: "http://127.0.0.1:11434".into(),
             ai_model: "llama3.2".into(),

@@ -6,18 +6,32 @@ plugins {
 // One processor a build: WebKit's media plugins are assets, which an APK split would not sort by processor.
 def abi = project.findProperty("abi") ?: "arm64-v8a"
 
+// The key that signs what goes to Google Play. Kept outside the repository: storeFile, storePassword, keyAlias, keyPassword.
+def held = new Properties()
+def uploadFile = new File(System.getenv("ANTARJALA_UPLOAD") ?: "${System.getProperty('user.home')}/.config/antarjala/upload.properties")
+if (uploadFile.exists()) uploadFile.withInputStream { held.load(it) }
+
 android {
     namespace = "antarjala.phone"
     compileSdk = 36
     ndkVersion = "29.0.14206865"   // strips the libraries
 
     defaultConfig {
-        applicationId = "antarjala.phone"   // a placeholder: the user picks a name they own before any release
+        applicationId = project.findProperty("id") ?: "antarjala.phone"   // ID=<name> for the store, which never lets it change
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
+        versionCode = (project.findProperty("code") ?: "1") as int   // each upload to the store needs a higher one
         versionName = "0.3.0"
         ndk { abiFilters abi }
+    }
+
+    signingConfigs {
+        if (uploadFile.exists()) upload {
+            storeFile file(held.storeFile)
+            storePassword held.storePassword
+            keyAlias held.keyAlias
+            keyPassword held.keyPassword
+        }
     }
 
     buildFeatures { buildConfig = true }
@@ -28,6 +42,7 @@ android {
         release {
             buildConfigField "boolean", "SELFTEST", "false"
             minifyEnabled true
+            if (uploadFile.exists()) signingConfig = signingConfigs.upload
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
         }
         // The release build with the test script in it.

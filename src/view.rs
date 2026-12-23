@@ -174,7 +174,8 @@ impl Render for Browser {
                     .when(side && !right, |d| d.child(self.side_in_flow(&p, pushes, cx)))
                     .child(main)
                     .when(side && right, |d| d.child(self.side_in_flow(&p, pushes, cx)))
-                    .when(edge_in_flow && right, |d| d.child(self.edge_trigger(&p, right, true, cx))),
+                    .when(edge_in_flow && right, |d| d.child(self.edge_trigger(&p, right, true, cx)))
+                    .when(self.ai_dock_open && !self.full, |d| d.child(self.ai_dock_pane(&p, cx))),
             )
             .when(hides && !self.side_shown && !edge_in_flow, |d| {
                 // The window's edge brings the column back over the page.
@@ -228,10 +229,19 @@ impl Browser {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(ag.client.clone()))
-                        .child(div().text_size(px(12.)).text_color(p.muted).truncate().child(ag.last_action.clone())),
+                        .child(div().flex_none().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(ag.client.clone()))
+                        .when(!ag.session.is_empty(), |d| {
+                            d.child(div().flex_none().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.ink).child(ag.session.clone()))
+                        })
+                        .when(ag.bg_tabs > 0, |d| {
+                            d.child(div().flex_none().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.muted).child(fill("{n} background", &[("n", &ag.bg_tabs.to_string())])))
+                        })
+                        .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(p.muted).truncate().child(ag.last_action.clone())),
                 )
-                .child(button("agent-stop", "Stop", p, cx, |b, _, cx| b.stop_agent(cx)))
+                .when(ag.bg_tabs > 0, |d| {
+                    d.child(button("agent-inspect", "Inspect", p, cx, |b, w, cx| b.inspect_agent_tab(w, cx)))
+                })
+                .child(button("agent-stop", "Stop", p, cx, |b, _, cx| b.stop_agent(cx)).text_color(p.danger))
                 .into_any_element(),
         )
     }
@@ -550,6 +560,8 @@ impl Browser {
                     tr("Settings").to_string()
                 } else if cur_url == crate::browser::DOWNLOADS_URL {
                     tr("Downloads").to_string()
+                } else if cur_url == crate::browser::PASSWORDS_URL {
+                    tr("Passwords").to_string()
                 } else {
                     address::bare(&cur_url)
                 };
@@ -727,6 +739,44 @@ impl Browser {
                         d.child(div().ml(px(6.)).text_size(px(12.)).text_color(p.muted).child(s.name.clone()))
                     })
                     .child(div().flex_1())
+                    .child({
+                        let dl_active = crate::fetch::active_count(self);
+                        div()
+                            .id("dl-door")
+                            .relative()
+                            .child(probe("dl-door"))
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(if dl_active > 0 { rgb(LAGOON).into() } else { p.muted })
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .child(icon("download", 15.))
+                            .when(dl_active > 0, |d| {
+                                d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(rgb(LAGOON)))
+                            })
+                            .tooltip(named("Downloads"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("downloads", w, cx)))
+                    })
+                    .child(
+                        div()
+                            .id("pw-door")
+                            .relative()
+                            .child(probe("pw-door"))
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .child(icon("key", 15.))
+                            .tooltip(named("Passwords"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("passwords", w, cx))),
+                    )
                     .when(self.settings.ai_enabled, |d| {
                         d.child(
                             div()
@@ -739,7 +789,7 @@ impl Browser {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .text_color(p.muted)
+                                .text_color(if self.ai_dock_open { rgb(LAGOON).into() } else { p.muted })
                                 .hover(|st| st.bg(p.hover).text_color(p.ink))
                                 .child(icon("sparkles", 15.))
                                 .tooltip(named("AI Assistant"))
@@ -849,7 +899,8 @@ impl Browser {
                     .when(!live, |d| d.hover(|st| st.bg(p.hover)))
                     .when_some(bar, |d, c| d.child(div().absolute().left(px(3.)).top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_full().bg(c)))
                     .child(if crate::browser::own_page(&t.url) {
-                        div().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon(if t.url == crate::browser::SETTINGS_URL { "settings" } else { "download" }, 15.)).into_any_element()
+                        let ic = if t.url == crate::browser::SETTINGS_URL { "settings" } else if t.url == crate::browser::PASSWORDS_URL { "key" } else { "download" };
+                        div().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon(ic, 15.)).into_any_element()
                     } else {
                         mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live)
                     })
@@ -1059,6 +1110,63 @@ impl Browser {
                             .tooltip(named("Settings"))
                             .on_click(cx.listener(|b, _, w, cx| b.open_panel("settings", w, cx))),
                     )
+                    .child({
+                        let dl_active = crate::fetch::active_count(self);
+                        div()
+                            .id("dl-door")
+                            .relative()
+                            .child(probe("dl-door"))
+                            .size(px(28.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(if dl_active > 0 { rgb(LAGOON).into() } else { p.muted })
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .child(icon("download", 15.))
+                            .when(dl_active > 0, |d| {
+                                d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(rgb(LAGOON)))
+                            })
+                            .tooltip(named("Downloads"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("downloads", w, cx)))
+                    })
+                    .child(
+                        div()
+                            .id("pw-door")
+                            .relative()
+                            .child(probe("pw-door"))
+                            .size(px(28.))
+                            .rounded(px(7.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .child(icon("key", 15.))
+                            .tooltip(named("Passwords"))
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("passwords", w, cx))),
+                    )
+                    .when(self.settings.ai_enabled, |d| {
+                        d.child(
+                            div()
+                                .id("ai-door")
+                                .relative()
+                                .child(probe("ai-door"))
+                                .size(px(28.))
+                                .rounded(px(7.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(if self.ai_dock_open { rgb(LAGOON).into() } else { p.muted })
+                                .hover(|st| st.bg(p.hover).text_color(p.ink))
+                                .child(icon("sparkles", 15.))
+                                .tooltip(named("AI Assistant"))
+                                .on_click(cx.listener(|b, _, w, cx| b.open_panel("ai", w, cx))),
+                        )
+                    })
                     .children(self.ext_buttons(p, cx))
                     .child(
                         div()
@@ -1128,7 +1236,8 @@ impl Browser {
             })
             .when_some(bar, |d, c| d.child(div().absolute().left(px(6.)).top(px(7.)).bottom(px(7.)).w(px(3.)).rounded_full().bg(c)))
             .child(if crate::browser::own_page(&t.url) {
-                div().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon(if t.url == crate::browser::SETTINGS_URL { "settings" } else { "download" }, 15.)).into_any_element()
+                let ic = if t.url == crate::browser::SETTINGS_URL { "settings" } else if t.url == crate::browser::PASSWORDS_URL { "key" } else { "download" };
+                div().size(px(16.)).flex().items_center().justify_center().text_color(p.muted).child(icon(ic, 15.)).into_any_element()
             } else {
                 mark(t.icon.clone(), &address::letter(&t.title, &t.url), 16., p, live)
             })
@@ -1620,6 +1729,9 @@ impl Browser {
         if self.tab(id).map_or(false, |t| t.url == crate::browser::DOWNLOADS_URL) {
             return self.downloads_page(p, cx);
         }
+        if self.tab(id).map_or(false, |t| t.url == crate::browser::PASSWORDS_URL) {
+            return self.passwords_page(p, cx);
+        }
         let floating = self.floating.as_ref().map(|f| f.0) == Some(id);
         match self.view(id) {
             Some(v) if !floating => {
@@ -2096,6 +2208,23 @@ impl Browser {
                         .px(px(10.))
                         .py(px(4.))
                         .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(tr(&title).to_string()))
+                        .when(which == "ai", |d| {
+                            d.child(
+                                div()
+                                    .id("ai-dock-btn")
+                                    .size(px(24.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(p.muted)
+                                    .hover(|st| st.bg(p.hover).text_color(p.ink))
+                                    .tooltip(named("Dock to side"))
+                                    .child(icon("sidebar-right", 14.))
+                                    .on_click(cx.listener(|b, _, w, cx| b.toggle_ai_dock_mode(w, cx))),
+                            )
+                        })
                         .child(glyph("panel-x", "close", p, cx, |b, _, cx| b.close_panel(cx))),
                 )
                 .when(searchable, |d| {
@@ -2205,11 +2334,18 @@ impl Browser {
             "passwords" => {
                 let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
                 let bw = antarjala_core::bitwarden::status();
-                let mut bar = div().flex().items_center().gap(px(6.)).mb(px(6.));
+                let unlocked = if is_bw { bw.unlocked } else { crate::vault::ensure_self_vault_open() };
+                let health = if is_bw { bw.health } else { antarjala_core::vault::health_report() };
+                let breached = self.vault_hibp_results.values().filter(|&&c| c > 0).count();
+                let mut bar = div().flex().flex_wrap().items_center().gap(px(6.)).mb(px(4.));
                 bar = bar.child(icon_button("pw-gen", "key", "Generate", p, cx, |b, _, cx| {
                     let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
                     crate::vault::copy_secret(b, pw, cx);
                 }));
+                if unlocked {
+                    let label = if self.vault_hibp_busy { "Checking…" } else { "Check breaches (HIBP)" };
+                    bar = bar.child(icon_button("pw-hibp", "shield-alert", label, p, cx, |b, _, cx| b.check_vault_breaches(cx)));
+                }
                 if is_bw && bw.connected {
                     bar = bar.child(icon_button("pw-sync", "reload", "Sync", p, cx, |b, _, cx| crate::vault::bw_sync(b, cx)));
                 }
@@ -2227,7 +2363,47 @@ impl Browser {
                 } else {
                     fill("Saved on this device. {app} saves a sign-in once the page moves on, with Undo.", &[])
                 };
-                Some(div().p(px(6.)).flex().flex_col().gap(px(4.)).child(bar).child(div().text_size(px(12.)).text_color(p.muted).child(desc)).into_any_element())
+                let mut box_col = div().p(px(8.)).border_t_1().border_color(p.hairline).flex().flex_col().gap(px(5.)).child(bar);
+                if unlocked {
+                    let mut hrow = div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(12.)).text_color(p.muted);
+                    hrow = hrow
+                        .child(fill("{n} logins", &[("n", &health.total.to_string())]))
+                        .child(fill("{n} weak", &[("n", &health.weak.to_string())]))
+                        .child(fill("{n} reused", &[("n", &health.reused.to_string())]));
+                    if self.vault_hibp_checked {
+                        if breached > 0 {
+                            hrow = hrow.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_color(p.danger)
+                                    .child(icon("shield-alert", 13.))
+                                    .child(fill("{n} breached", &[("n", &breached.to_string())])),
+                            );
+                        } else {
+                            hrow = hrow.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_color(rgb(LAGOON))
+                                    .child(icon("shield-check", 13.))
+                                    .child(tr("No breaches found")),
+                            );
+                        }
+                    }
+                    box_col = box_col.child(hrow);
+                }
+                if !self.vault_hibp_error.is_empty() {
+                    box_col = box_col.child(div().text_size(px(12.)).text_color(p.danger).child(self.vault_hibp_error.clone()));
+                }
+                box_col = box_col.child(div().text_size(px(11.5)).text_color(p.muted).child(if unlocked {
+                    format!("{desc}  {}", tr("Have I Been Pwned checks only the first 5 characters of a SHA-1 hash."))
+                } else {
+                    desc
+                }));
+                Some(box_col.into_any_element())
             }
             _ => None,
         }
@@ -2235,6 +2411,31 @@ impl Browser {
 
     fn ai_panel_rows(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows: Vec<AnyElement> = vec![];
+        if !self.settings.ai_enabled {
+            rows.push(
+                div()
+                    .px(px(14.))
+                    .py(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.muted)
+                            .child(tr("Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.")),
+                    )
+                    .child(
+                        div().flex().child(button("ai-open-settings", "Open AI settings", p, cx, |b, w, cx| {
+                            b.settings_section = "ai".into();
+                            b.open_panel("settings", w, cx);
+                        })),
+                    )
+                    .into_any_element(),
+            );
+            return rows;
+        }
+        let has_output = !self.ai_history.is_empty() || !self.ai_answer.is_empty();
         rows.push(
             div()
                 .px(px(10.))
@@ -2242,10 +2443,40 @@ impl Browser {
                 .flex()
                 .flex_wrap()
                 .gap(px(6.))
+                .when(self.ai_busy, |d| d.opacity(0.55))
                 .child(icon_button("ai-sum", "sparkles", "Summarize page", p, cx, |b, _, cx| b.ai_summarize(cx)))
-                .child(icon_button("ai-tidy", "tabs", "Tidy tabs", p, cx, |b, _, cx| b.ai_tidy_tabs(cx)))
+                .child(icon_button("ai-cmp", "compare", "Compare tabs", p, cx, |b, _, cx| b.ai_compare_tabs(cx)))
+                .child(icon_button("ai-tidy", "tidy", "Tidy tabs", p, cx, |b, _, cx| b.ai_tidy_tabs(cx)))
+                .when(has_output, |d| {
+                    d.child(icon_button("ai-clear", "trash", "Clear chat", p, cx, |b, _, cx| b.ai_clear_chat(cx)))
+                })
                 .into_any_element(),
         );
+        let scope_label = if self.ai_all_tabs { "All open tabs" } else { "This tab" };
+        let scope_chip = keyed(div().id("ai-scope"), p)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(9.))
+            .py(px(3.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if self.ai_all_tabs { rgb(LAGOON).into() } else { p.faint })
+            .bg(p.wash)
+            .text_size(px(12.))
+            .text_color(if self.ai_all_tabs { rgb(LAGOON).into() } else { p.muted })
+            .hover(|st| st.bg(p.faint))
+            .relative()
+            .child(probe(format!("button {scope_label}")))
+            .child(div().flex_none().child(icon("globe", 13.)))
+            .child(tr(scope_label).to_string())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|b, _, _, cx| {
+                b.ai_all_tabs = !b.ai_all_tabs;
+                cx.notify();
+            }));
         rows.push(
             div()
                 .px(px(10.))
@@ -2256,6 +2487,7 @@ impl Browser {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .h(px(34.))
                         .px(px(10.))
                         .rounded(px(8.))
@@ -2266,6 +2498,7 @@ impl Browser {
                         .items_center()
                         .child(Input::new(&self.ai_input).appearance(false).small()),
                 )
+                .child(scope_chip)
                 .child(button("ai-ask", "Ask", p, cx, |b, _, cx| b.ai_ask(cx)))
                 .into_any_element(),
         );
@@ -2278,11 +2511,54 @@ impl Browser {
                     .py(px(10.))
                     .border_t_1()
                     .border_color(p.hairline)
-                    .text_size(px(13.))
-                    .text_color(p.danger)
-                    .child(self.ai_error.clone())
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(13.)).text_color(p.danger).child(self.ai_error.clone()))
+                    .child(
+                        div().flex().child(button("ai-err-settings", "Open AI settings", p, cx, |b, w, cx| {
+                            b.settings_section = "ai".into();
+                            b.open_panel("settings", w, cx);
+                        })),
+                    )
                     .into_any_element(),
             );
+        } else if !self.ai_history.is_empty() {
+            let last_assistant = self.ai_history.iter().rev().find(|t| t.role != "user").map(|t| t.content.clone());
+            for turn in &self.ai_history {
+                let is_user = turn.role == "user";
+                rows.push(
+                    div()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .border_t_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .when(is_user, |d| {
+                            d.child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(turn.content.clone()))
+                        })
+                        .when(!is_user, |d| {
+                            d.child(div().text_size(px(13.)).text_color(p.ink).child(turn.content.clone()))
+                        })
+                        .into_any_element(),
+                );
+            }
+            if let Some(copy_text) = last_assistant {
+                rows.push(
+                    div()
+                        .px(px(12.))
+                        .pb(px(10.))
+                        .flex()
+                        .justify_end()
+                        .child(icon_button("ai-copy", "copy", "Copy", p, cx, move |b, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                            b.note("Copied", cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
         } else if !self.ai_answer.is_empty() {
             let answer_copy = self.ai_answer.clone();
             rows.push(
@@ -2302,15 +2578,6 @@ impl Browser {
                             b.note("Copied", cx);
                         })),
                     )
-                    .into_any_element(),
-            );
-        } else if !self.settings.ai_enabled {
-            rows.push(
-                div()
-                    .px(px(12.))
-                    .py(px(10.))
-                    .text_color(p.muted)
-                    .child(tr("Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions."))
                     .into_any_element(),
             );
         } else {
@@ -2359,16 +2626,834 @@ impl Browser {
             .collect()
     }
 
-    /// Downloads, as a tab: what is coming and what came, newest first, with a box to search them.
+    /// Persistent right-side AI chat panel that stays open while you browse and switch sites.
+    fn ai_dock_pane(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let active_tab = self.tab(self.active());
+        let active_host = active_tab
+            .map(|t| address::host(&t.url).trim_start_matches("www.").to_string())
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| tr("New tab").to_string());
+        let context_label = if self.ai_all_tabs { tr("All open tabs").to_string() } else { active_host };
+        let has_output = !self.ai_history.is_empty() || !self.ai_answer.is_empty();
+        let scope_label = if self.ai_all_tabs { "All open tabs" } else { "This tab" };
+        let scope_chip = keyed(div().id("ai-dock-scope"), p)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if self.ai_all_tabs { rgb(LAGOON).into() } else { p.faint })
+            .bg(p.wash)
+            .text_size(px(11.5))
+            .text_color(if self.ai_all_tabs { rgb(LAGOON).into() } else { p.muted })
+            .hover(|st| st.bg(p.faint))
+            .child(div().flex_none().child(icon("globe", 12.)))
+            .child(tr(scope_label).to_string())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|b, _, _, cx| {
+                b.ai_all_tabs = !b.ai_all_tabs;
+                cx.notify();
+            }));
+
+        let mut thread: Vec<AnyElement> = vec![];
+        if !self.settings.ai_enabled {
+            thread.push(
+                div()
+                    .p(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(div().text_size(px(13.)).text_color(p.muted).child(tr("Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.")))
+                    .child(div().flex().child(button("ai-dock-open-set", "Open AI settings", p, cx, |b, w, cx| {
+                        b.settings_section = "ai".into();
+                        b.open_settings(w, cx);
+                    })))
+                    .into_any_element(),
+            );
+        } else if !self.ai_history.is_empty() {
+            let last_assistant = self.ai_history.iter().rev().find(|t| t.role != "user").map(|t| t.content.clone());
+            for turn in &self.ai_history {
+                let is_user = turn.role == "user";
+                thread.push(
+                    div()
+                        .px(px(12.))
+                        .py(px(9.))
+                        .border_b_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .when(is_user && !turn.site.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .text_size(px(11.))
+                                    .text_color(p.muted)
+                                    .child(icon("globe", 11.))
+                                    .child(turn.site.clone()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_size(px(if is_user { 12.5 } else { 13. }))
+                                .when(is_user, |d| d.font_weight(FontWeight::SEMIBOLD).text_color(p.muted))
+                                .when(!is_user, |d| d.text_color(p.ink))
+                                .child(turn.content.clone()),
+                        )
+                        .into_any_element(),
+                );
+            }
+            if let Some(copy_text) = last_assistant {
+                thread.push(
+                    div()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .flex()
+                        .justify_end()
+                        .child(icon_button("ai-dock-copy", "copy", "Copy", p, cx, move |b, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                            b.note("Copied", cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+        } else if !self.ai_answer.is_empty() {
+            let answer_copy = self.ai_answer.clone();
+            thread.push(
+                div()
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(13.)).text_color(p.ink).child(self.ai_answer.clone()))
+                    .child(div().flex().justify_end().child(icon_button("ai-dock-copy", "copy", "Copy", p, cx, move |b, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(answer_copy.clone()));
+                        b.note("Copied", cx);
+                    })))
+                    .into_any_element(),
+            );
+        } else {
+            thread.push(
+                div()
+                    .p(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(div().text_size(px(13.)).text_color(p.muted).child(tr("Browse any site and ask questions here. This panel stays open as you switch tabs.")))
+                    .child(div().text_size(px(12.)).text_color(p.muted).child(fill("Provider: {p} ({m})", &[("p", antarjala_core::ai::display_name(&self.settings.ai_provider)), ("m", &self.settings.ai_model)])))
+                    .into_any_element(),
+            );
+        }
+        if self.ai_busy {
+            thread.push(div().px(px(12.)).py(px(8.)).text_size(px(12.5)).text_color(p.muted).child(tr("Thinking…")).into_any_element());
+        }
+        if !self.ai_error.is_empty() {
+            thread.push(
+                div()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(p.hairline)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(12.5)).text_color(p.danger).child(self.ai_error.clone()))
+                    .child(div().flex().child(button("ai-dock-err-set", "Open AI settings", p, cx, |b, w, cx| {
+                        b.settings_section = "ai".into();
+                        b.open_settings(w, cx);
+                    })))
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .id("ai-dock")
+            .w(px(360.))
+            .flex_none()
+            .h_full()
+            .bg(p.ground)
+            .border_l_1()
+            .border_color(p.hairline)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(12.))
+                    .py(px(9.))
+                    .border_b_1()
+                    .border_color(p.hairline)
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().flex_none().text_color(rgb(LAGOON)).child(icon("sparkles", 15.)))
+                    .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(tr("AI Assistant")))
+                    .child(
+                        div()
+                            .id("ai-undock")
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .tooltip(named("Float panel"))
+                            .child(icon("panel-right-close", 14.))
+                            .on_click(cx.listener(|b, _, w, cx| b.toggle_ai_dock_mode(w, cx))),
+                    )
+                    .child(glyph("ai-dock-x", "close", p, cx, |b, _, cx| {
+                        b.ai_dock_open = false;
+                        cx.notify();
+                    })),
+            )
+            .when(self.settings.ai_enabled, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(px(12.))
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child(div().flex_none().child(icon("globe", 12.)))
+                        .child(div().flex_1().min_w_0().truncate().child(context_label)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(5.))
+                        .when(self.ai_busy, |d| d.opacity(0.55))
+                        .child(icon_button("ai-dock-sum", "sparkles", "Summarize page", p, cx, |b, _, cx| b.ai_summarize(cx)))
+                        .child(icon_button("ai-dock-cmp", "compare", "Compare tabs", p, cx, |b, _, cx| b.ai_compare_tabs(cx)))
+                        .child(icon_button("ai-dock-tidy", "tidy", "Tidy tabs", p, cx, |b, _, cx| b.ai_tidy_tabs(cx)))
+                        .when(has_output, |d| {
+                            d.child(icon_button("ai-dock-clear", "trash", "Clear chat", p, cx, |b, _, cx| b.ai_clear_chat(cx)))
+                        }),
+                )
+            })
+            .child(div().id("ai-dock-thread").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().children(thread))
+            .when(self.settings.ai_enabled, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .p(px(10.))
+                        .border_t_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(div().flex().items_center().justify_between().child(scope_chip))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h(px(34.))
+                                        .px(px(10.))
+                                        .rounded(px(8.))
+                                        .bg(p.hover)
+                                        .border_1()
+                                        .border_color(p.faint)
+                                        .flex()
+                                        .items_center()
+                                        .child(Input::new(&self.ai_input).appearance(false).small()),
+                                )
+                                .child(button("ai-dock-ask", "Ask", p, cx, |b, _, cx| b.ai_ask(cx))),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Full-page Password Manager (`search://passwords`): category/health rail, HIBP breach audit, and inline login editor.
+    fn passwords_page(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
+        let bw = antarjala_core::bitwarden::status();
+        let unlocked = if is_bw { bw.unlocked } else { crate::vault::ensure_self_vault_open() };
+        let q = self.passwords_find.read(cx).value().to_string();
+        let all_items = if !unlocked {
+            vec![]
+        } else if is_bw {
+            antarjala_core::bitwarden::search(&q).unwrap_or_default()
+        } else {
+            antarjala_core::vault::search(&q).unwrap_or_default()
+        };
+        let health = if !unlocked {
+            antarjala_core::vault::HealthReport::default()
+        } else if is_bw {
+            bw.health.clone()
+        } else {
+            antarjala_core::vault::health_report()
+        };
+        let breached_n = self.vault_hibp_results.values().filter(|&&c| c > 0).count();
+        let fav_n = all_items.iter().filter(|i| i.favorite).count();
+        let totp_n = all_items.iter().filter(|i| i.has_totp).count();
+        let weak_n = all_items.iter().filter(|i| i.is_weak).count();
+        let reused_n = all_items.iter().filter(|i| i.is_reused).count();
+        let flt = self.passwords_filter.as_str();
+        let filtered: Vec<_> = all_items
+            .iter()
+            .filter(|item| match flt {
+                "favorites" => item.favorite,
+                "totp" => item.has_totp,
+                "weak" => item.is_weak,
+                "reused" => item.is_reused,
+                "breached" => self.vault_hibp_results.get(&item.id).copied().unwrap_or(0) > 0,
+                _ => true,
+            })
+            .collect();
+
+        let nav_items = [
+            ("all", "All logins", "key", all_items.len()),
+            ("favorites", "Favorites", "bookmark", fav_n),
+            ("totp", "With 2FA", "shield", totp_n),
+            ("weak", "Weak", "alert", weak_n),
+            ("reused", "Reused", "copy", reused_n),
+            ("breached", "Breached", "shield-alert", breached_n),
+        ];
+        let active_title = nav_items.iter().find(|(id, _, _, _)| *id == flt).map(|(_, l, _, _)| *l).unwrap_or("All logins");
+
+        let rail = div()
+            .w(px(220.))
+            .flex_none()
+            .h_full()
+            .border_r_1()
+            .border_color(p.hairline)
+            .px(px(12.))
+            .py(px(18.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(div().px(px(6.)).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(tr("Passwords")))
+            .child(
+                div()
+                    .h(px(32.))
+                    .px(px(8.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.faint)
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_color(p.muted)
+                    .child(icon("search", 13.))
+                    .child(div().flex_1().text_color(p.ink).child(Input::new(&self.passwords_find).appearance(false).small())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(nav_items.into_iter().map(|(id, label, ic, count)| {
+                        let on = flt == id;
+                        let fid = id.to_string();
+                        let danger_dot = id == "breached" && count > 0;
+                        div()
+                            .id(SharedString::from(format!("pw-nav-{id}")))
+                            .px(px(9.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .bg(if on { p.wash } else { transparent_black() })
+                            .text_color(if danger_dot { p.danger } else if on { p.ink } else { p.muted })
+                            .hover(|st| st.bg(p.hover).text_color(p.ink))
+                            .child(icon(ic, 14.))
+                            .child(div().flex_1().text_size(px(13.)).font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL }).child(tr(label)))
+                            .when(unlocked, |d| {
+                                d.child(div().text_size(px(11.5)).text_color(if danger_dot { p.danger } else { p.muted }).child(count.to_string()))
+                            })
+                            .on_click(cx.listener(move |b, _, _, cx| {
+                                b.passwords_filter = fid.clone();
+                                cx.notify();
+                            }))
+                    })),
+            )
+            .child(
+                div()
+                    .pt(px(8.))
+                    .border_t_1()
+                    .border_color(p.hairline)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(div().px(px(6.)).text_size(px(11.5)).text_color(p.muted).child(if is_bw {
+                        if bw.connected { bw.email.clone() } else { "Bitwarden / Vaultwarden".to_string() }
+                    } else {
+                        tr("This browser").to_string()
+                    }))
+                    .child(icon_button("pw-page-set", "settings", "Vault settings", p, cx, |b, w, cx| {
+                        b.settings_section = "passwords".into();
+                        b.open_settings(w, cx);
+                    })),
+            );
+
+        let field_box = |inp: &Entity<gpui_kit::component::input::InputState>| {
+            div()
+                .flex_1()
+                .h(px(34.))
+                .px(px(10.))
+                .rounded(px(8.))
+                .bg(p.hover)
+                .border_1()
+                .border_color(p.faint)
+                .flex()
+                .items_center()
+                .child(Input::new(inp).appearance(false).small())
+        };
+
+        let mut content = div()
+            .w_full()
+            .max_w(px(860.))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(tr(active_title)))
+                    .when(unlocked, |d| {
+                        d.child(div().px(px(7.)).py(px(2.)).rounded(px(6.)).bg(p.wash).text_size(px(11.5)).text_color(p.muted).child(filtered.len().to_string()))
+                    })
+                    .child(div().flex_1())
+                    .when(unlocked, |d| {
+                        d.child(icon_button("pw-add", "plus", "Add login", p, cx, |b, w, cx| b.pw_start_add(w, cx)))
+                            .child(icon_button("pw-gen", "key", "Generate", p, cx, |b, _, cx| {
+                                let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
+                                crate::vault::copy_secret(b, pw, cx);
+                            }))
+                            .child(icon_button(
+                                "pw-hibp",
+                                "shield-alert",
+                                if self.vault_hibp_busy { "Checking…" } else { "Check breaches (HIBP)" },
+                                p,
+                                cx,
+                                |b, _, cx| b.check_vault_breaches(cx),
+                            ))
+                            .when(is_bw && bw.connected, |d| {
+                                d.child(icon_button("pw-sync", "reload", "Sync", p, cx, |b, _, cx| crate::vault::bw_sync(b, cx)))
+                            })
+                            .child(icon_button("pw-lock", "lock", "Lock", p, cx, |b, _, cx| crate::vault::lock_all(b, cx)))
+                    }),
+            );
+
+        if !unlocked {
+            content = content.child(
+                div()
+                    .py(px(56.))
+                    .border_1()
+                    .border_color(p.hairline)
+                    .rounded(px(12.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_center()
+                    .child(div().text_color(p.muted).child(icon("lock", 28.)))
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(tr("Vault is locked")))
+                    .child(div().text_size(px(13.)).text_color(p.muted).child(tr("Unlock your vault to view, add, or audit saved logins.")))
+                    .child(icon_button("pw-unlock-set", "settings", "Open password settings", p, cx, |b, w, cx| {
+                        b.settings_section = "passwords".into();
+                        b.open_settings(w, cx);
+                    })),
+            );
+        } else {
+            let mut hstrip = div()
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(p.hairline)
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(14.))
+                .text_size(px(12.5))
+                .text_color(p.muted)
+                .child(fill("{n} logins", &[("n", &health.total.to_string())]))
+                .child(fill("{n} weak", &[("n", &health.weak.to_string())]))
+                .child(fill("{n} reused", &[("n", &health.reused.to_string())]));
+            if self.vault_hibp_checked {
+                if breached_n > 0 {
+                    hstrip = hstrip.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_color(p.danger)
+                            .child(icon("shield-alert", 13.))
+                            .child(fill("{n} breached", &[("n", &breached_n.to_string())])),
+                    );
+                } else {
+                    hstrip = hstrip.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_color(rgb(LAGOON))
+                            .child(icon("shield-check", 13.))
+                            .child(tr("No breaches found")),
+                    );
+                }
+            }
+            hstrip = hstrip.child(div().flex_1()).child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(p.muted)
+                    .child(tr("Have I Been Pwned checks only the first 5 characters of a SHA-1 hash.")),
+            );
+            content = content.child(hstrip);
+
+            if !self.vault_hibp_error.is_empty() {
+                content = content.child(div().text_size(px(12.5)).text_color(p.danger).child(self.vault_hibp_error.clone()));
+            }
+
+            if self.pw_form_open {
+                let form_title = if self.pw_edit_id.is_empty() { "Add login" } else { "Edit login" };
+                content = content.child(
+                    div()
+                        .p(px(14.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(p.hairline)
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(tr(form_title)))
+                        .child(div().flex().gap(px(8.)).child(field_box(&self.pw_name)).child(field_box(&self.pw_url)))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(field_box(&self.pw_user))
+                                .child(field_box(&self.pw_pass))
+                                .child(icon_button("pw-form-gen", "key", "Generate", p, cx, |b, w, cx| {
+                                    let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
+                                    b.pw_pass.update(cx, |s, cx| s.set_value(pw, w, cx));
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().flex().gap(px(8.)).child(field_box(&self.pw_totp)).child(field_box(&self.pw_notes)))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .justify_end()
+                                .child(button("pw-form-cancel", "Cancel", p, cx, |b, _, cx| {
+                                    b.pw_form_open = false;
+                                    b.pw_edit_id.clear();
+                                    cx.notify();
+                                }))
+                                .child(icon_button("pw-form-save", "check", "Save", p, cx, |b, w, cx| b.pw_save_form(w, cx))),
+                        ),
+                );
+            }
+
+            if filtered.is_empty() {
+                content = content.child(
+                    div()
+                        .py(px(48.))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(10.))
+                        .text_center()
+                        .child(div().text_color(p.muted).child(icon("key", 28.)))
+                        .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(if all_items.is_empty() {
+                            tr("No saved logins yet")
+                        } else {
+                            tr("No logins match this filter.")
+                        }))
+                        .when(all_items.is_empty(), |d| {
+                            d.child(div().text_size(px(12.5)).text_color(p.muted).child(tr("Save logins as you sign in, import in Settings, or add one here.")))
+                                .child(icon_button("pw-empty-add", "plus", "Add login", p, cx, |b, w, cx| b.pw_start_add(w, cx)))
+                        }),
+                );
+            } else {
+                let mut list = div().flex().flex_col().border_t_1().border_color(p.hairline);
+                for (i, item) in filtered.into_iter().enumerate() {
+                    let id_totp = item.id.clone();
+                    let id_eye = item.id.clone();
+                    let id_copy = item.id.clone();
+                    let id_edit = item.id.clone();
+                    let id_del = item.id.clone();
+                    let h_del = item.host.clone();
+                    let u_del = item.user.clone();
+                    let user_copy = item.user.clone();
+                    let revealed = self.vault_reveal.contains(&item.id);
+                    let breach_cnt = self.vault_hibp_results.get(&item.id).copied();
+                    let secret = if revealed {
+                        if is_bw {
+                            antarjala_core::bitwarden::get_secret(&item.id, None, false).ok()
+                        } else {
+                            antarjala_core::vault::get_secret(&item.id, None, false).ok()
+                        }
+                    } else {
+                        None
+                    };
+                    let title = if !item.name.is_empty() { item.name.clone() } else { item.host.clone() };
+                    let sub = [item.host.trim_start_matches("www.").to_string(), item.user.clone()]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+
+                    let mut badges = div().flex().flex_wrap().items_center().gap(px(5.));
+                    if item.has_totp {
+                        badges = badges.child(div().px(px(6.)).py(px(1.)).rounded(px(5.)).bg(p.wash).text_size(px(10.5)).text_color(p.muted).child("2FA"));
+                    }
+                    if item.is_weak {
+                        badges = badges.child(div().px(px(6.)).py(px(1.)).rounded(px(5.)).bg(p.wash).text_size(px(10.5)).text_color(rgb(0x9a5b00)).child(tr("Weak")));
+                    }
+                    if item.is_reused {
+                        badges = badges.child(div().px(px(6.)).py(px(1.)).rounded(px(5.)).bg(p.wash).text_size(px(10.5)).text_color(rgb(0x9a5b00)).child(tr("Reused")));
+                    }
+                    if let Some(cnt) = breach_cnt {
+                        if cnt > 0 {
+                            badges = badges.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.))
+                                    .px(px(6.))
+                                    .py(px(1.))
+                                    .rounded(px(5.))
+                                    .bg(p.wash)
+                                    .text_size(px(10.5))
+                                    .text_color(p.danger)
+                                    .child(icon("shield-alert", 11.))
+                                    .child(fill("Breached ({n})", &[("n", &cnt.to_string())])),
+                            );
+                        } else if self.vault_hibp_checked {
+                            badges = badges.child(div().text_color(rgb(LAGOON)).child(icon("shield-check", 13.)));
+                        }
+                    }
+
+                    let mut row_btns = div().flex().flex_wrap().items_center().gap(px(5.));
+                    if item.has_totp {
+                        row_btns = row_btns.child(icon_button(("pw-totp", i), "shield", "Copy TOTP", p, cx, move |b, _, cx| {
+                            let sec = if is_bw {
+                                antarjala_core::bitwarden::get_secret(&id_totp, None, false)
+                            } else {
+                                antarjala_core::vault::get_secret(&id_totp, None, false)
+                            };
+                            if let Ok(sec) = sec {
+                                if let Some(code) = sec.totp_code {
+                                    crate::vault::copy_secret(b, code, cx);
+                                }
+                            }
+                        }));
+                    }
+                    row_btns = row_btns.child(icon_button(("pw-eye", i), if revealed { "eye-off" } else { "eye" }, if revealed { "Hide" } else { "Reveal" }, p, cx, move |b, _, cx| {
+                        if !b.vault_reveal.remove(&id_eye) {
+                            b.vault_reveal.insert(id_eye.clone());
+                        }
+                        cx.notify();
+                    }));
+                    if !user_copy.is_empty() {
+                        row_btns = row_btns.child(icon_button(("pw-user", i), "copy", "Copy username", p, cx, move |b, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(user_copy.clone()));
+                            b.note("Copied", cx);
+                        }));
+                    }
+                    row_btns = row_btns.child(icon_button(("pw-pass", i), "key", "Copy Password", p, cx, move |b, _, cx| {
+                        let sec = if is_bw {
+                            antarjala_core::bitwarden::get_secret(&id_copy, None, false)
+                        } else {
+                            antarjala_core::vault::get_secret(&id_copy, None, false)
+                        };
+                        if let Ok(sec) = sec {
+                            crate::vault::copy_secret(b, sec.pass.to_string(), cx);
+                        }
+                    }));
+                    if !is_bw {
+                        row_btns = row_btns.child(icon_button(("pw-edit", i), "pen", "Edit", p, cx, move |b, w, cx| {
+                            b.pw_start_edit(&id_edit, w, cx);
+                        }));
+                    }
+                    row_btns = row_btns.child(icon_button(("pw-del", i), "trash", "Delete", p, cx, move |_b, _, cx| {
+                        if is_bw {
+                            let del_id = id_del.clone();
+                            let task = cx.background_executor().spawn(async move { antarjala_core::bitwarden::delete_cipher(&del_id) });
+                            cx.spawn(async move |this, cx| {
+                                let res = task.await;
+                                let _ = this.update(cx, |b, cx| match res {
+                                    Ok(()) => {
+                                        b.note("Deleted from Bitwarden", cx);
+                                        cx.notify();
+                                    }
+                                    Err(err) => b.note(&format!("Bitwarden: {err}"), cx),
+                                });
+                            })
+                            .detach();
+                        } else {
+                            let _ = antarjala_core::vault::delete_entry(&id_del);
+                            crate::vault::forget(&h_del, &u_del);
+                            cx.notify();
+                        }
+                    }));
+
+                    list = list.child(
+                        div()
+                            .px(px(8.))
+                            .py(px(11.))
+                            .border_b_1()
+                            .border_color(p.hairline)
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(div().flex_none().text_color(p.muted).child(icon("key", 15.)))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(180.))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.))
+                                            .child(div().flex().flex_wrap().items_center().gap(px(8.)).child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).child(title)).child(badges))
+                                            .when(!sub.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(p.muted).truncate().child(sub))),
+                                    )
+                                    .child(row_btns),
+                            )
+                            .when_some(secret, |d, sec| {
+                                d.child(
+                                    div()
+                                        .pl(px(25.))
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap(px(16.))
+                                        .text_size(px(12.5))
+                                        .text_color(p.ink)
+                                        .child(format!("{}: {}", tr("Password"), sec.pass.as_str()))
+                                        .when_some(sec.totp_code, |d, code| d.child(format!("2FA: {code}")))
+                                        .when(!item.url.is_empty(), |d| d.child(div().text_color(p.muted).child(item.url.clone()))),
+                                )
+                            }),
+                    );
+                }
+                content = content.child(list);
+            }
+        }
+
+        div()
+            .id("passwords-page")
+            .size_full()
+            .bg(p.ground)
+            .when(self.carded(), |d| d.rounded(px(9.)))
+            .text_color(p.ink)
+            .flex()
+            .flex_row()
+            .child(rail)
+            .child(
+                div()
+                    .id("passwords-body")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .px(px(36.))
+                    .py(px(26.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(content),
+            )
+            .into_any_element()
+    }
+
+    /// Downloads, as a tab: what is coming and what came, newest first, with search, filters, and folder actions.
     fn downloads_page(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let q = self.downloads_find.read(cx).value().to_string();
+        let active_n = crate::fetch::active_count(self);
+        let has_done = self.downloads.iter().any(|d| d.done);
         let rows = self.download_rows(&q, p, cx);
-        let none = if !rows.is_empty() {
-            None
-        } else if q.trim().is_empty() {
-            Some(tr("No downloads yet").to_string())
+        let dl_dir = store::downloads();
+        let status_label = if active_n > 0 {
+            fill("{n} active", &[("n", &active_n.to_string())])
         } else {
-            Some(fill("Nothing matches “{words}”", &[("words", q.trim())]))
+            fill("{n} files", &[("n", &self.downloads.len().to_string())])
+        };
+        let filters = [("all", "All"), ("active", "Active"), ("paused", "Paused"), ("done", "Completed")];
+        let chips = div().flex().flex_wrap().gap(px(6.)).children(filters.into_iter().map(|(id, label)| {
+            let on = self.downloads_filter == id;
+            let fid = id.to_string();
+            keyed(div().id(SharedString::from(format!("dl-flt-{id}"))), p)
+                .px(px(10.))
+                .py(px(3.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .text_size(px(12.))
+                .bg(if on { p.ink } else { p.wash })
+                .text_color(if on { p.ground } else { p.ink })
+                .hover(|st| if on { st } else { st.bg(p.faint) })
+                .child(tr(label).to_string())
+                .on_click(cx.listener(move |b, _, _, cx| {
+                    b.downloads_filter = fid.clone();
+                    cx.notify();
+                }))
+        }));
+        let empty = if !rows.is_empty() {
+            None
+        } else if self.downloads.is_empty() {
+            let dir_open = dl_dir.clone();
+            Some(
+                div()
+                    .py(px(48.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_center()
+                    .child(div().text_color(p.muted).child(icon("download", 28.)))
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(p.ink).child(tr("No downloads yet")))
+                    .child(div().text_size(px(12.5)).text_color(p.muted).child(tr("Files you download appear here with pause, resume, and folder controls.")))
+                    .child(icon_button("dl-empty-dir", "folder", "Open folder", p, cx, move |_, _, cx| {
+                        cx.open_url(&format!("file://{}", dir_open.display()));
+                    }))
+                    .into_any_element(),
+            )
+        } else {
+            let msg = if q.trim().is_empty() {
+                tr("No downloads match this filter.").to_string()
+            } else {
+                fill("Nothing matches “{words}”", &[("words", q.trim())])
+            };
+            Some(div().py(px(40.)).text_center().text_size(px(13.)).text_color(p.muted).child(msg).into_any_element())
         };
         div()
             .id("downloads-page")
@@ -2392,12 +3477,21 @@ impl Browser {
                     .flex_col()
                     .gap(px(14.))
                     .child(
-                        div().flex().items_center().justify_between().w_full()
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().text_color(p.muted).child(icon("download", 18.)))
                             .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(tr("Downloads")))
-                            .when(self.downloads.iter().any(|d| d.done), |row| {
-                                row.child(button("clear-finished-downloads", "Clear finished", p, cx, |b, _, _| {
-                                    store::clear_finished_downloads(&mut b.downloads);
-                                    b.save_now();
+                            .child(div().px(px(7.)).py(px(2.)).rounded(px(6.)).bg(p.wash).text_size(px(11.5)).text_color(p.muted).child(status_label))
+                            .child(div().flex_1())
+                            .child(icon_button("dl-open-dir", "folder", "Open folder", p, cx, move |_, _, cx| {
+                                cx.open_url(&format!("file://{}", dl_dir.display()));
+                            }))
+                            .when(has_done, |d| {
+                                d.child(icon_button("dl-clear-done", "trash", "Clear completed", p, cx, |b, _, cx| {
+                                    crate::fetch::clear_completed(b, cx);
                                 }))
                             }),
                     )
@@ -2415,7 +3509,8 @@ impl Browser {
                             .child(icon("search", 13.))
                             .child(div().flex_1().text_color(p.ink).child(Input::new(&self.downloads_find).appearance(false).small())),
                     )
-                    .children(none.map(|said| div().py(px(40.)).text_center().text_size(px(13.)).text_color(p.muted).child(said)))
+                    .child(chips)
+                    .children(empty)
                     .child(div().flex().flex_col().gap(px(4.)).children(rows)),
             )
             .into_any_element()
@@ -2449,7 +3544,21 @@ impl Browser {
                     .into_any_element()
             })
             .collect();
-        rows.extend(self.downloads.iter().rev().filter(|d| matches(q, &d.path)).enumerate().map(|(i, d)| {
+        let flt = self.downloads_filter.as_str();
+        rows.extend(self.downloads.iter().rev().filter(|d| {
+            if !matches(q, &d.path) {
+                return false;
+            }
+            let seen = fetch::seen(self, &d.path);
+            let is_going = seen.as_ref().map_or(false, |s| s.state == State::Going);
+            let is_paused = seen.as_ref().map_or(false, |s| s.state != State::Going) || (!d.done && fetch::can_resume(std::path::Path::new(&d.path)));
+            match flt {
+                "active" => is_going,
+                "paused" => is_paused,
+                "done" => d.done,
+                _ => true,
+            }
+        }).enumerate().map(|(i, d)| {
             let mut name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if name.trim().is_empty() {
                 let url_tail = d.url.split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("").trim();
@@ -2495,6 +3604,8 @@ impl Browser {
                 }
                 None if d.done => {
                     lead = "check";
+                    let open_file = file.clone();
+                    buttons.push(icon_button(("open-d", i), "external-link", "Open", p, cx, move |_, _, cx| cx.open_url(&format!("file://{open_file}"))).into_any_element());
                     buttons.push(icon_button(("show-d", i), "folder", "Show in Folder", p, cx, move |_, _, cx| cx.open_url(&format!("file://{dir}"))).into_any_element());
                     [tr("Done").to_string(), if d.size > 0 { fetch::size(d.size) } else { String::new() }, host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                 }
@@ -2510,6 +3621,13 @@ impl Browser {
                     [tr("Stopped").to_string(), host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                 }
             };
+            if !d.url.is_empty() {
+                let link = d.url.clone();
+                buttons.push(icon_button(("copy-d", i), "copy", "Copy link", p, cx, move |b, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                    b.note("Copied", cx);
+                }).into_any_element());
+            }
             if seen.as_ref().map_or(true, |s| s.state != State::Going) {
                 let gone = d.path.clone();
                 buttons.push(icon_button(("remove-d", i), "trash", "Remove from list", p, cx, move |b, _, cx| fetch::remove(b, &gone, cx)).into_any_element());
@@ -2553,6 +3671,28 @@ impl Browser {
                     let (id1, id2, id3, id4) = (item.id.clone(), item.id.clone(), item.id.clone(), item.id.clone());
                     let revealed = self.vault_reveal.contains(&item.id);
                     let mut btns: Vec<AnyElement> = vec![];
+                    if let Some(&cnt) = self.vault_hibp_results.get(&item.id) {
+                        if cnt > 0 {
+                            btns.push(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .px(px(7.))
+                                    .py(px(2.))
+                                    .rounded(px(6.))
+                                    .bg(p.wash)
+                                    .text_size(px(11.))
+                                    .text_color(p.danger)
+                                    .child(icon("shield-alert", 12.))
+                                    .child(fill("Breached ({n})", &[("n", &cnt.to_string())]))
+                                    .into_any_element(),
+                            );
+                        } else if self.vault_hibp_checked {
+                            btns.push(div().flex_none().text_color(rgb(LAGOON)).child(icon("shield-check", 14.)).into_any_element());
+                        }
+                    }
                     if item.has_totp {
                         btns.push(
                             icon_button(("totp-p", i), "shield", "Copy TOTP", p, cx, move |b, _, cx| {
@@ -2637,6 +3777,28 @@ impl Browser {
                     let (h2, u2) = (item.host.clone(), item.user.clone());
                     let revealed = self.vault_reveal.contains(&item.id);
                     let mut btns: Vec<AnyElement> = vec![];
+                    if let Some(&cnt) = self.vault_hibp_results.get(&item.id) {
+                        if cnt > 0 {
+                            btns.push(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .px(px(7.))
+                                    .py(px(2.))
+                                    .rounded(px(6.))
+                                    .bg(p.wash)
+                                    .text_size(px(11.))
+                                    .text_color(p.danger)
+                                    .child(icon("shield-alert", 12.))
+                                    .child(fill("Breached ({n})", &[("n", &cnt.to_string())]))
+                                    .into_any_element(),
+                            );
+                        } else if self.vault_hibp_checked {
+                            btns.push(div().flex_none().text_color(rgb(LAGOON)).child(icon("shield-check", 14.)).into_any_element());
+                        }
+                    }
                     if item.has_totp {
                         btns.push(
                             icon_button(("totp-p", i), "shield", "Copy TOTP", p, cx, move |b, _, cx| {
@@ -3432,7 +4594,7 @@ impl Browser {
                 match s.sync_mode.as_str() {
                     "gdrive" | "onedrive" | "dropbox" => tr("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.").to_string(),
                     "icloud" => tr("Uses your local iCloud+ Drive folder (leave path blank to auto-detect on Mac/Windows).").to_string(),
-                    "sftp" => tr("Syncs over SSH/SFTP using OpenSSH and your SSH key or password (never stored in settings.json).").to_string(),
+                    "sftp" => tr("Syncs over SSH/SFTP using your SSH key or password. Credentials stay private on this device.").to_string(),
                     "ftp" => tr("Connects directly over explicit FTPS (TLS) or FTP on trusted LANs.").to_string(),
                     "smb" => tr("Auto-detects mounted SMB shares or connects with smbclient / Windows UNC.").to_string(),
                     "nfs" => tr("Auto-detects mounted NFS exports or uses the local mount path you enter.").to_string(),
@@ -3443,6 +4605,17 @@ impl Browser {
             if s.sync_mode == "ftp" {
                 add("sync", "Encrypted sync", "Require FTPS (TLS)", "Encrypt FTP control and data connections with TLS", false, toggle("set-sync-ftps", s.sync_ftp_tls, p, cx, |b, _, _| b.settings.sync_ftp_tls = !b.settings.sync_ftp_tls));
             }
+            let sync_ints = [("0", "Manual"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "60 min")].map(|(a, b)| (a.to_string(), b.to_string()));
+            add(
+                "sync",
+                "Encrypted sync",
+                "Auto-sync interval",
+                "Automatically sync encrypted snapshots in the background",
+                false,
+                choices("sync-interval", &sync_ints, &s.sync_interval_minutes.to_string(), p, cx, |b, v| {
+                    b.settings.sync_interval_minutes = v.parse().unwrap_or(15);
+                }),
+            );
             add("sync", "Encrypted sync", "Include encrypted vault", "Sync vault.enc alongside bookmarks. It stays encrypted with your master password", false, toggle("set-sync-vault", s.sync_include_vault, p, cx, |b, _, _| b.settings.sync_include_vault = !b.settings.sync_include_vault));
             if !self.other_devices.is_empty() {
                 let mut dev_box = div().flex().flex_col().gap(px(6.));
@@ -3491,30 +4664,38 @@ impl Browser {
             if let Some(i) = input("ai_model") {
                 ai_form = ai_form.child(box_row(i));
             }
-            if s.ai_provider != "ollama" {
-                if let Some(i) = input("ai_api_key") {
-                    ai_form = ai_form.child(box_row(i));
-                }
+            if let Some(i) = input("ai_api_key") {
+                ai_form = ai_form.child(box_row(i));
             }
+            let has_ai_key = antarjala_core::ai::has_key(&s.ai_provider);
             let ai_acts = div()
                 .flex()
+                .flex_wrap()
+                .items_center()
                 .gap(px(6.))
-                .when(s.ai_provider != "ollama", |d| {
-                    d.child(icon_button("ai-save-key", "key", "Save key", p, cx, |b, w, cx| {
-                        let key = b.settings_inputs.iter().find(|(k, _)| k == "ai_api_key").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
-                        let prov = b.settings.ai_provider.clone();
-                        b.sync_input("ai_api_key", "", w, cx);
-                        match antarjala_core::ai::set_key(&prov, &key) {
-                            Ok(()) => b.note("API key saved privately", cx),
-                            Err(e) => b.note(&e, cx),
+                .child(icon_button("ai-save-key", "key", "Save key", p, cx, |b, w, cx| {
+                    let key = b.settings_inputs.iter().find(|(k, _)| k == "ai_api_key").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+                    let prov = b.settings.ai_provider.clone();
+                    b.sync_input("ai_api_key", "", w, cx);
+                    match antarjala_core::ai::set_key(&prov, &key) {
+                        Ok(()) => {
+                            if key.trim().is_empty() {
+                                b.note("API key cleared", cx);
+                            } else {
+                                b.note("API key saved privately", cx);
+                            }
                         }
-                    }))
+                        Err(e) => b.note(&e, cx),
+                    }
+                }))
+                .when(has_ai_key, |d| {
+                    d.child(div().px(px(7.)).py(px(2.)).rounded(px(6.)).bg(p.wash).text_size(px(11.5)).text_color(rgb(LAGOON)).child(tr("Key saved")))
                 })
                 .child(icon_button("ai-open", "sparkles", "Open AI Assistant", p, cx, |b, w, cx| b.open_panel("ai", w, cx)));
             ai_form = ai_form.child(ai_acts);
             add("ai", "AI Assistant", "Connection", "Your API key is kept on this device where only you can read it. It's never synced.", true, ai_form.into_any_element());
         }
-        add("ai", "Agent / MCP", "Enable MCP server", "Lets Claude Code, Cursor, or Antigravity drive visible tabs via `antarjala --mcp`", false, toggle("set-mcp", s.mcp_enabled, p, cx, |b, _, _| {
+        add("ai", "Agent / MCP", "Enable MCP server", "Lets Claude Code, Cursor, or Antigravity work in background tabs via antarjala --mcp", false, toggle("set-mcp", s.mcp_enabled, p, cx, |b, _, _| {
             b.settings.mcp_enabled = !b.settings.mcp_enabled;
             if b.settings.mcp_enabled {
                 crate::mcp::start_live_server();
@@ -3523,6 +4704,18 @@ impl Browser {
             }
         }));
         add("ai", "Agent / MCP", "Allow page clicks and typing", "Password fields, private tabs, and Settings are always blocked", false, toggle("set-mcp-act", s.mcp_allow_interact, p, cx, |b, _, _| b.settings.mcp_allow_interact = !b.settings.mcp_allow_interact));
+        add(
+            "ai",
+            "Agent / MCP",
+            "Client config",
+            "Paste into Claude Code, Cursor, or Antigravity to connect via antarjala --mcp",
+            false,
+            icon_button("mcp-copy", "copy", "Copy MCP config", p, cx, |b, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(Browser::mcp_config_snippet()));
+                b.note("MCP config copied", cx);
+            })
+            .into_any_element(),
+        );
 
         // Extensions
         add("extensions", "Get extensions", "Chrome Web Store", "Choose an extension there, then Add to {app} at the top of its page", false, button("open-store", "Open the store", p, cx, |b, w, cx| {
@@ -3825,11 +5018,17 @@ pub fn icon(name: &str, size: f32) -> Icon {
         "forward" => r#"<path d="M5.96 12.08L10.04 8L5.96 3.92"/>"#,
         "reload" => r#"<path d="M13.4 8A5.4 5.4 0 1 1 8 2.6C9.512 2.6 10.958 3.2 12.044 4.244L13.4 5.6M13.4 2.6L13.4 5.6L10.4 5.6"/>"#,
         "split" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM8 2.6L8 13.4"/>"#,
-        "sparkles" => r#"<path d="M8 2.2L9.4 6.6L13.8 8L9.4 9.4L8 13.8L6.6 9.4L2.2 8L6.6 6.6Z"/>"#,
-        "bot" => r#"<path d="M4 6.2L12 6.2A1.4 1.4 0 0 1 13.4 7.6L13.4 12A1.4 1.4 0 0 1 12 13.4L4 13.4A1.4 1.4 0 0 1 2.6 12L2.6 7.6A1.4 1.4 0 0 1 4 6.2ZM8 6.2L8 3.2M6 3.2L10 3.2M5.8 9.6L5.81 9.6M10.2 9.6L10.21 9.6"/>"#,
-        "cloud" => r#"<path d="M4.6 12.6L11.8 12.6A2.6 2.6 0 0 0 12.2 7.4A3.8 3.8 0 0 0 5.1 6.1A3.3 3.3 0 0 0 4.6 12.6Z"/>"#,
+        "sparkles" => r#"<path d="M7.41 2.488A0.6 0.6 0 0 1 8.59 2.488L9.22 5.823A1.2 1.2 0 0 0 10.177 6.78L13.512 7.41A0.6 0.6 0 0 1 13.512 8.59L10.177 9.22A1.2 1.2 0 0 0 9.22 10.177L8.59 13.512A0.6 0.6 0 0 1 7.41 13.512L6.78 10.177A1.2 1.2 0 0 0 5.823 9.22L2.488 8.59A0.6 0.6 0 0 1 2.488 7.41L5.823 6.78A1.2 1.2 0 0 0 6.78 5.823ZM12.8 2L12.8 4.4M14 3.2L11.6 3.2M4.4 12.8A1.2 1.2 0 1 1 2 12.8A1.2 1.2 0 1 1 4.4 12.8Z"/>"#,
+        "bot" => r#"<path d="M8 5.6L8 3.2L5.6 3.2M4.4 5.6L11.6 5.6A1.2 1.2 0 0 1 12.8 6.8L12.8 11.6A1.2 1.2 0 0 1 11.6 12.8L4.4 12.8A1.2 1.2 0 0 1 3.2 11.6L3.2 6.8A1.2 1.2 0 0 1 4.4 5.6ZM2 9.2L3.2 9.2M12.8 9.2L14 9.2M9.8 8.6L9.8 9.8M6.2 8.6L6.2 9.8"/>"#,
+        "cloud" => r#"<path d="M11.3 12.2L6.2 12.2A4.2 4.2 0 1 1 10.226 6.8L11.3 6.8A2.7 2.7 0 1 1 11.3 12.2Z"/>"#,
+        "compare" => r#"<path d="M5.6 4.4A1.8 1.8 0 1 1 2 4.4A1.8 1.8 0 1 1 5.6 4.4ZM8 4.4L11 4.4A1.2 1.2 0 0 1 12.2 5.6L12.2 9.8M9.8 6.2L8 4.4L9.8 2.6M14 11.6A1.8 1.8 0 1 1 10.4 11.6A1.8 1.8 0 1 1 14 11.6ZM8 11.6L5 11.6A1.2 1.2 0 0 1 3.8 10.4L3.8 6.2M6.2 9.8L8 11.6L6.2 13.4"/>"#,
+        "tidy" => r#"<path d="M3.2 2.6L6.2 2.6A0.6 0.6 0 0 1 6.8 3.2L6.8 6.2A0.6 0.6 0 0 1 6.2 6.8L3.2 6.8A0.6 0.6 0 0 1 2.6 6.2L2.6 3.2A0.6 0.6 0 0 1 3.2 2.6ZM9.8 2.6L12.8 2.6A0.6 0.6 0 0 1 13.4 3.2L13.4 6.2A0.6 0.6 0 0 1 12.8 6.8L9.8 6.8A0.6 0.6 0 0 1 9.2 6.2L9.2 3.2A0.6 0.6 0 0 1 9.8 2.6ZM9.8 9.2L12.8 9.2A0.6 0.6 0 0 1 13.4 9.8L13.4 12.8A0.6 0.6 0 0 1 12.8 13.4L9.8 13.4A0.6 0.6 0 0 1 9.2 12.8L9.2 9.8A0.6 0.6 0 0 1 9.8 9.2ZM3.2 9.2L6.2 9.2A0.6 0.6 0 0 1 6.8 9.8L6.8 12.8A0.6 0.6 0 0 1 6.2 13.4L3.2 13.4A0.6 0.6 0 0 1 2.6 12.8L2.6 9.8A0.6 0.6 0 0 1 3.2 9.2Z"/>"#,
         "sidebar" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM6.2 2.6L6.2 13.4"/>"#,
         "sidebar-right" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM9.8 2.6L9.8 13.4"/>"#,
+        "panel-right-close" => r#"<path d="M3.8 2.6L12.2 2.6A1.2 1.2 0 0 1 13.4 3.8L13.4 12.2A1.2 1.2 0 0 1 12.2 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 3.8A1.2 1.2 0 0 1 3.8 2.6ZM9.8 2.6L9.8 13.4M5.6 6.2L7.4 8L5.6 9.8"/>"#,
+        "shield-alert" => r#"<path d="M12.8 8.6C12.8 11.6 10.7 13.1 8.204 13.97A0.6 0.6 0 0 1 7.802 13.964C5.3 13.1 3.2 11.6 3.2 8.6L3.2 4.4A0.6 0.6 0 0 1 3.8 3.8C5 3.8 6.5 3.08 7.544 2.168A0.702 0.702 0 0 1 8.456 2.168C9.506 3.086 11 3.8 12.2 3.8A0.6 0.6 0 0 1 12.8 4.4ZM8 5.6L8 8M8 10.4L8.006 10.4"/>"#,
+        "shield-check" => r#"<path d="M12.8 8.6C12.8 11.6 10.7 13.1 8.204 13.97A0.6 0.6 0 0 1 7.802 13.964C5.3 13.1 3.2 11.6 3.2 8.6L3.2 4.4A0.6 0.6 0 0 1 3.8 3.8C5 3.8 6.5 3.08 7.544 2.168A0.702 0.702 0 0 1 8.456 2.168C9.506 3.086 11 3.8 12.2 3.8A0.6 0.6 0 0 1 12.8 4.4ZM6.2 8L7.4 9.2L9.8 6.8"/>"#,
+        "external-link" => r#"<path d="M9.8 2.6L13.4 2.6L13.4 6.2M6.8 9.2L13.4 2.6M11.6 8.6L11.6 12.2A1.2 1.2 0 0 1 10.4 13.4L3.8 13.4A1.2 1.2 0 0 1 2.6 12.2L2.6 5.6A1.2 1.2 0 0 1 3.8 4.4L7.4 4.4"/>"#,
         "plus" => r#"<path d="M3.24 8L12.76 8M8 3.24L8 12.76"/>"#,
         "more" => r#"<path d="M3.2 8h.01M8 8h.01M12.8 8h.01" stroke-width="2.4"/>"#,
         "close" => r#"<path d="M11.96 4.04L4.04 11.96M4.04 4.04L11.96 11.96"/>"#,

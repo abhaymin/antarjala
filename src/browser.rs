@@ -33,8 +33,12 @@ pub struct Tab {
     pub bg: Option<Rgba>,
     /// How far down its page you are, nought to one (the live row fills with it).
     pub read: f32,
-    /// Page loads finished in this tab (the self-test waits on it).
+    /// Page loads finished in this tab (the self-test and MCP settle wait on it).
     pub loads: u32,
+    /// Tab created/claimed by an MCP agent (runs in background without stealing focus).
+    pub agent_owned: bool,
+    /// Set to true if the user selects an agent-owned tab directly.
+    pub human_took_over: bool,
 }
 
 impl Tab {
@@ -55,6 +59,8 @@ impl Tab {
             bg: None,
             read: 0.,
             loads: 0,
+            agent_owned: false,
+            human_took_over: false,
         }
     }
 
@@ -63,6 +69,8 @@ impl Tab {
             tr("Settings").into()
         } else if self.url == DOWNLOADS_URL {
             tr("Downloads").into()
+        } else if self.url == PASSWORDS_URL {
+            tr("Passwords").into()
         } else if !self.title.is_empty() {
             self.title.clone()
         } else if !self.url.is_empty() {
@@ -91,10 +99,12 @@ pub const GROUP_COLOURS: [(u32, &str); 6] =
 pub const SETTINGS_URL: &str = "search://settings";
 /// Downloads too.
 pub const DOWNLOADS_URL: &str = "search://downloads";
+/// Passwords too.
+pub const PASSWORDS_URL: &str = "search://passwords";
 
 /// One of the app's own pages, which has no web view.
 pub fn own_page(url: &str) -> bool {
-    url == SETTINGS_URL || url == DOWNLOADS_URL
+    url == SETTINGS_URL || url == DOWNLOADS_URL || url == PASSWORDS_URL
 }
 
 pub struct Space {
@@ -334,6 +344,16 @@ pub struct Browser {
     pub settings_section: String,
     pub settings_find: Entity<InputState>,
     pub downloads_find: Entity<InputState>,
+    pub passwords_find: Entity<InputState>,
+    pub passwords_filter: String,
+    pub pw_form_open: bool,
+    pub pw_edit_id: String,
+    pub pw_name: Entity<InputState>,
+    pub pw_url: Entity<InputState>,
+    pub pw_user: Entity<InputState>,
+    pub pw_pass: Entity<InputState>,
+    pub pw_totp: Entity<InputState>,
+    pub pw_notes: Entity<InputState>,
     /// SEARCH_TEST's script while it runs (selftest.rs).
     pub selftest: Option<crate::selftest::SelfTest>,
     pub find: Entity<InputState>,
@@ -357,15 +377,26 @@ pub struct Browser {
     pub bw_two_factor: Vec<antarjala_core::bitwarden::TwoFactorProvider>,
     /// IDs of vault entries whose passwords are temporarily revealed in the Passwords panel.
     pub vault_reveal: std::collections::HashSet<String>,
+    /// Have I Been Pwned (k-anonymity) vault breach audit state.
+    pub vault_hibp_busy: bool,
+    pub vault_hibp_checked: bool,
+    pub vault_hibp_results: std::collections::HashMap<String, u64>,
+    pub vault_hibp_error: String,
+    /// Download Manager active filter chip: "all", "active", "paused", or "done".
+    pub downloads_filter: String,
     /// Live MCP agent banner shown when an agent controls tabs.
     pub agent_active: Option<crate::mcp::AgentBanner>,
     /// AI Assistant panel state.
+    pub ai_dock_open: bool,
     pub ai_busy: bool,
+    pub ai_all_tabs: bool,
     pub ai_answer: String,
     pub ai_error: String,
+    pub ai_history: Vec<antarjala_core::ai::ChatTurn>,
     pub ai_input: Entity<InputState>,
     /// Sync UI status line & cached peer devices.
     pub sync_status_msg: String,
+    pub last_auto_sync: u64,
     pub other_devices: Vec<antarjala_core::sync::OtherDevice>,
     pub dragging: Option<&'static str>,
     /// Where the pages are, as last drawn: a split's lines are dragged against it.
@@ -412,8 +443,20 @@ impl Browser {
         let tile = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Site address")));
         let settings_find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find a setting")));
         let downloads_find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search downloads")));
+        let passwords_find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search passwords")));
+        let pw_name = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Site or name")));
+        let pw_url = cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com"));
+        let pw_user = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Username or email")));
+        let pw_pass = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Password")).masked(true));
+        let pw_totp = cx.new(|cx| InputState::new(window, cx).placeholder(tr("2FA secret (optional)")));
+        let pw_notes = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Notes (optional)")));
         let ai_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Ask about this page…")));
         let mut subs = vec![
+            cx.subscribe_in(&passwords_find, window, |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&ai_input, window, |b, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
                     b.ai_ask(cx);
@@ -506,6 +549,16 @@ impl Browser {
             settings_section: std::env::var("SEARCH_POSE").ok().and_then(|p| p.strip_prefix("settings:").map(str::to_string)).unwrap_or_else(|| "general".into()),
             settings_find: settings_find.clone(),
             downloads_find: downloads_find.clone(),
+            passwords_find: passwords_find.clone(),
+            passwords_filter: "all".into(),
+            pw_form_open: false,
+            pw_edit_id: String::new(),
+            pw_name,
+            pw_url,
+            pw_user,
+            pw_pass,
+            pw_totp,
+            pw_notes,
             selftest: None,
             find,
             find_open: false,
@@ -523,12 +576,21 @@ impl Browser {
             vault_items: Default::default(),
             bw_two_factor: vec![],
             vault_reveal: Default::default(),
+            vault_hibp_busy: false,
+            vault_hibp_checked: false,
+            vault_hibp_results: Default::default(),
+            vault_hibp_error: String::new(),
+            downloads_filter: "all".into(),
             agent_active: None,
+            ai_dock_open: false,
             ai_busy: false,
+            ai_all_tabs: false,
             ai_answer: String::new(),
             ai_error: String::new(),
+            ai_history: vec![],
             ai_input,
             sync_status_msg: String::new(),
+            last_auto_sync: store::now(),
             other_devices: antarjala_core::sync::other_devices(),
             dragging: None,
             stage_at: Default::default(),
@@ -559,10 +621,14 @@ impl Browser {
             }
         })
         .detach();
-        // Tabs not looked at for a while give their page back.
+        // Tabs not looked at for a while give their page back; also auto-sync & clean idle agent tabs.
         cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(60)).await;
-            if this.update_in(cx, |b, _, cx| b.sleep_idle(cx)).is_err() {
+            if this.update_in(cx, |b, w, cx| {
+                b.sleep_idle(cx);
+                b.maybe_auto_sync(cx);
+                b.cleanup_idle_agent_tabs(w, cx);
+            }).is_err() {
                 break;
             }
         })
@@ -825,6 +891,9 @@ impl Browser {
         s.active = id;
         if let Some(t) = self.tab_mut(id) {
             t.used = store::now();
+            if t.agent_owned {
+                t.human_took_over = true;
+            }
         }
         if self.tab(id).map_or(false, |t| t.url == SETTINGS_URL) {
             self.ensure_settings_inputs(window, cx);
@@ -917,6 +986,63 @@ impl Browser {
         self.select(id, window, cx);
     }
 
+    /// Loads `url` in `id` without changing the active foreground tab or stealing focus.
+    /// Used by MCP agents so the user keeps browsing uninterrupted while agents work.
+    pub fn load_background(&mut self, id: u64, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if own_page(url) || self.tab(id).map_or(false, |t| own_page(&t.url)) {
+            return;
+        }
+        if let Some(t) = self.tab_mut(id) {
+            t.url = url.to_string();
+        }
+        match self.tab(id).and_then(|t| t.handle.clone()) {
+            Some(h) => web::open(self, &h, url),
+            None => {
+                if let Some(v) = self.ensure_view(id, window, cx) {
+                    let is_active = id == self.active();
+                    if !is_active {
+                        let bounds = wry::Rect {
+                            position: wry::dpi::LogicalPosition::new(0.0_f64, 0.0_f64).into(),
+                            size: wry::dpi::LogicalSize::new(1280.0_f64, 800.0_f64).into(),
+                        };
+                        v.update(cx, |w, _| {
+                            let _ = w.set_bounds(bounds);
+                            w.hide();
+                        });
+                    }
+                }
+            }
+        }
+        self.sync_views(cx);
+        cx.notify();
+    }
+
+    pub fn inspect_agent_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pick = self
+            .tabs_all()
+            .filter(|t| t.agent_owned && !t.private)
+            .max_by_key(|t| (t.used, t.id))
+            .map(|t| t.id);
+        if let Some(id) = pick {
+            self.select(id, window, cx);
+        }
+    }
+
+    pub fn mcp_config_snippet() -> String {
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "antarjala".into());
+        serde_json::to_string_pretty(&serde_json::json!({
+            "mcpServers": {
+                "antarjala": {
+                    "command": exe,
+                    "args": ["--mcp"]
+                }
+            }
+        }))
+        .unwrap_or_default()
+    }
+
     pub fn new_tab_and_field(&mut self, private: bool, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.new_tab("", private, None);
         self.select(id, window, cx);
@@ -967,6 +1093,9 @@ impl Browser {
             }
             if t.url == DOWNLOADS_URL {
                 return self.open_own(DOWNLOADS_URL, "Downloads", window, cx);
+            }
+            if t.url == PASSWORDS_URL {
+                return self.open_own(PASSWORDS_URL, "Passwords", window, cx);
             }
             let id = self.new_tab(&t.url, false, None);
             if let Some(tab) = self.tab_mut(id) {
@@ -1275,10 +1404,29 @@ impl Browser {
         if which == "downloads" {
             return self.open_own(DOWNLOADS_URL, "Downloads", window, cx);
         }
+        if which == "passwords" {
+            return self.open_own(PASSWORDS_URL, "Passwords", window, cx);
+        }
         // Extensions live in Settings › Extensions.
         if which == "extensions" {
             self.settings_section = "extensions".into();
             return self.open_settings(window, cx);
+        }
+        if which == "ai" && self.settings.ai_docked {
+            if self.panel.as_deref() == Some("ai") {
+                self.panel = None;
+            }
+            self.ai_dock_open = !self.ai_dock_open;
+            if self.ai_dock_open {
+                self.field_open = false;
+                self.refocus = false;
+                self.ai_input.update(cx, |s, cx| s.focus(window, cx));
+            }
+            cx.notify();
+            return;
+        }
+        if which == "ai" && self.ai_dock_open {
+            self.ai_dock_open = false;
         }
         if self.panel.as_deref() == Some(which) {
             self.close_panel(cx);
@@ -1350,12 +1498,12 @@ impl Browser {
                 ("sync_webdav_user", self.settings.sync_webdav_user.clone(), "Username"),
                 ("sync_webdav_pass", String::new(), "WebDAV password"),
                 ("sync_oauth_client_id", self.settings.sync_oauth_client_id.clone(), "OAuth Client ID (optional if built-in)"),
-                ("sync_oauth_client_secret", String::new(), "OAuth Client Secret (optional, stored in 0600)"),
+                ("sync_oauth_client_secret", String::new(), "OAuth Client Secret (optional, kept private)"),
                 ("sync_oauth_token", String::new(), "Access token (optional manual override)"),
                 ("sync_nas_host", self.settings.sync_nas_host.clone(), "nas.local or 192.168.1.10"),
                 ("sync_nas_port", if self.settings.sync_nas_port == 0 { String::new() } else { self.settings.sync_nas_port.to_string() }, "Port (default: 22 / 21 / 445 / 2049)"),
                 ("sync_nas_user", self.settings.sync_nas_user.clone(), "Username"),
-                ("sync_nas_pass", String::new(), "NAS password (stored in 0600)"),
+                ("sync_nas_pass", String::new(), "NAS password (kept private)"),
                 ("sync_nas_share", self.settings.sync_nas_share.clone(), "Share name or NFS export (/volume1/sync)"),
                 ("sync_nas_path", self.settings.sync_nas_path.clone(), "Remote subfolder or local mount path"),
                 ("sync_ssh_key", self.settings.sync_ssh_key.clone(), "~/.ssh/id_ed25519 (optional)"),
@@ -1891,11 +2039,160 @@ impl Browser {
         });
     }
 
+    pub fn pw_start_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pw_edit_id.clear();
+        for inp in [&self.pw_name, &self.pw_url, &self.pw_user, &self.pw_pass, &self.pw_totp, &self.pw_notes] {
+            inp.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.pw_form_open = true;
+        self.pw_name.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn pw_start_edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(e) = antarjala_core::vault::get_entry(id) else { return };
+        self.pw_edit_id = e.id;
+        let url = e.uris.first().map(|u| u.uri.clone()).unwrap_or_default();
+        self.pw_name.update(cx, |s, cx| s.set_value(e.name, window, cx));
+        self.pw_url.update(cx, |s, cx| s.set_value(url, window, cx));
+        self.pw_user.update(cx, |s, cx| s.set_value(e.user, window, cx));
+        self.pw_pass.update(cx, |s, cx| s.set_value(e.pass, window, cx));
+        self.pw_totp.update(cx, |s, cx| s.set_value(e.totp, window, cx));
+        self.pw_notes.update(cx, |s, cx| s.set_value(e.notes, window, cx));
+        self.pw_form_open = true;
+        self.pw_name.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn pw_save_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.pw_name.read(cx).value().trim().to_string();
+        let url_raw = self.pw_url.read(cx).value().trim().to_string();
+        let user = self.pw_user.read(cx).value().trim().to_string();
+        let pass = self.pw_pass.read(cx).value().to_string();
+        let totp = self.pw_totp.read(cx).value().trim().to_string();
+        let notes = self.pw_notes.read(cx).value().trim().to_string();
+        if url_raw.is_empty() && name.is_empty() {
+            self.note("Enter a site or name", cx);
+            return;
+        }
+        let uri = if url_raw.is_empty() {
+            String::new()
+        } else if url_raw.contains("://") {
+            url_raw
+        } else {
+            format!("https://{url_raw}")
+        };
+        let uris = if uri.is_empty() {
+            vec![]
+        } else {
+            vec![antarjala_core::vault::VaultUri { uri, match_mode: 0 }]
+        };
+        let entry = antarjala_core::vault::VaultEntry {
+            id: self.pw_edit_id.clone(),
+            name,
+            uris,
+            user,
+            pass,
+            totp,
+            notes,
+            ..Default::default()
+        };
+        let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
+        let res = if is_bw {
+            antarjala_core::bitwarden::save_cipher(entry)
+        } else {
+            antarjala_core::vault::save_entry(entry)
+        };
+        match res {
+            Ok(_) => {
+                self.pw_form_open = false;
+                self.pw_edit_id.clear();
+                for inp in [&self.pw_name, &self.pw_url, &self.pw_user, &self.pw_pass, &self.pw_totp, &self.pw_notes] {
+                    inp.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+                self.note("Login saved", cx);
+            }
+            Err(e) => self.note(&e, cx),
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_ai_dock_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.ai_docked = !self.settings.ai_docked;
+        store::save("settings.json", &self.settings);
+        if self.settings.ai_docked {
+            self.panel = None;
+            self.ai_dock_open = true;
+            self.ai_input.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            self.ai_dock_open = false;
+            self.panel = Some("ai".into());
+            self.overlay();
+            self.ai_input.update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn check_vault_breaches(&mut self, cx: &mut Context<Self>) {
+        if self.vault_hibp_busy {
+            return;
+        }
+        let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
+        let pairs = if is_bw {
+            antarjala_core::bitwarden::password_pairs()
+        } else {
+            antarjala_core::vault::password_pairs()
+        };
+        let pairs = match pairs {
+            Ok(p) => p,
+            Err(_) => {
+                self.vault_hibp_error = tr("Vault is locked").to_string();
+                cx.notify();
+                return;
+            }
+        };
+        if pairs.is_empty() {
+            self.vault_hibp_results.clear();
+            self.vault_hibp_checked = true;
+            self.vault_hibp_error.clear();
+            self.note("No breached passwords found", cx);
+            cx.notify();
+            return;
+        }
+        self.vault_hibp_busy = true;
+        self.vault_hibp_error.clear();
+        cx.notify();
+        std::thread::spawn(move || {
+            let res = antarjala_core::hibp::audit_entries(&pairs);
+            crate::ipc::post_ui(move |b, _, cx| {
+                b.vault_hibp_busy = false;
+                match res {
+                    Ok(map) => {
+                        let breached = map.values().filter(|&&c| c > 0).count();
+                        b.vault_hibp_results = map;
+                        b.vault_hibp_checked = true;
+                        b.vault_hibp_error.clear();
+                        if breached > 0 {
+                            b.note(&fill("Found {n} breached passwords", &[("n", &breached.to_string())]), cx);
+                        } else {
+                            b.note("No breached passwords found", cx);
+                        }
+                    }
+                    Err(e) => {
+                        b.vault_hibp_error = e;
+                    }
+                }
+                cx.notify();
+            });
+        });
+    }
+
     pub fn ai_summarize(&mut self, cx: &mut Context<Self>) {
         let tid = self.active();
         let settings = self.settings.clone();
         let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
         let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+        let site_label = address::host(&fallback_url).trim_start_matches("www.").to_string();
         self.ai_busy = true;
         self.ai_error.clear();
         self.ai_answer.clear();
@@ -1913,7 +2210,17 @@ impl Browser {
                 crate::ipc::post_ui(move |b, _, cx| {
                     b.ai_busy = false;
                     match ans {
-                        Ok(t) => b.ai_answer = t,
+                        Ok(t) => {
+                            if b.ai_dock_open {
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: tr("Summarize page").into(), site: site_label.clone() });
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone(), site: site_label });
+                                if b.ai_history.len() > 24 {
+                                    let drain = b.ai_history.len() - 24;
+                                    b.ai_history.drain(..drain);
+                                }
+                            }
+                            b.ai_answer = t;
+                        }
                         Err(e) => b.ai_error = e,
                     }
                     cx.notify();
@@ -1922,19 +2229,171 @@ impl Browser {
         });
     }
 
+    fn collect_open_pages(
+        &mut self,
+        tab_ids: Vec<u64>,
+        cx: &Context<Self>,
+        done: impl FnOnce(Vec<antarjala_core::ai::PageContext>) + 'static,
+    ) {
+        if tab_ids.is_empty() {
+            done(vec![]);
+            return;
+        }
+        let acc = std::rc::Rc::new(std::cell::RefCell::new((tab_ids.len(), Vec::new(), Some(Box::new(done) as Box<dyn FnOnce(Vec<antarjala_core::ai::PageContext>)>))));
+        for tid in tab_ids {
+            let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
+            let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+            let acc_c = acc.clone();
+            web::eval_json(
+                self,
+                tid,
+                "window.__searchAgentText ? window.__searchAgentText() : JSON.stringify({title:document.title,url:location.href,text:(document.body&&document.body.innerText||'').slice(0,24000)})",
+                cx,
+                move |res| {
+                    let mut st = acc_c.borrow_mut();
+                    if let Ok(raw) = res {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                            let text = v["text"].as_str().unwrap_or("").to_string();
+                            if !text.trim().is_empty() {
+                                st.1.push(antarjala_core::ai::PageContext {
+                                    title: v["title"].as_str().unwrap_or(&fallback_title).into(),
+                                    url: v["url"].as_str().unwrap_or(&fallback_url).into(),
+                                    text,
+                                });
+                            }
+                        }
+                    }
+                    st.0 = st.0.saturating_sub(1);
+                    if st.0 == 0 {
+                        let pages = std::mem::take(&mut st.1);
+                        if let Some(cb) = st.2.take() {
+                            drop(st);
+                            cb(pages);
+                        }
+                    }
+                },
+            );
+        }
+    }
+
+    pub fn maybe_auto_sync(&mut self, cx: &mut Context<Self>) {
+        if std::env::var_os("SEARCH_TEST").is_some() {
+            return;
+        }
+        let mins = self.settings.sync_interval_minutes;
+        if mins == 0 || self.settings.sync_mode == "off" {
+            return;
+        }
+        if !antarjala_core::sync::status().configured {
+            return;
+        }
+        let now = store::now();
+        if now.saturating_sub(self.last_auto_sync) < u64::from(mins) * 60 {
+            return;
+        }
+        self.last_auto_sync = now;
+        let tabs: Vec<antarjala_core::sync::SyncTab> = self
+            .spaces
+            .iter()
+            .flat_map(|s| s.tabs.iter())
+            .filter(|t| !t.private && (t.url.starts_with("http://") || t.url.starts_with("https://")))
+            .map(|t| antarjala_core::sync::SyncTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned })
+            .collect();
+        std::thread::spawn(move || {
+            if let Ok(rep) = antarjala_core::sync::sync_now(tabs) {
+                crate::ipc::post_ui(move |b, _, cx| {
+                    b.bookmarks = store::load("bookmarks.json");
+                    b.hidden = store::load("hidden.json");
+                    b.other_devices = antarjala_core::sync::other_devices();
+                    b.sync_status_msg = fill("Synced ({p} devices, {b} bookmarks)", &[("p", &rep.peers_seen.to_string()), ("b", &rep.bookmarks_merged.to_string())]);
+                    cx.notify();
+                });
+            }
+        });
+        let _ = cx;
+    }
+
+    pub fn cleanup_idle_agent_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::env::var_os("SEARCH_TEST").is_some() {
+            return;
+        }
+        let last = crate::mcp::last_agent_activity();
+        if last == 0 || store::now().saturating_sub(last) < 1800 {
+            return;
+        }
+        let stale: Vec<u64> = self
+            .tabs_all()
+            .filter(|t| t.agent_owned && !t.human_took_over && !t.pinned)
+            .map(|t| t.id)
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        for id in stale {
+            self.close(id, window, cx);
+        }
+        if !self.tabs_all().any(|t| t.agent_owned && !t.private) {
+            self.agent_active = None;
+        }
+        cx.notify();
+    }
+
+    pub fn ai_clear_chat(&mut self, cx: &mut Context<Self>) {
+        self.ai_history.clear();
+        self.ai_answer.clear();
+        self.ai_error.clear();
+        cx.notify();
+    }
+
     pub fn ai_ask(&mut self, cx: &mut Context<Self>) {
         let q = self.ai_input.read(cx).value().trim().to_string();
         if q.is_empty() {
             return;
         }
-        let tid = self.active();
         let settings = self.settings.clone();
-        let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
-        let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+        let history = self.ai_history.clone();
         self.ai_busy = true;
         self.ai_error.clear();
         self.ai_answer.clear();
         cx.notify();
+        if self.ai_all_tabs {
+            let ids: Vec<u64> = self
+                .cur()
+                .tabs
+                .iter()
+                .filter(|t| !t.private && t.view.is_some() && (t.url.starts_with("http://") || t.url.starts_with("https://")))
+                .take(6)
+                .map(|t| t.id)
+                .collect();
+            self.collect_open_pages(ids, cx, move |pages| {
+                std::thread::spawn(move || {
+                    let ans = antarjala_core::ai::ask_chat(&settings, &q, &history, &pages);
+                    crate::ipc::post_ui(move |b, w, cx| {
+                        b.ai_busy = false;
+                        match ans {
+                            Ok(t) => {
+                                let site = tr("All open tabs").to_string();
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: q, site: site.clone() });
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone(), site });
+                                if b.ai_history.len() > 24 {
+                                    let drain = b.ai_history.len() - 24;
+                                    b.ai_history.drain(..drain);
+                                }
+                                b.ai_answer = t;
+                                b.ai_input.update(cx, |s, cx| s.set_value("", w, cx));
+                            }
+                            Err(e) => b.ai_error = e,
+                        }
+                        cx.notify();
+                    });
+                });
+            });
+            return;
+        }
+        let tid = self.active();
+        let fallback_title = self.tab(tid).map(|t| t.title.clone()).unwrap_or_default();
+        let fallback_url = self.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+        let site_label = address::host(&fallback_url).trim_start_matches("www.").to_string();
         web::eval_json(self, tid, "window.__searchAgentText ? window.__searchAgentText() : JSON.stringify({title:document.title,url:location.href,text:(document.body&&document.body.innerText||'').slice(0,24000)})", cx, move |res| {
             std::thread::spawn(move || {
                 let raw = res.unwrap_or_default();
@@ -1945,11 +2404,64 @@ impl Browser {
                     text: v["text"].as_str().unwrap_or("").into(),
                 };
                 let pages = if page.text.trim().is_empty() { vec![] } else { vec![page] };
-                let ans = antarjala_core::ai::ask(&settings, &q, &pages);
+                let ans = antarjala_core::ai::ask_chat(&settings, &q, &history, &pages);
+                crate::ipc::post_ui(move |b, w, cx| {
+                    b.ai_busy = false;
+                    match ans {
+                        Ok(t) => {
+                            b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: q, site: site_label.clone() });
+                            b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone(), site: site_label });
+                            if b.ai_history.len() > 24 {
+                                let drain = b.ai_history.len() - 24;
+                                b.ai_history.drain(..drain);
+                            }
+                            b.ai_answer = t;
+                            b.ai_input.update(cx, |s, cx| s.set_value("", w, cx));
+                        }
+                        Err(e) => b.ai_error = e,
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
+    pub fn ai_compare_tabs(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self
+            .cur()
+            .tabs
+            .iter()
+            .filter(|t| !t.private && t.view.is_some() && (t.url.starts_with("http://") || t.url.starts_with("https://")))
+            .take(6)
+            .map(|t| t.id)
+            .collect();
+        if ids.len() < 2 {
+            self.note("Open at least two web tabs to compare", cx);
+            return;
+        }
+        let settings = self.settings.clone();
+        self.ai_busy = true;
+        self.ai_error.clear();
+        self.ai_answer.clear();
+        cx.notify();
+        self.collect_open_pages(ids, cx, move |pages| {
+            std::thread::spawn(move || {
+                let ans = antarjala_core::ai::compare_tabs(&settings, &pages);
                 crate::ipc::post_ui(move |b, _, cx| {
                     b.ai_busy = false;
                     match ans {
-                        Ok(t) => b.ai_answer = t,
+                        Ok(t) => {
+                            if b.ai_dock_open {
+                                let site = tr("All open tabs").to_string();
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "user".into(), content: tr("Compare tabs").into(), site: site.clone() });
+                                b.ai_history.push(antarjala_core::ai::ChatTurn { role: "assistant".into(), content: t.clone(), site });
+                                if b.ai_history.len() > 24 {
+                                    let drain = b.ai_history.len() - 24;
+                                    b.ai_history.drain(..drain);
+                                }
+                            }
+                            b.ai_answer = t;
+                        }
                         Err(e) => b.ai_error = e,
                     }
                     cx.notify();

@@ -4,6 +4,7 @@ pub mod address;
 pub mod ai;
 pub mod bitwarden;
 pub mod crypto;
+pub mod hibp;
 pub mod lang;
 pub mod phone;
 pub mod rules;

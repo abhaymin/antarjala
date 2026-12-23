@@ -1,7 +1,7 @@
 // The phones' one way in: a JSON request, a JSON answer. Kotlin and Swift draw the screens; what
 // an address means, and every word on screen, is decided here as on the desktop.
 
-use crate::{address, ai, bitwarden, crypto, lang, store, sync, vault};
+use crate::{address, ai, bitwarden, crypto, hibp, lang, store, sync, vault};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 
@@ -220,6 +220,20 @@ fn answer(request: &str) -> Result<Value, String> {
         }
         "ai_ask" => {
             let question = arg("question")?;
+            let history: Vec<ai::ChatTurn> = r["history"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| {
+                            Some(ai::ChatTurn {
+                                role: t["role"].as_str()?.into(),
+                                content: t["content"].as_str()?.into(),
+                                site: t["site"].as_str().unwrap_or("").into(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             let pages: Vec<ai::PageContext> = r["pages"]
                 .as_array()
                 .map(|arr| {
@@ -232,7 +246,22 @@ fn answer(request: &str) -> Result<Value, String> {
                         .collect()
                 })
                 .unwrap_or_default();
-            json!({ "answer": ai::ask(&settings(), question, &pages)? })
+            json!({ "answer": ai::ask_chat(&settings(), question, &history, &pages)? })
+        }
+        "ai_compare" => {
+            let pages: Vec<ai::PageContext> = r["pages"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .map(|p| ai::PageContext {
+                            title: p["title"].as_str().unwrap_or("").into(),
+                            url: p["url"].as_str().unwrap_or("").into(),
+                            text: p["text"].as_str().unwrap_or("").into(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({ "answer": ai::compare_tabs(&settings(), &pages)? })
         }
         "ai_tidy_tabs" => {
             let tabs: Vec<(u64, String, String)> = r["tabs"]
@@ -501,6 +530,28 @@ fn answer(request: &str) -> Result<Value, String> {
             Ok(data) => json!({ "ok": true, "data": data }),
             Err(e) => json!({ "error": e }),
         },
+        "vault_hibp_check" => {
+            if let Some(pw) = r["password"].as_str().filter(|p| !p.is_empty()) {
+                match hibp::check_password(pw) {
+                    Ok(count) => json!({ "count": count }),
+                    Err(e) => json!({ "error": e }),
+                }
+            } else {
+                let s = settings();
+                let pairs = if s.passwords == "bitwarden" {
+                    bitwarden::password_pairs()
+                } else {
+                    vault::password_pairs()
+                };
+                match pairs.and_then(|p| hibp::audit_entries(&p).map(|res| (p.len(), res))) {
+                    Ok((checked, results)) => {
+                        let breached = results.values().filter(|&&c| c > 0).count();
+                        json!({ "checked": checked, "breached": breached, "results": results })
+                    }
+                    Err(e) => json!({ "error": e }),
+                }
+            }
+        }
         "bw_login" => {
             let s = settings();
             let server = r["server"].as_str().unwrap_or(&s.bitwarden_server);

@@ -896,6 +896,30 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                             sheet?.refresh()
                         }
                     },
+                    Row(Look.sparkles, Core.word("Summarize page")) { [weak sheet] in
+                        let cur = self.app.front
+                        guard !cur.url.isEmpty else { self.say(Core.word("No open web tabs to tidy"), sheet); return }
+                        self.say(Core.word("Thinking…"), sheet)
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let r = Core.ask("ai_summarize", ["title": cur.title, "url": cur.url, "text": "\(cur.title)\n\(cur.url)"])
+                            let msg = (r["answer"] as? String) ?? (r["error"] as? String) ?? ""
+                            DispatchQueue.main.async { self.say(msg, sheet) }
+                        }
+                    },
+                    Row(Look.sparkles, Core.word("Ask")) { [weak sheet] in
+                        sheet?.ask(Core.word("AI Assistant"), fields: [Self.plain(Core.word("Ask about this page…"), "")], yes: Core.word("Ask")) { said in
+                            let q = said[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !q.isEmpty else { return }
+                            let cur = self.app.front
+                            self.say(Core.word("Thinking…"), sheet)
+                            DispatchQueue.global(qos: .userInitiated).async {
+                                let pages: [[String: String]] = cur.url.isEmpty ? [] : [["title": cur.title, "url": cur.url, "text": "\(cur.title)\n\(cur.url)"]]
+                                let r = Core.ask("ai_ask", ["question": q, "pages": pages])
+                                let msg = (r["answer"] as? String) ?? (r["error"] as? String) ?? ""
+                                DispatchQueue.main.async { self.say(msg, sheet) }
+                            }
+                        }
+                    },
                 ]))
             }
             return cards
