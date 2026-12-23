@@ -324,8 +324,8 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                 Row(Look.find, Core.word("Search"), .chevron) { self.go(self.search())() },
                 Row(Look.shield, Core.word("Privacy"), .chevron) { self.go(self.privacy())() },
                 Row(Look.lock, Core.word("Passwords"), .chevron) { self.go(self.passwords())() },
-                Row(UIImage(systemName: "icloud"), Core.word("Sync"), .chevron) { self.go(self.syncSheet())() },
-                Row(UIImage(systemName: "sparkles"), Core.word("AI Assistant"), .chevron) { self.go(self.aiSheet())() },
+                Row(Look.cloud, Core.word("Sync"), .chevron) { self.go(self.syncSheet())() },
+                Row(Look.spark, Core.word("AI Assistant"), .chevron) { self.go(self.aiSheet())() },
                 Row(Look.about, Core.word("About"), .chevron) { self.go(self.about())() },
             ])]
         }
@@ -798,11 +798,11 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                     })
                 }
                 if mode == "ftp" {
-                    rows.append(Row(nil, Core.word("Require FTPS (TLS)"), note: Core.word("Encrypt FTP control and data connections with TLS"), .toggle(ftpTls)) { [weak sheet] in
+                    rows.append(Row(nil, Core.word("Require FTPS (TLS)"), note: Core.word("Encrypt FTP control and data connections with TLS"), .on(ftpTls), setting: true) { [weak sheet] in
                         self.set("sync_ftp_tls", !ftpTls, sheet)
                     })
                 }
-                rows.append(Row(nil, Core.word("Include encrypted vault"), note: Core.word("Sync vault.enc alongside bookmarks. It stays encrypted with your master password"), .toggle(inc)) { [weak sheet] in
+                rows.append(Row(nil, Core.word("Include encrypted vault"), note: Core.word("Sync vault.enc alongside bookmarks. It stays encrypted with your master password"), .on(inc), setting: true) { [weak sheet] in
                     self.set("sync_include_vault", !inc, sheet)
                 })
                 rows.append(Row(Look.lock, Core.word("Setup"), note: (st["configured"] as? Bool == true) ? (st["device_name"] as? String) : Core.word("Use any synced folder (Syncthing, Nextcloud, Drive) or a self-hosted WebDAV server.")) { [weak sheet] in
@@ -872,7 +872,7 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
             let prov = app.prefs["ai_provider"] as? String ?? "ollama"
             var cards: [UIView] = [
                 Sheet.card([
-                    Row(nil, Core.word("Enable AI assistant"), note: Core.word("Summarize pages, ask questions, or tidy tabs. Off until switched on"), .toggle(enabled)) { [weak sheet] in
+                    Row(nil, Core.word("Enable AI assistant"), note: Core.word("Summarize pages, ask questions, or tidy tabs. Off until switched on"), .on(enabled), setting: true) { [weak sheet] in
                         self.set("ai_enabled", !enabled, sheet)
                     }
                 ])
@@ -896,24 +896,25 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                             sheet?.refresh()
                         }
                     },
-                    Row(Look.sparkles, Core.word("Summarize page")) { [weak sheet] in
-                        let cur = self.app.front
-                        guard !cur.url.isEmpty else { self.say(Core.word("No open web tabs to tidy"), sheet); return }
+                    Row(Look.spark, Core.word("Summarize page")) { [weak sheet] in
+                        guard let cur = self.app.front, let url = cur.url?.absoluteString, !url.isEmpty else { self.say(Core.word("No open web tabs to tidy"), sheet); return }
+                        let title = cur.title
                         self.say(Core.word("Thinking…"), sheet)
                         DispatchQueue.global(qos: .userInitiated).async {
-                            let r = Core.ask("ai_summarize", ["title": cur.title, "url": cur.url, "text": "\(cur.title)\n\(cur.url)"])
+                            let r = Core.ask("ai_summarize", ["title": title, "url": url, "text": "\(title)\n\(url)"])
                             let msg = (r["answer"] as? String) ?? (r["error"] as? String) ?? ""
                             DispatchQueue.main.async { self.say(msg, sheet) }
                         }
                     },
-                    Row(Look.sparkles, Core.word("Ask")) { [weak sheet] in
+                    Row(Look.spark, Core.word("Ask")) { [weak sheet] in
                         sheet?.ask(Core.word("AI Assistant"), fields: [Self.plain(Core.word("Ask about this page…"), "")], yes: Core.word("Ask")) { said in
                             let q = said[0].trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !q.isEmpty else { return }
-                            let cur = self.app.front
+                            let cur: Tab? = self.app.front
+                            let url = cur?.url?.absoluteString ?? "", title = cur?.title ?? ""
                             self.say(Core.word("Thinking…"), sheet)
                             DispatchQueue.global(qos: .userInitiated).async {
-                                let pages: [[String: String]] = cur.url.isEmpty ? [] : [["title": cur.title, "url": cur.url, "text": "\(cur.title)\n\(cur.url)"]]
+                                let pages: [[String: String]] = url.isEmpty ? [] : [["title": title, "url": url, "text": "\(title)\n\(url)"]]
                                 let r = Core.ask("ai_ask", ["question": q, "pages": pages])
                                 let msg = (r["answer"] as? String) ?? (r["error"] as? String) ?? ""
                                 DispatchQueue.main.async { self.say(msg, sheet) }

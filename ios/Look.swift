@@ -71,6 +71,11 @@ enum Look {
     static let globe = drawn(24) { $0.circle(8, 8, 5.5); $0.line([(2.5, 8), (13.5, 8)]); $0.append(UIBezierPath(ovalIn: CGRect(x: 5.5, y: 2.5, width: 5, height: 11))) }
     static let about = drawn(24) { $0.circle(8, 8, 5.5); $0.line([(8, 7.5), (8, 11)]); $0.circle(8, 5.2, 0.2) }
     static let lock = drawn(24, locked), smallLock = drawn(16, locked)
+    static let cloud = drawn(24) {
+        $0.line([(4.5, 12.5), (11.5, 12.5)]); $0.arc(11.5, 10, 2.5, 90, -90, clockwise: false, join: true)
+        $0.arc(8, 8, 3.5, 0, 180, clockwise: false, join: true); $0.arc(4.5, 10.25, 2.25, 270, 90, clockwise: false, join: true)
+    }
+    static let spark = icon(24, [[(8, 2), (9.2, 6.8), (14, 8), (9.2, 9.2), (8, 14), (6.8, 9.2), (2, 8), (6.8, 6.8), (8, 2)]])
     static let moon = drawn(24) { $0.arc(7.63, 8.37, 5, 13, 257); $0.arc(9.5, 6.5, 4.243, 225, 45, clockwise: false, join: true) }
     static let shield = drawn(24) {
         $0.move(to: CGPoint(x: 8, y: 2)); $0.addLine(to: CGPoint(x: 13, y: 4)); $0.addLine(to: CGPoint(x: 13, y: 8))

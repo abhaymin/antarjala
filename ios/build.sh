@@ -6,7 +6,13 @@ H=$(cd "$(dirname "$0")" && pwd); O=$H/build/Antarjala.app; T=aarch64-apple-ios-
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 rustup target add $T
 (cd "$H/.." && cargo rustc -q --release -p antarjala-core --lib --target $T --crate-type staticlib)
-rm -rf "$O"; mkdir -p "$O"; cp "$H"/Icon*.png "$O/"; sed 's/$(PRODUCT_BUNDLE_IDENTIFIER)/antarjala.phone/' "$H/Info.plist" > "$O/Info.plist"
+# The build number: BUILD=<n>, or by default the count of commits, which only goes up.
+N=${BUILD:-$(git -C "$H" rev-list --count HEAD)}
+rm -rf "$O"; mkdir -p "$O"; cp "$H/PrivacyInfo.xcprivacy" "$O/"
+sed -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/antarjala.phone/' -e "s/\$(CURRENT_PROJECT_VERSION)/$N/" "$H/Info.plist" > "$O/Info.plist"
+xcrun actool "$H/Assets.xcassets" --compile "$O" --platform iphonesimulator --minimum-deployment-target 17.0 --target-device iphone \
+  --app-icon AppIcon --output-partial-info-plist "$H/build/icon.plist" > /dev/null
+/usr/libexec/PlistBuddy -c "Merge $H/build/icon.plist" "$O/Info.plist" > /dev/null
 D=(); [ "${1:-}" = --selftest ] && D=(-D SELFTEST)
 xcrun -sdk iphonesimulator swiftc -O -swift-version 5 -target arm64-apple-ios17.0-simulator -module-name Antarjala \
   "${D[@]}" -import-objc-header "$H/core.h" "$H"/*.swift \
