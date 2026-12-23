@@ -662,35 +662,43 @@ fn answer(request: &str) -> Result<Value, String> {
             store::save(MARKS, &marks);
             json!({ "ok": true })
         }
-        "downloads" => json!({ "files": store::load::<Vec<store::Download>>(DOWNLOADS) }),
+        "downloads" => json!({ "files": &*phone_downloads() }),
         // One entry per file, newest first. Its path is the file's name in the phone's folder for them.
         // An entry there already keeps its place and when it began; without "done" it is taken away.
         "download" => {
-            let mut all: Vec<store::Download> = store::load(DOWNLOADS);
             let path = arg("path")?;
+            if !valid_download_name(path) {
+                return Err("invalid download name".into());
+            }
+            let mut all = phone_downloads();
             let at = all.iter().position(|d| d.path == path);
-            let was = at.map(|i| all.remove(i));
             if let Some(done) = r["done"].as_bool() {
+                let url = arg("url")?;
+                let was = at.map(|i| &all[i]);
+                // Both phone shells omit the source URL for private downloads.
+                let private = url.is_empty() || was.is_some_and(|d| d.private) || r["private"] == true;
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
                 let one = store::Download {
-                    private: false,
-                    url: arg("url")?.into(),
+                    private,
+                    url: if private { String::new() } else { url.into() },
                     path: path.into(),
                     done,
                     size: r["size"].as_u64().unwrap_or(was.as_ref().map_or(0, |w| w.size)),
                     when: was.as_ref().map_or(now, |w| w.when),
                     paused: !done && r["paused"].as_bool().unwrap_or(false),
                 };
-                all.insert(at.unwrap_or(0), one);
+                if let Some(i) = at { all[i] = one; } else { all.insert(0, one); }
+            } else if let Some(i) = at {
+                all.remove(i);
             }
-            store::save(DOWNLOADS, &all);
+            store::save(DOWNLOADS, &store::downloads_for_disk(&all));
             json!({ "ok": true })
         }
         // The finished ones off the list; their files stay.
         "downloads_tidy" => {
-            let mut all: Vec<store::Download> = store::load(DOWNLOADS);
-            all.retain(|d| !d.done);
-            store::save(DOWNLOADS, &all);
+            let mut all = phone_downloads();
+            store::clear_finished_downloads(&mut all);
+            store::save(DOWNLOADS, &store::downloads_for_disk(&all));
             json!({ "ok": true })
         }
         "reader" => json!({ "text": include_str!("../../shared/reader.js").trim_end().trim_end_matches(';') }),
@@ -777,6 +785,21 @@ const SETTINGS: &str = "settings.json";
 const MARKS: &str = "bookmarks.json";
 const HISTORY: &str = "history.json";
 const DOWNLOADS: &str = "downloads.json";
+
+fn valid_download_name(path: &str) -> bool {
+    !matches!(path, "" | "." | "..") && !path.contains(['/', '\\', '\0'])
+}
+
+fn phone_downloads() -> std::sync::MutexGuard<'static, Vec<store::Download>> {
+    use std::sync::{Mutex, OnceLock};
+    static ROWS: OnceLock<Mutex<Vec<store::Download>>> = OnceLock::new();
+    ROWS.get_or_init(|| {
+        let mut rows: Vec<store::Download> = store::load(DOWNLOADS);
+        rows.retain(|d| valid_download_name(&d.path));
+        for d in &mut rows { d.private = d.url.is_empty(); }
+        Mutex::new(rows)
+    }).lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn settings() -> store::Settings {
     store::load_settings()
@@ -978,6 +1001,15 @@ mod tests {
         ask(json!({"op":"forget","from":0}));
         assert!(pages("history", "").is_empty());
 
+        assert!(call(r#"{"op":"download","path":"../escape","url":"","done":true}"#).contains("invalid download name"));
+        ask(json!({"op":"download","path":"private.pdf","url":"","done":false}));
+        ask(json!({"op":"download","path":"private.pdf","url":"https://example.org/hidden","done":true}));
+        let rows = ask(json!({"op":"downloads"}));
+        assert_eq!(rows["files"][0]["url"], "");
+        assert_eq!(rows["files"][0]["done"], true);
+        assert!(store::load::<Vec<store::Download>>(DOWNLOADS).is_empty());
+        ask(json!({"op":"downloads_tidy"}));
+        assert_eq!(ask(json!({"op":"downloads"}))["files"], json!([]));
         ask(json!({"op":"download","path":"a.pdf","url":"https://a.org/a.pdf","done":false}));
         ask(json!({"op":"download","path":"a.pdf","url":"https://a.org/a.pdf","done":true}));
         let files = ask(json!({"op":"downloads"}))["files"].clone();
