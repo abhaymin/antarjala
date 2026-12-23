@@ -19,10 +19,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Linux keyring dependencies
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libsecret-1-dev pkg-config
-      - name: Resolve TLS dependency changes for review
-        run: |
-          cargo metadata --format-version 1 > /dev/null
-          git diff -- Cargo.lock
       - name: Test base core
         run: cargo test -p antarjala-core --locked
       - name: Test standalone generation engine
