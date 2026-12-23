@@ -475,6 +475,9 @@ pub type HiddenBySite = BTreeMap<String, Vec<Hidden>>;
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Download {
+    /// A desktop private download is shown during this run, never saved.
+    #[serde(skip)]
+    pub private: bool,
     pub url: String,
     pub path: String,
     pub done: bool,
@@ -487,6 +490,16 @@ pub struct Download {
     /// A phone's: stopped by the reader, to go on from where it was.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+}
+
+/// Only remove completed history entries. Leave files and unfinished jobs alone.
+pub fn clear_finished_downloads(downloads: &mut Vec<Download>) {
+    downloads.retain(|d| !d.done);
+}
+
+/// Persist regular downloads only, including when saving while a private download runs.
+pub fn downloads_for_disk(downloads: &[Download]) -> Vec<Download> {
+    downloads.iter().filter(|d| !d.private).cloned().collect()
 }
 
 fn is_zero(n: &u64) -> bool { *n == 0 }
@@ -600,6 +613,28 @@ mod tests {
         let mut restored: Vec<SavedTab> = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(restored.pop().unwrap().url, "https://example.org/104");
         assert_eq!(closed_for_disk(&restored), restored);
+    }
+
+    #[test]
+    fn clear_finished_preserves_unfinished_jobs_and_privacy() {
+        let paused = Download { path: "paused".into(), paused: true, ..Default::default() };
+        let active = Download { path: "active".into(), private: true, ..Default::default() };
+        let mut rows = vec![
+            Download { done: true, ..Default::default() }, paused.clone(), active.clone(),
+            Download { private: true, done: true, ..Default::default() },
+        ];
+        clear_finished_downloads(&mut rows);
+        assert_eq!(rows, vec![paused.clone(), active]);
+        assert_eq!(downloads_for_disk(&rows), vec![paused]);
+    }
+
+    #[test]
+    fn private_downloads_are_not_persisted() {
+        let normal = Download { url: "https://example.org/file".into(), path: "normal.bin".into(), ..Default::default() };
+        let private = Download { url: String::new(), path: "private.bin".into(), private: true, ..Default::default() };
+        let saved = downloads_for_disk(&[normal.clone(), private]);
+        assert_eq!(saved, vec![normal]);
+        assert!(!serde_json::to_string(&saved).unwrap().contains("private.bin"));
     }
 
     // search-v/store_test.v reads the same text and checks the same things.

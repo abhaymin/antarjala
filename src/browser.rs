@@ -760,7 +760,7 @@ impl Browser {
         store::save("closed-tabs.json", &store::closed_for_disk(&self.closed));
         store::save("bookmarks.json", &self.bookmarks);
         store::save("hidden.json", &self.hidden);
-        store::save("downloads.json", &self.downloads);
+        store::save("downloads.json", &store::downloads_for_disk(&self.downloads));
     }
 
     // ---- tabs ----
