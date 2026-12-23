@@ -1,6 +1,7 @@
 #!/bin/bash
 # The Android app, once wpe.sh has made WebKit: the Rust core, then the app.
 #   android/build.sh [arm64-v8a|x86_64] [Debug|Release|Proof]
+#   ID=<app name> CODE=<number> android/build.sh arm64-v8a Bundle     what Google Play takes
 set -e
 H=$(cd "$(dirname "$0")" && pwd); ABI=${1:-arm64-v8a}; T=${2:-Release}; export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 case $ABI in arm64-v8a) R=aarch64-linux-android;; x86_64) R=x86_64-linux-android;; *) echo "unknown: $ABI"; exit 1;; esac
@@ -14,5 +15,10 @@ L=$H/app/src/main/jniLibs; rm -rf "$L"; mkdir -p "$L/$ABI" "$H/app/src/main/res/
 cp "$H/../target/$R/release/libantarjala_core.so" "$L/$ABI/"
 cp "$H/../icons/antarjala-256.png" "$H/app/src/main/res/drawable-nodpi/icon.png"
 export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true ${JAVA_TOOL_OPTIONS:-}"
-"${WPE:-$H/../../wpe-android}/gradlew" -p "$H" :app:assemble$T -Pabi=$ABI -q
+G=("${WPE:-$H/../../wpe-android}/gradlew" -p "$H" -Pabi=$ABI -q)
+if [ "$T" = Bundle ]; then
+  "${G[@]}" :app:bundleRelease -Pid="${ID:?the name the store knows the app by}" -Pcode="${CODE:?a number higher than the last upload}"
+  ls -l "$H"/app/build/outputs/bundle/release/*.aab; exit
+fi
+"${G[@]}" :app:assemble$T
 ls -l "$H"/app/build/outputs/apk/$(echo $T | tr A-Z a-z)/*.apk
