@@ -96,14 +96,11 @@ fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-        // ring rather than aws-lc: no C library to build on every system. rustls marks it as lacking the
-        // newer post-quantum key exchange; its connections are otherwise as safe.
-        #[allow(deprecated)]
-        let ring = rustls::crypto::ring::default_provider();
+        let provider = antarjala_core::tls_provider();
         let tls = TlsConfig::builder()
             .provider(TlsProvider::Rustls)
             .root_certs(RootCerts::PlatformVerifier)
-            .unversioned_rustls_crypto_provider(Arc::new(ring))
+            .unversioned_rustls_crypto_provider(Arc::new(provider))
             .build();
         ureq::Agent::config_builder()
             .tls_config(tls)

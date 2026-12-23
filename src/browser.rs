@@ -318,6 +318,7 @@ pub struct Browser {
     pub bookmarks: Vec<Bookmark>,
     pub hidden: HiddenBySite,
     pub downloads: Vec<Download>,
+    pub download_checks: std::collections::HashMap<String, crate::download_guard::ResultKind>,
     /// Downloads coming now, in the app's own threads.
     pub fetches: Vec<std::sync::Arc<crate::fetch::Job>>,
     pub fetch_ticking: bool,
@@ -528,6 +529,7 @@ impl Browser {
             bookmarks: store::load("bookmarks.json"),
             hidden: store::load("hidden.json"),
             downloads: store::load("downloads.json"),
+            download_checks: Default::default(),
             fetches: vec![],
             fetch_ticking: false,
             told: vec![],
