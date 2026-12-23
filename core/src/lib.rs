@@ -13,3 +13,7 @@ pub mod sync;
 pub mod sync_cloud;
 pub mod sync_nas;
 pub mod vault;
+
+// Experimental immutable bookmark generations use a separate wire format.
+#[cfg(feature = "sync-crypto")]
+pub mod sync_generations;
