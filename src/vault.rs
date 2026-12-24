@@ -30,19 +30,27 @@ fn entry(host: &str, user: &str) -> Option<keyring::Entry> {
     keyring::Entry::new(KEYRING_SERVICE, &format!("{user}@{host}")).ok()
 }
 
+/// The built-in vault's key, from the system's keyring. A new one is made only where the keyring says
+/// there is none: one that is locked, or refuses, may still hold the key every saved password needs.
 fn load_or_create_device_key() -> Option<Vec<u8>> {
-    let e = keyring::Entry::new(KEYRING_SERVICE, DEVICE_KEY_USER).ok()?;
-    if let Ok(b64) = e.get_password() {
-        if let Ok(bytes) = B64.decode(b64.trim()) {
-            if bytes.len() == 64 {
-                return Some(bytes);
-            }
-        }
+    // The unit tests draw Settings, and mustn't reach the keyring of whoever runs them.
+    if cfg!(test) {
+        return Some(vec![7; 64]);
     }
-    let key = crypto::random_sym_key();
-    let b64 = B64.encode(&*key);
-    let _ = e.set_password(&b64);
-    Some(key.to_vec())
+    let e = keyring::Entry::new(KEYRING_SERVICE, DEVICE_KEY_USER).ok()?;
+    device_key(e.get_password(), |b64| e.set_password(b64).is_ok())
+}
+
+fn device_key(kept: keyring::Result<String>, save: impl FnOnce(&str) -> bool) -> Option<Vec<u8>> {
+    match kept {
+        Ok(b64) => B64.decode(b64.trim()).ok().filter(|k| k.len() == 64),
+        Err(keyring::Error::NoEntry) => {
+            let key = crypto::random_sym_key();
+            // A key that wasn't kept would lose what is saved with it.
+            save(&B64.encode(&*key)).then(|| key.to_vec())
+        }
+        Err(_) => None,
+    }
 }
 
 /// Ensures the built-in self-vault is unlocked when no separate master password is set,
@@ -1038,7 +1046,18 @@ pub fn copy(b: &mut Browser, host: &str, user: &str, cx: &mut Context<Browser>) 
 
 #[cfg(test)]
 mod tests {
+    use base64::Engine as _;
     use super::{run, same_site, Fail};
+
+    #[test]
+    fn a_vault_key_is_only_made_where_there_is_none() {
+        let never = |_: &str| -> bool { panic!("the kept key was written over") };
+        assert_eq!(super::device_key(Ok(super::B64.encode([5u8; 64])), never), Some(vec![5; 64]));
+        assert_eq!(super::device_key(Ok("not a key".into()), never), None);
+        assert_eq!(super::device_key(Err(keyring::Error::NoStorageAccess("locked".into())), never), None);
+        assert_eq!(super::device_key(Err(keyring::Error::NoEntry), |_| true).map(|k| k.len()), Some(64));
+        assert_eq!(super::device_key(Err(keyring::Error::NoEntry), |_| false), None);
+    }
 
     #[test]
     fn sign_ins_show_only_on_their_own_site() {
