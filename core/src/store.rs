@@ -41,6 +41,22 @@ pub fn home() -> PathBuf {
     dir
 }
 
+/// Where the local socket `name` lives: with the other files, unless that path is too long for one.
+pub fn socket(name: &str) -> PathBuf {
+    fit_socket(home().join(name), &user_home())
+}
+
+/// macOS allows 103 bytes in a socket's path (Linux 107), and a sandboxed Mac app's data folder is longer.
+/// Then a short name straight in the person's folder, one for each full path.
+fn fit_socket(path: PathBuf, base: &std::path::Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    if path.as_os_str().len() <= 103 {
+        return path;
+    }
+    let sum = Sha256::digest(path.to_string_lossy().as_bytes());
+    base.join(format!(".anta-{:02x}{:02x}{:02x}{:02x}.sock", sum[0], sum[1], sum[2], sum[3]))
+}
+
 /// Where downloads go: the desktop's Downloads folder (XDG's, on Linux).
 pub fn downloads() -> PathBuf {
     if cfg!(target_os = "linux") {
@@ -669,5 +685,36 @@ mod tests {
         walk(&chrome["roots"]["bookmark_bar"], "", &mut out);
         assert_eq!(out.len(), 2);
         assert_eq!((out[1].title.as_str(), out[1].folder.as_str()), ("V", "Bar/Docs"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod socket_tests {
+    use super::fit_socket;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_long_socket_path_becomes_a_short_one() {
+        let plain = PathBuf::from("/home/someone/.local/share/antarjala/mcp.sock");
+        assert_eq!(fit_socket(plain.clone(), Path::new("/home/someone")), plain);
+
+        // The folder macOS gives the App Store build.
+        let base = Path::new("/Users/someone/Library/Containers/com.abhaymenon.antarjala/Data");
+        let data = base.join("Library/Application Support/antarjala");
+        let mcp = fit_socket(data.join("mcp.sock"), base);
+        let one = fit_socket(data.join("instance.sock"), base);
+        assert!(mcp.starts_with(base) && mcp.as_os_str().len() <= 103 && one.as_os_str().len() <= 103);
+        assert_ne!(mcp, one);
+        assert_eq!(mcp, fit_socket(data.join("mcp.sock"), base));
+    }
+
+    #[test]
+    fn a_socket_opens_where_the_usual_path_is_too_long() {
+        let base = std::env::temp_dir().join(format!("anta-{}", std::process::id()));
+        let deep = base.join("d".repeat(110));
+        std::fs::create_dir_all(&deep).unwrap();
+        assert!(std::os::unix::net::UnixListener::bind(deep.join("mcp.sock")).is_err());
+        assert!(std::os::unix::net::UnixListener::bind(fit_socket(deep.join("mcp.sock"), &base)).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
