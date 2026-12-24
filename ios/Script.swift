@@ -111,7 +111,7 @@ final class Script {
                 if !choose(what) { failed += 1; say("FAIL \(step) (there is: \(controls().compactMap(\.accessibilityLabel).joined(separator: " | ")))") }
                 await rest(1200)
             case "fill":   // the fields of a question, with | between
-                for (field, text) in zip((front as? UIAlertController)?.textFields ?? [], what.components(separatedBy: " | ")) { field.text = text }
+                for (field, text) in zip((front as? UIAlertController)?.textFields ?? (front as? Passkeys.Card).map { [$0.box] } ?? [], what.components(separatedBy: " | ")) { field.text = text }
             case "look": (front as? Shelf).map { $0.field.text = what; $0.fill() }; await rest(500)
             case "entry": (front as? Shelf)?.open(Int(what) ?? 1); await rest(1200)
             case "remove": (front as? Shelf)?.remove(Int(what) ?? 1); await rest(800)
@@ -151,7 +151,7 @@ final class Script {
                 let want = pair.count > 1 ? pair[1] : ""
                 await check(step) {
                     let has = self.state(pair[0], want)
-                    return (has, pair[0] == "url" ? has.contains(want) : has == want)
+                    return (has, ["url", "passkey-has"].contains(pair[0]) ? has.contains(want) : has == want)
                 }
             default: failed += 1; say("FAIL \(step) (no such step)")
             }
@@ -221,6 +221,9 @@ final class Script {
         case "offers": return app.offers.isHidden ? "off" : app.offers.rows.map(\.title).joined(separator: ",")
         case "small": return app.small ? "on" : "off"
         case "note": return Note.said
+        case "pressable": return controls().contains { $0.isEnabled && ($0.accessibilityLabel == Core.word(want) || ($0 as? Row)?.title == Core.word(want)) } ? want : "not there"
+        case "passkey", "passkey-has": return (front as? Passkeys.Card).map { "\($0.asks) \($0.box.isHidden ? "" : "[password] ")\($0.says)".trimmingCharacters(in: .whitespaces) } ?? "no card"
+        case "keychain": return app.vault.passkeyKey == nil ? "empty" : "key"
         case "room": return Measure.room(front, app)
         case "back": return app.back.isEnabled ? "on" : "off"
         case "shield": return app.filter == nil ? "none" : "ready"

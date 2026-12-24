@@ -690,13 +690,13 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                             let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
                             sheet?.ask(Core.word("Unlock Bitwarden"), nil, fields: [passField], yes: Core.word("Unlock")) { said in
                                 Core.later("vault_unlock", ["keeper": "bitwarden", "password": said[0]], { $0 }) { r in
-                                    if r["ok"] as? Bool == true { sheet?.refresh() }
+                                    if r["ok"] as? Bool == true { self.app.vault.opened(); sheet?.refresh() }
                                     else { self.say("Bitwarden: \(r["error"] as? String ?? "")", sheet) }
                                 }
                             }
                         })
                     }
-                    rows.append(Row(Look.close, Core.word("Sign out")) { [weak sheet] in _ = Core.ask("bw_logout"); self.say(Core.word("Signed out of Bitwarden"), sheet); sheet?.refresh() })
+                    rows.append(Row(Look.close, Core.word("Sign out")) { [weak sheet] in _ = Core.ask("bw_logout"); self.app.vault.keepPasskeyKey(); self.say(Core.word("Signed out of Bitwarden"), sheet); sheet?.refresh() })
                 } else {
                     rows.append(Row(Look.lock, Core.word("Sign in"), note: Core.word("Your master password stays on this device. Only a proof of it is sent to sign in.")) { [weak sheet] in
                         let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
@@ -705,6 +705,8 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                         }
                     })
                 }
+                rows.append(toggle(Core.word("Ask for the master password for passkeys"),
+                                   Core.word("Off, your yes is enough, even while Bitwarden is locked: its key is then kept in this device's keyring"), "passkey_password", sheet))
                 cards.append(Sheet.card(rows))
             default:
                 cards.append(Sheet.card([
@@ -724,6 +726,7 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
         }
         Core.later("bw_login", req, { $0 }) { r in
             if r["ok"] as? Bool == true {
+                self.app.vault.opened()
                 self.say(Core.fill("Signed in to Bitwarden ({n} logins)", ["n": "\(r["count"] as? Int ?? 0)"]), sheet)
                 sheet?.refresh()
             } else if let list = r["two_factor"] as? [[String: Any]], let prov = list.first?["id"] as? Int {
@@ -827,7 +830,7 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                         let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
                         sheet?.ask(Core.word("Unlock vault"), nil, fields: [passField], yes: Core.word("Unlock")) { said in
                             Core.later("vault_unlock", ["keeper": keeper, "password": said[0]], { $0 }) { r in
-                                if r["ok"] as? Bool == true { sheet?.refresh() }
+                                if r["ok"] as? Bool == true { if keeper == "bitwarden" { self.app.vault.opened() }; sheet?.refresh() }
                                 else { self.say((r["error"] as? String) ?? "Failed", sheet) }
                             }
                         }

@@ -79,6 +79,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private(set) lazy var grid = Grid()   // both are made once the core has the language and the bookmarks
     private(set) lazy var newTab = NewTab()
     private(set) lazy var vault = Vault(self)
+    private(set) lazy var passkeys = Passkeys(self)
     struct AiTurn { let role: String; let content: String; let site: String }
     var aiTurns: [AiTurn] = []
     let menu = UIButton(type: .system), over = UIButton(type: .custom), strip = UIButton(type: .custom)
@@ -109,6 +110,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private var due = false, written = Data()
     private let scripts = WKUserContentController()
     private var pageScripts: [WKUserScript] = []
+    private var passkeyScript = "", keyed = false   // in pages only where Bitwarden keeps the passwords
     private var apart: WKWebsiteDataStore?   // the private tabs', in memory, for as long as there is one
 
     /// Pages kept live: the one in front and the two used before it.
@@ -123,6 +125,10 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         let words = Core.ask("page")
         for name in ["proof", "searchPage", "ready"] { scripts.add(self, name: name) }
         scripts.add(self, contentWorld: Vault.world, name: "searchForms")
+        scripts.add(self, name: "searchPasskey")
+        passkeyScript = words["passkeys"] as? String ?? ""
+        keyed = prefs["passwords"] as? String == "bitwarden"
+        vault.keepPasskeyKey()
         for (name, topOnly) in [("bridge", false), ("page", true)] {
             pageScripts.append(WKUserScript(source: words[name] as? String ?? "", injectionTime: .atDocumentStart, forMainFrameOnly: topOnly))
         }
@@ -253,7 +259,11 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         return view
     }
 
+    /// Whether the person has this tab's page before them, with nothing over it.
+    func reads(_ tab: Tab) -> Bool { tab === front && presentedViewController == nil && grid.isHidden && tab.view?.window != nil && !field.isFirstResponder }
+
     private func drop(_ tab: Tab) {
+        passkeys.gone(tab)
         tab.watching = []
         tab.view?.stopLoading()
         tab.view?.removeFromSuperview()
@@ -281,6 +291,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func bring(_ tab: Tab) {
         if tab !== front {
             stopEditing()
+            passkeys.decline()
             pose(front)
         }
         front = tab
@@ -713,6 +724,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private func eased() {
         scripts.removeAllUserScripts()
         pageScripts.forEach(scripts.addUserScript)
+        if keyed { scripts.addUserScript(WKUserScript(source: passkeyScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
         scripts.addUserScript(WKUserScript(source: Ease.call, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
 
@@ -733,6 +745,13 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     func settled(_ name: String?) {
         prefs = Core.ask("settings")
+        if name == nil || name == "passwords" || name == "passkey_password" { vault.keepPasskeyKey() }
+        if keyed != (prefs["passwords"] as? String == "bitwarden") {
+            // A page has its scripts from its start: those open are opened again.
+            keyed.toggle()
+            eased()
+            for tab in tabs where tab.shown && tab.lost == nil && !tab.died { tab.view?.reload() }
+        }
         guard let window = home else { return }
         switch name {
         case "theme": wear(window); lit(window)
@@ -1144,6 +1163,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         switch message.name {
         case "proof": heard.append("\(message.body)")
         case "searchForms": if let view = message.webView, let tab = tab(view) { vault.onFormMessage(tab, message) }
+        case "searchPasskey": if let view = message.webView, let tab = tab(view) { passkeys.hear(tab, message) }
         case "ready": if let view = message.webView, let tab = tab(view) { dusk(tab); Ease.dress(view) }
         default:
             guard message.frameInfo.isMainFrame, let view = message.webView, let tab = tab(view), !tab.secret,
@@ -1170,6 +1190,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     // Shown once the first of it is here: until then it is an empty white, over a dark app too.
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tab(view) else { return }
+        passkeys.gone(tab)   // another page, not a step within the one
         (tab.shown, tab.lost, tab.died, tab.reading, tab.dusky, tab.starting) = (true, nil, false, false, false, nil)
         if let here = view.url, here.absoluteString != "about:blank" { tab.url = here }
         if tab === front { shrink(false) }
@@ -1204,6 +1225,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     /// A page that stops is opened again by itself, twice; the third time in a row it is said.
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
         guard let tab = tab(view) else { return }
+        passkeys.gone(tab)
         tab.deaths = Date.now.timeIntervalSince(tab.fell) > 60 ? 1 : tab.deaths + 1
         tab.fell = .now
         tab.starting = nil

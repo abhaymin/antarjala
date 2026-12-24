@@ -9,7 +9,7 @@ import WebKit
 @MainActor
 final class Vault {
     private unowned let app: Screen
-    private let keychainAccount = "antarjala_vault_device_key"
+    private let keychainAccount = "antarjala_vault_device_key", bitwardenAccount = "antarjala_bitwarden_key"
     private let keychainService = "antarjala.vault"
     private var pending: (tab: Tab, url: String, user: String, pass: String)?
     private var clearWork: DispatchWorkItem?
@@ -18,11 +18,11 @@ final class Vault {
 
     init(_ app: Screen) { self.app = app }
 
-    private func loadDeviceKey() -> String? {
+    private func kept(_ account: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
@@ -32,25 +32,41 @@ final class Vault {
         return String(data: data, encoding: .utf8)
     }
 
-    func storeDeviceKey(_ b64: String) {
-        let data = Data(b64.utf8)
+    func storeDeviceKey(_ b64: String) { keep(keychainAccount, b64) }
+
+    /// Kept for this device alone, and read only while it is unlocked; nothing takes away what there was.
+    private func keep(_ account: String, _ b64: String?) {
         let match: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
+            kSecAttrAccount as String: account,
         ]
         SecItemDelete(match as CFDictionary)
+        guard let b64 else { return }
         var add = match
-        add[kSecValueData as String] = data
+        add[kSecValueData as String] = Data(b64.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         SecItemAdd(add as CFDictionary, nil)
     }
+
+    /// Bitwarden's key, there only where passkeys work without the master password.
+    var passkeyKey: String? { kept(bitwardenAccount) }
+
+    /// Keeps the open vault's key where passkeys work without the master password, and takes it away where they don't.
+    func keepPasskeyKey() {
+        let wanted = !(app.prefs["passkey_password"] as? Bool ?? true) && app.prefs["passwords"] as? String == "bitwarden"
+        guard wanted, Core.ask("vault_status")["bw_connected"] as? Bool == true else { return keep(bitwardenAccount, nil) }
+        if let key = Core.ask("bw_key")["key"] as? String { keep(bitwardenAccount, key) }
+    }
+
+    /// Bitwarden was opened, or signed in to.
+    func opened() { if !(app.prefs["passkey_password"] as? Bool ?? true) { keepPasskeyKey() } }
 
     func ensureSelfOpen() -> Bool {
         let st = Core.ask("vault_status")
         if st["unlocked"] as? Bool == true { return true }
         if st["has_master"] as? Bool == true { return false }
-        if let dk = loadDeviceKey(), Core.ask("vault_unlock", ["device_key": dk])["ok"] as? Bool == true {
+        if let dk = kept(keychainAccount), Core.ask("vault_unlock", ["device_key": dk])["ok"] as? Bool == true {
             return true
         }
         var bytes = [UInt8](repeating: 0, count: 64)
@@ -105,8 +121,8 @@ final class Vault {
     }
 
     /// Runs a script only in a page of that site: another may have come since it asked.
-    private func run(_ tab: Tab, at origin: String, _ script: String) {
-        tab.view?.evaluateJavaScript("if (location.origin === \(enc(origin))) { \(script) }", in: nil, in: Self.world)
+    func run(_ tab: Tab, at origin: String, _ script: String, in world: WKContentWorld = Vault.world) {
+        tab.view?.evaluateJavaScript("if (location.origin === \(enc(origin))) { \(script) }", in: nil, in: world)
     }
 
     private func enc(_ s: String) -> String {
