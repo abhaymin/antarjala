@@ -882,6 +882,9 @@ impl Browser {
     pub fn select(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_editing(cx);
         let Some(space) = self.spaces.iter().position(|s| s.tabs.iter().any(|t| t.id == id)) else { return };
+        let prev = self.active();
+        let was_blank = self.tab(prev).map_or(false, |t| t.url.is_empty());
+        let changed = prev != id;
         if self.peek.as_ref().map_or(false, |p| p.from != id) {
             self.close_peek(cx);
         }
@@ -910,9 +913,9 @@ impl Browser {
         if !self.field_open {
             self.focus_page(cx);
         }
-        if self.blank_in_front() && !self.field_open {
+        if self.blank_in_front() && (!self.field_open || changed || self.mode != Mode::Address) {
             self.open_field(Mode::Address, window, cx);
-        } else if !self.blank_in_front() && self.field_open && self.mode == Mode::Address && self.typed.is_empty() {
+        } else if !self.blank_in_front() && self.field_open && self.mode == Mode::Address && (self.typed.is_empty() || was_blank) {
             // The field a blank tab was showing doesn't follow to a tab with a page.
             self.field_open = false;
             self.overlay();
@@ -1247,9 +1250,9 @@ impl Browser {
         cx.notify();
     }
 
-    /// The tab in front has no page yet (not Settings, which is a page of its own).
+    /// The active tab has no page yet — whether alone or inside a split view.
     pub fn blank_in_front(&self) -> bool {
-        self.cur().split().is_none() && self.tab(self.active()).map_or(false, |t| t.url.is_empty())
+        self.tab(self.active()).map_or(false, |t| t.url.is_empty())
     }
 
     /// Whether something of the browser's is open over the page, so Esc in the page is the browser's.
@@ -1423,6 +1426,8 @@ impl Browser {
                 self.field_open = false;
                 self.refocus = false;
                 self.ai_input.update(cx, |s, cx| s.focus(window, cx));
+            } else if self.blank_in_front() {
+                self.open_field(Mode::Address, window, cx);
             }
             cx.notify();
             return;
@@ -1432,6 +1437,9 @@ impl Browser {
         }
         if self.panel.as_deref() == Some(which) {
             self.close_panel(cx);
+            if self.blank_in_front() {
+                self.open_field(Mode::Address, window, cx);
+            }
             return;
         }
         self.field_open = false;
@@ -2714,9 +2722,16 @@ impl Browser {
         match cmd {
             Escape => {
                 if self.field_open {
-                    self.close_field(cx)
+                    if self.blank_in_front() && self.mode == Mode::Tabs {
+                        self.open_field(Mode::Address, window, cx);
+                    } else {
+                        self.close_field(cx)
+                    }
                 } else if self.panel.is_some() {
-                    self.close_panel(cx)
+                    self.close_panel(cx);
+                    if self.blank_in_front() {
+                        self.open_field(Mode::Address, window, cx);
+                    }
                 } else if self.find_open {
                     self.close_find(cx)
                 } else if self.editing.is_some() {

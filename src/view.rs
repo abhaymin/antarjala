@@ -1640,7 +1640,15 @@ impl Browser {
                             inset: false,
                         }])
                     })
-                    .when(split.is_some(), |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |b, _, w, cx| if b.active() != id { b.select(id, w, cx) })))
+                    .when(split.is_some(), |d| {
+                        d.on_mouse_down(MouseButton::Left, cx.listener(move |b, _, w, cx| {
+                            if b.active() != id {
+                                b.select(id, w, cx);
+                            } else if b.blank_in_front() && !b.field_open {
+                                b.open_field(Mode::Address, w, cx);
+                            }
+                        }))
+                    })
                     .child(self.half(id, p, cx)),
             )
             .into_any_element()
@@ -1750,8 +1758,13 @@ impl Browser {
             }
             _ => {
                 let blank = self.tab(id).map_or(true, |t| t.url.is_empty());
+                let show_prompt = blank && !(self.field_open && id == self.active());
                 let ground = if self.wall_behind() { div().size_full() } else { self.wall(p) };
-                ground.relative().when(blank && self.settings.tiles, |d| d.child(self.tiles_row(p, cx))).into_any_element()
+                ground
+                    .relative()
+                    .when(show_prompt, |d| d.child(self.blank_field_prompt(id, p, cx)))
+                    .when(blank && self.settings.tiles, |d| d.child(self.tiles_row(p, cx)))
+                    .into_any_element()
             }
         }
     }
@@ -1846,8 +1859,8 @@ impl Browser {
                 }))
                 .into_any_element()
         };
-        div().absolute().top(px(170.)).left_0().right_0().flex().justify_center().child(
-            div().w(px(560.)).flex().flex_wrap().justify_center().gap(px(6.)).children(tiles).child(plus),
+        div().absolute().top(px(170.)).left_0().right_0().px(px(16.)).flex().justify_center().child(
+            div().w(px(560.)).max_w_full().flex().flex_wrap().justify_center().gap(px(6.)).children(tiles).child(plus),
         )
     }
 
@@ -1889,6 +1902,45 @@ impl Browser {
                 spread_radius: px(0.),
                 inset: false,
             }])
+    }
+
+    fn blank_field_prompt(&self, id: u64, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .top(px(96.))
+            .flex()
+            .justify_center()
+            .px(px(16.))
+            .left_0()
+            .right_0()
+            .child(
+                self.card(p)
+                    .id(("blank-field", id))
+                    .w(px(560.))
+                    .max_w_full()
+                    .cursor_text()
+                    .hover(|st| st.border_color(p.muted))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |b, _, w, cx| {
+                        cx.stop_propagation();
+                        b.select(id, w, cx);
+                        if !b.field_open {
+                            b.open_field(Mode::Address, w, cx);
+                        }
+                    }))
+                    .child(
+                        div()
+                            .h(px(40.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .text_size(px(17.))
+                            .text_color(p.muted)
+                            .child(div().flex_1().min_w_0().truncate().child(tr("Search or enter address").to_string()))
+                            .child(div().flex_none().child(icon("search", 15.))),
+                    ),
+            )
     }
 
     fn field_card(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2225,7 +2277,12 @@ impl Browser {
                                     .on_click(cx.listener(|b, _, w, cx| b.toggle_ai_dock_mode(w, cx))),
                             )
                         })
-                        .child(glyph("panel-x", "close", p, cx, |b, _, cx| b.close_panel(cx))),
+                        .child(glyph("panel-x", "close", p, cx, |b, w, cx| {
+                            b.close_panel(cx);
+                            if b.blank_in_front() {
+                                b.open_field(Mode::Address, w, cx);
+                            }
+                        })),
                 )
                 .when(searchable, |d| {
                     d.child(div().px(px(4.)).h(px(34.)).flex().items_center().child(Input::new(&self.query).appearance(false)))
@@ -2809,8 +2866,11 @@ impl Browser {
                             .child(icon("panel-right-close", 14.))
                             .on_click(cx.listener(|b, _, w, cx| b.toggle_ai_dock_mode(w, cx))),
                     )
-                    .child(glyph("ai-dock-x", "close", p, cx, |b, _, cx| {
+                    .child(glyph("ai-dock-x", "close", p, cx, |b, w, cx| {
                         b.ai_dock_open = false;
+                        if b.blank_in_front() {
+                            b.open_field(Mode::Address, w, cx);
+                        }
                         cx.notify();
                     })),
             )

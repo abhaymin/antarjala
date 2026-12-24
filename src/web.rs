@@ -375,8 +375,11 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
             // A press in another page of the split puts the keyboard there.
             if id != b.active() && b.shown().contains(&id) {
                 b.cur_mut().active = id;
+                b.close_field(cx);
                 b.save_soon(cx);
                 cx.notify();
+            } else if id == b.active() && b.field_open {
+                b.close_field(cx);
             }
             crate::ext::close_popup(b, cx)
         }
