@@ -39,17 +39,26 @@ class Shelf(app: MainActivity, private val kind: Kind) : Sheet(app, Core.word(ki
     private class Day(val name: String, val from: Long)
 
     private var items: List<Any> = listOf()   // days and entries, in order
+    private var dlFilter = "all"
     val field = EditText(app)
     private val empty = Look.text(app, "", 16f, Look.quiet).apply { gravity = Gravity.CENTER }
     private val list = ListView(app)
     private val rows = Rows()
-    private val clear = Look.text(app, Core.word("Clear history"), 17f).apply {
+    private val clear = Look.text(app, Core.word(if (kind == Kind.Downloads) "Clear finished" else "Clear history"), 17f).apply {
         gravity = Gravity.CENTER
         minHeight = app.dp(48)
         setPadding(app.dp(12), 0, app.dp(12), 0)
         background = Look.pressable(app, 0, 16)
-        setOnClickListener { app.lay(Ask(app, Core.word("Clear history"), Core.word("Delete"), true) { forget("from" to 0) }) }
+        setOnClickListener {
+            if (kind == Kind.Downloads) {
+                app.downloads.clearFinished()
+                fill()
+            } else {
+                app.lay(Ask(app, Core.word("Clear history"), Core.word("Delete"), true) { forget("from" to 0) })
+            }
+        }
     }
+    private val filterBox = LinearLayout(app).apply { orientation = LinearLayout.VERTICAL }
 
     val names get() = items.filterIsInstance<Entry>().map { it.title }
 
@@ -77,13 +86,19 @@ class Shelf(app: MainActivity, private val kind: Kind) : Sheet(app, Core.word(ki
             setPadding(app.dp(16), app.dp(8), app.dp(16), app.dp(8))
             addView(heading)
             addView(field, LinearLayout.LayoutParams(MATCH_PARENT, app.dp(44)).apply { topMargin = app.dp(16) })
+            if (kind == Kind.Downloads) {
+                addView(filterBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(12) })
+                drawFilters()
+            }
         }
         list.addHeaderView(header, null, false)
         list.divider = null
         list.adapter = rows
         list.setOnItemClickListener { _, _, at, _ -> (items.getOrNull(at - 1) as? Entry)?.let(::open) }
         list.setOnItemLongClickListener { _, view, at, _ -> (items.getOrNull(at - 1) as? Entry)?.let { more(view, it) }; true }
-        if (kind == Kind.History) head.addView(clear, FrameLayout.LayoutParams(WRAP_CONTENT, app.dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = app.dp(8) })
+        if (kind == Kind.History || kind == Kind.Downloads) {
+            head.addView(clear, FrameLayout.LayoutParams(WRAP_CONTENT, app.dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = app.dp(8) })
+        }
         val whole = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, app.top, 0, 0)
@@ -135,17 +150,35 @@ class Shelf(app: MainActivity, private val kind: Kind) : Sheet(app, Core.word(ki
         else -> DateUtils.formatDateTime(app, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY)
     }.replaceFirstChar { it.uppercase() }
 
+    private fun drawFilters() {
+        filterBox.removeAllViews()
+        filterBox.addView(Page.choices(app, listOf(
+            "all" to Core.word("All"),
+            "active" to Core.word("Active"),
+            "done" to Core.word("Completed"),
+        ), dlFilter) {
+            dlFilter = it
+            drawFilters()
+            fill()
+        })
+    }
+
     private fun files(text: String): List<Entry> {
         val all = Core.ask("downloads").optJSONArray("files") ?: return listOf()
         return (0 until all.length()).map { all.getJSONObject(it) }.mapNotNull {
             val name = it.optString("path")
-            if (text.isNotEmpty() && !name.contains(text, true)) return@mapNotNull null
+            val url = it.optString("url")
+            if (text.isNotEmpty() && !name.contains(text, true) && !url.contains(text, true)) return@mapNotNull null
             val file = File(app.downloads.folder, name)
             val part = app.downloads.part(name)
             val done = it.optBoolean("done") && file.exists()
+            when (dlFilter) {
+                "active" -> if (part == null) return@mapNotNull null
+                "done" -> if (!done || part != null) return@mapNotNull null
+            }
             val state = part?.let { p -> "${(p * 100).toInt()}%" } ?: if (done) android.text.format.Formatter.formatShortFileSize(app, file.length()) else Core.word("Stopped")
-            val host = Core.ask("host", "url" to it.optString("url")).optString("text")
-            Entry("", name, listOf(state, host).filter(String::isNotEmpty).joinToString(" · "), name, done)
+            val host = Core.ask("host", "url" to url).optString("text")
+            Entry(url, name, listOf(state, host).filter(String::isNotEmpty).joinToString(" · "), name, done)
         }
     }
 
@@ -170,15 +203,32 @@ class Shelf(app: MainActivity, private val kind: Kind) : Sheet(app, Core.word(ki
 
     private fun more(at: View, one: Entry) {
         PopupMenu(app, at).apply {
-            if (kind != Kind.Downloads) {
+            if (kind == Kind.Downloads) {
+                if (one.done) {
+                    menu.add(Core.word("Open")).setOnMenuItemClickListener { app.downloads.open(one.file); true }
+                }
+                if (one.url.isNotEmpty()) {
+                    menu.add(Core.word("Copy link")).setOnMenuItemClickListener {
+                        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(one.title, one.url))
+                        app.note(Core.word("Copied"))
+                        true
+                    }
+                }
+                menu.add(Core.word("Remove from list")).setOnMenuItemClickListener {
+                    app.downloads.removeRecordOnly(one.file)
+                    fill()
+                    true
+                }
+                menu.add(Core.word("Delete")).setOnMenuItemClickListener { remove(one); true }
+            } else {
                 menu.add(Core.word("Open in a new tab")).setOnMenuItemClickListener { leave(); app.open(one.url, false); true }
                 menu.add(Core.word("Open in a private tab")).setOnMenuItemClickListener { leave(); app.open(one.url, true); true }
                 menu.add(Core.word("Copy Address")).setOnMenuItemClickListener {
                     app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(one.title, one.url)); true
                 }
                 menu.add(Core.word("Add to Home Tiles")).setOnMenuItemClickListener { app.addTile(one.url, one.title); true }
+                menu.add(Core.word("Delete")).setOnMenuItemClickListener { remove(one); true }
             }
-            menu.add(Core.word("Delete")).setOnMenuItemClickListener { remove(one); true }
         }.show()
     }
 

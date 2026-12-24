@@ -744,6 +744,16 @@ mod tests {
         assert_eq!(hits[0].user, "alice@example.com");
         assert!(hits[0].has_totp);
 
+        let rpc_search: serde_json::Value = serde_json::from_str(&crate::phone::call(r#"{"op":"vault_search","text":"example.com"}"#)).unwrap();
+        let rpc_item = &rpc_search["items"][0];
+        assert_eq!(rpc_item["url"], "https://example.com/login");
+        assert_eq!(rpc_item["is_weak"], false);
+        assert_eq!(rpc_item["is_reused"], false);
+        let rpc_entry: serde_json::Value = serde_json::from_str(&crate::phone::call(&serde_json::json!({"op":"vault_entry","id":id}).to_string())).unwrap();
+        assert_eq!(rpc_entry["user"], "alice@example.com");
+        assert_eq!(rpc_entry["pass"], "Sup3r!LongPassword");
+        assert_eq!(rpc_entry["url"], "https://example.com/login");
+
         // Wrong host blocked by get_secret verify_url.
         assert!(get_secret(&id, Some("https://evil.org/"), true).is_err());
         let sec = get_secret(&id, Some("https://example.com/"), true).unwrap();

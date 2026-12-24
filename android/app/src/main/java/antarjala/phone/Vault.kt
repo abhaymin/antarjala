@@ -9,6 +9,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.View
+import antarjala.phone.Look.dp
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -27,6 +28,9 @@ class Vault(private val app: MainActivity) {
     private val main = Handler(Looper.getMainLooper())
     private var pending: Triple<Tab, String, Pair<String, String>>? = null // tab, url, (user, pass)
     private var clearClipRunnable: Runnable? = null
+    val breaches = HashMap<String, Int>()
+    private var searchQuery = ""
+    private var filter = "all"
 
     private fun prefsStore() = app.getSharedPreferences("antarjala_vault", Context.MODE_PRIVATE)
 
@@ -204,30 +208,116 @@ class Vault(private val app: MainActivity) {
         main.postDelayed(r, secs * 1000L)
     }
 
-    /** Full Vault List page (Self-Vault or synced Bitwarden/Vaultwarden items). */
+    /** Full Vault Manager page (Self-Vault or synced Bitwarden/Vaultwarden items) with search, filters, Add/Edit/Reveal, and HIBP breach check. */
     fun listPage(): Page = Page(app, { Core.word("Passwords") }) { page ->
         val keeper = app.prefs.optString("passwords", "browser")
         if (keeper == "browser") ensureSelfOpen()
-        val res = Core.ask("vault_search", "text" to "")
+        val res = Core.ask("vault_search", "text" to searchQuery)
         val locked = res.optBoolean("locked")
         val items = res.optJSONArray("items") ?: JSONArray()
-        val top = card(app, listOf(
-            Row(app, R.drawable.plus, Core.word("Generate")) {
-                val pw = Core.ask("vault_generate", "length" to 20).optString("password")
-                copySecret(pw)
-            },
-            Row(app, R.drawable.lock, Core.word("Lock")) {
-                Core.ask("vault_lock")
-                page.say(Core.word("Vault locked"))
-                page.refresh()
-            },
-        ))
+        val st = Core.ask("vault_status")
+        val hr = st.optJSONObject("health")
+        val total = hr?.optInt("total") ?: items.length()
+        val weakCount = hr?.optInt("weak") ?: 0
+        val reusedCount = hr?.optInt("reused") ?: 0
+        val breachedCount = breaches.values.count { it > 0 }
+        val healthText = buildList {
+            add(Core.fill("{n} saved logins", "n" to total.toString()))
+            if (weakCount > 0) add(Core.fill("{n} weak", "n" to weakCount.toString()))
+            if (reusedCount > 0) add(Core.fill("{n} reused", "n" to reusedCount.toString()))
+            if (breachedCount > 0) add("Breached ($breachedCount)")
+        }.joinToString(" · ")
+
+        val actionRows = ArrayList<View>()
+        if (!locked) {
+            actionRows += Page.block(app, Core.word("Passwords"), healthText)
+            actionRows += Row(app, R.drawable.plus, Core.word("Add login")) {
+                val gen = Core.ask("vault_generate", "length" to 20).optString("password")
+                app.lay(Ask(app, Core.word("Add login"), Core.word("Save"), false, null, listOf(
+                    "Site URL (https://...)" to "",
+                    "Name" to "",
+                    "Username" to "",
+                    "Password" to gen,
+                    "TOTP secret (optional)" to "",
+                    "Notes" to "",
+                )) { said ->
+                    val url = said.getOrNull(0).orEmpty()
+                    val name = said.getOrNull(1).orEmpty().ifEmpty { Core.ask("host", "url" to url).optString("text") }
+                    Thread {
+                        val r = Core.ask(
+                            "vault_save",
+                            "url" to url,
+                            "name" to name,
+                            "user" to said.getOrNull(2).orEmpty(),
+                            "pass" to said.getOrNull(3).orEmpty(),
+                            "totp" to said.getOrNull(4).orEmpty(),
+                            "notes" to said.getOrNull(5).orEmpty(),
+                        )
+                        main.post {
+                            if (r.optBoolean("ok")) {
+                                page.say(Core.word("Saved to your vault"))
+                                page.refresh()
+                            } else page.say(r.optString("error", "Could not save"))
+                        }
+                    }.start()
+                })
+            }
+            actionRows += Row(app, R.drawable.shield, Core.word("Check breaches (HIBP)"), Core.word("Uses k-anonymity (only a 5-char SHA-1 prefix is sent)")) {
+                page.say(Core.word("Thinking…"))
+                Thread {
+                    val r = Core.ask("vault_hibp_check")
+                    main.post {
+                        if (r.has("error")) {
+                            page.say(r.optString("error"))
+                        } else {
+                            breaches.clear()
+                            val obj = r.optJSONObject("results")
+                            if (obj != null) {
+                                val keys = obj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    breaches[k] = obj.optInt(k, 0)
+                                }
+                            }
+                            val checked = r.optInt("checked")
+                            val found = r.optInt("breached")
+                            page.say(if (found > 0) "Checked $checked logins: $found breached" else "Checked $checked logins: no breaches found")
+                            page.refresh()
+                        }
+                    }
+                }.start()
+            }
+        }
+        actionRows += Row(app, R.drawable.key, Core.word("Generate")) {
+            val pw = Core.ask("vault_generate", "length" to 20).optString("password")
+            copySecret(pw)
+        }
+        if (!locked && keeper == "bitwarden") {
+            actionRows += Row(app, R.drawable.retry, Core.word("Sync")) {
+                Thread {
+                    val r = Core.ask("bw_sync")
+                    main.post {
+                        if (r.optBoolean("ok")) page.say(Core.fill("Synced {n} logins from Bitwarden", "n" to r.optInt("count").toString()))
+                        else page.say("Bitwarden: ${r.optString("error")}")
+                        page.refresh()
+                    }
+                }.start()
+            }
+        }
+        actionRows += Row(app, R.drawable.lock, Core.word("Lock")) {
+            breaches.clear()
+            Core.ask("vault_lock")
+            page.say(Core.word("Vault locked"))
+            page.refresh()
+        }
+        val top = card(app, actionRows)
+
         if (locked) {
             return@Page listOf(top, card(app, listOf(
                 Row(app, R.drawable.lock, Core.word("Vault is locked"), Core.word("Unlock in Settings › Passwords")) {
                     app.lay(Ask(app, Core.word("Unlock vault"), Core.word("Unlock"), false, null, listOf(Core.word("Master password") to "")) { said ->
                         Thread {
-                            val r = Core.ask("vault_unlock", "password" to said[0])
+                            val r = Core.ask("vault_unlock", "keeper" to keeper, "password" to said[0])
                             main.post {
                                 if (r.optBoolean("ok")) page.refresh() else page.say(r.optString("error", "Failed"))
                             }
@@ -236,38 +326,213 @@ class Vault(private val app: MainActivity) {
                 }
             )))
         }
+
+        // Search & Filter card
+        val searchBox = android.widget.EditText(app).apply {
+            hint = Core.word("Search passwords")
+            setText(searchQuery)
+            setSingleLine()
+            textSize = 15f
+            setTextColor(Look.ink)
+            setHintTextColor(Look.quiet)
+            background = Look.round(app, Look.wash, 12)
+            setPadding(app.dp(12), app.dp(8), app.dp(12), app.dp(8))
+            minHeight = app.dp(44)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                    searchQuery = text.toString().trim()
+                    page.refresh()
+                    true
+                } else false
+            }
+        }
+        val searchRow = android.widget.LinearLayout(app).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(app.dp(16), app.dp(12), app.dp(16), app.dp(8))
+            addView(searchBox, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Look.text(app, Core.word("Search"), 14f, Look.ink, 600).apply {
+                gravity = android.view.Gravity.CENTER
+                minHeight = app.dp(44)
+                setPadding(app.dp(12), 0, app.dp(12), 0)
+                background = Look.pressable(app, Look.wash, 12)
+                setOnClickListener {
+                    searchQuery = searchBox.text.toString().trim()
+                    page.refresh()
+                }
+            }, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, app.dp(44)).apply { marginStart = app.dp(8) })
+        }
+        val filterScroll = android.widget.HorizontalScrollView(app).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(app.dp(16), app.dp(4), app.dp(16), app.dp(12))
+            val row = android.widget.LinearLayout(app)
+            listOf(
+                "all" to Core.word("All"),
+                "weak" to Core.word("Weak"),
+                "reused" to Core.word("Reused"),
+                "totp" to "2FA",
+                "breached" to Core.word("Breached"),
+            ).forEachIndexed { idx, (fid, label) ->
+                val selected = filter == fid
+                row.addView(Look.text(app, label, 13f, if (selected) Look.ground else Look.ink, if (selected) 600 else 400).apply {
+                    gravity = android.view.Gravity.CENTER
+                    minHeight = app.dp(44)
+                    setPadding(app.dp(14), 0, app.dp(14), 0)
+                    background = Look.round(app, if (selected) Look.ink else Look.wash, 14)
+                    setOnClickListener {
+                        filter = fid
+                        page.refresh()
+                    }
+                }, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, app.dp(44)).apply {
+                    if (idx > 0) marginStart = app.dp(8)
+                })
+            }
+            addView(row)
+        }
+        val searchCard = card(app, listOf(searchRow, filterScroll))
+
         val rows = ArrayList<View>()
         for (i in 0 until items.length()) {
             val one = items.getJSONObject(i)
             val id = one.optString("id")
             val host = one.optString("host").removePrefix("www.")
+            val url = one.optString("url")
+            val title = host.ifEmpty { one.optString("name") }
             val user = one.optString("user")
             val hasTotp = one.optBoolean("has_totp")
-            rows += Row(app, R.drawable.key, host.ifEmpty { one.optString("name") }, user.ifEmpty { null }, Row.End.Chevron) {
-                val actions = ArrayList<View>()
-                actions += Row(app, R.drawable.key, Core.word("Copy Password")) {
-                    val sec = Core.ask("vault_get", "id" to id)
-                    if (sec.has("pass")) copySecret(sec.optString("pass"))
-                }
-                if (hasTotp) {
-                    actions += Row(app, R.drawable.shield, Core.word("Copy TOTP")) {
-                        val sec = Core.ask("vault_get", "id" to id)
-                        if (sec.has("totp") && !sec.isNull("totp")) copySecret(sec.optString("totp"))
-                    }
-                }
-                actions += Row(app, R.drawable.trash, Core.word("Delete")) {
-                    Thread {
-                        Core.ask("vault_delete", "id" to id)
-                        main.post { page.refresh() }
-                    }.start()
-                }
-                app.lay(Page(app, { host.ifEmpty { one.optString("name") } }) { listOf(card(app, actions)) })
+            val isWeak = one.optBoolean("is_weak")
+            val isReused = one.optBoolean("is_reused")
+            val breachCount = breaches[id] ?: 0
+            val keep = when (filter) {
+                "weak" -> isWeak
+                "reused" -> isReused
+                "totp" -> hasTotp
+                "breached" -> breachCount > 0
+                else -> true
+            }
+            if (!keep) continue
+            val badges = buildList {
+                if (user.isNotEmpty()) add(user)
+                if (hasTotp) add("2FA")
+                if (isWeak) add(Core.word("Weak"))
+                if (isReused) add(Core.word("Reused"))
+                if (breachCount > 0) add("Breached ($breachCount)")
+            }.joinToString(" · ")
+            rows += Row(app, if (breachCount > 0) R.drawable.shield else R.drawable.key, title, badges.ifEmpty { null }, Row.End.Chevron) {
+                app.lay(detailPage(id, title, url, user, hasTotp, page))
             }
         }
         if (rows.isEmpty()) {
             rows += Page.block(app, Core.word("No saved passwords yet"), Core.word("Sign in to a site or add logins in your vault"))
         }
-        listOf(top, card(app, rows))
+        listOf(top, searchCard, card(app, rows))
+    }
+
+    private fun detailPage(id: String, title: String, initialUrl: String, initialUser: String, hasTotp: Boolean, parent: Page): Page {
+        var revealed = false
+        return Page(app, { title }) { detail ->
+            val sec = Core.ask("vault_entry", "id" to id)
+            val url = sec.optString("url", initialUrl)
+            val name = sec.optString("name", title).ifEmpty { title }
+            val user = sec.optString("user", initialUser)
+            val pass = sec.optString("pass")
+            val totp = sec.optString("totp")
+            val notes = sec.optString("notes")
+            val breachCount = breaches[id]
+            val shownPass = if (revealed) pass else "•".repeat(pass.length.coerceIn(8, 16))
+            val info = ArrayList<View>()
+            if (url.isNotEmpty()) info += Page.block(app, Core.word("Site"), url)
+            if (user.isNotEmpty()) info += Page.block(app, Core.word("Username"), user)
+            info += Page.block(app, Core.word("Password"), shownPass)
+            if (breachCount != null) {
+                info += Page.block(app, "HIBP", if (breachCount > 0) "Breached ($breachCount)" else "Not found in known breaches")
+            }
+            if (notes.isNotEmpty()) info += Page.block(app, Core.word("Notes"), notes)
+
+            val actions = ArrayList<View>()
+            actions += Row(app, R.drawable.lock, if (revealed) Core.word("Hide password") else Core.word("Reveal password")) {
+                revealed = !revealed
+                detail.refresh()
+            }
+            if (user.isNotEmpty()) {
+                actions += Row(app, R.drawable.globe, Core.word("Copy Username")) {
+                    val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("username", user))
+                    detail.say(Core.word("Copied"))
+                }
+            }
+            actions += Row(app, R.drawable.key, Core.word("Copy Password")) {
+                if (pass.isNotEmpty()) copySecret(pass)
+            }
+            if (hasTotp) {
+                actions += Row(app, R.drawable.shield, Core.word("Copy TOTP")) {
+                    val live = Core.ask("vault_get", "id" to id)
+                    val code = live.optString("totp")
+                    if (code.isNotEmpty() && code != "null") copySecret(code)
+                }
+            }
+            actions += Row(app, R.drawable.pen, Core.word("Edit login")) {
+                app.lay(Ask(app, Core.word("Edit login"), Core.word("Save"), false, null, listOf(
+                    "Site URL" to url,
+                    "Name" to name,
+                    "Username" to user,
+                    "Password" to pass,
+                    "TOTP secret (optional)" to totp,
+                    "Notes" to notes,
+                )) { said ->
+                    Thread {
+                        val r = Core.ask(
+                            "vault_save",
+                            "id" to id,
+                            "url" to said.getOrNull(0).orEmpty(),
+                            "name" to said.getOrNull(1).orEmpty(),
+                            "user" to said.getOrNull(2).orEmpty(),
+                            "pass" to said.getOrNull(3).orEmpty(),
+                            "totp" to said.getOrNull(4).orEmpty(),
+                            "notes" to said.getOrNull(5).orEmpty(),
+                        )
+                        main.post {
+                            if (r.optBoolean("ok")) {
+                                detail.say(Core.word("Saved to your vault"))
+                                detail.refresh()
+                                parent.refresh()
+                            } else detail.say(r.optString("error", "Could not save"))
+                        }
+                    }.start()
+                })
+            }
+            actions += Row(app, R.drawable.shield, Core.word("Check breaches (HIBP)")) {
+                if (pass.isEmpty()) return@Row
+                detail.say(Core.word("Thinking…"))
+                Thread {
+                    val r = Core.ask("vault_hibp_check", "password" to pass)
+                    main.post {
+                        if (r.has("error")) {
+                            detail.say(r.optString("error"))
+                        } else {
+                            val c = r.optInt("count", 0)
+                            breaches[id] = c
+                            detail.say(if (c > 0) "Breached ($c times)" else "Not found in known breaches")
+                            detail.refresh()
+                            parent.refresh()
+                        }
+                    }
+                }.start()
+            }
+            actions += Row(app, R.drawable.trash, Core.word("Delete")) {
+                app.lay(Ask(app, title, Core.word("Delete"), true) {
+                    Thread {
+                        Core.ask("vault_delete", "id" to id)
+                        main.post {
+                            breaches.remove(id)
+                            detail.leave()
+                            parent.refresh()
+                        }
+                    }.start()
+                })
+            }
+            listOf(card(app, info), card(app, actions))
+        }
     }
 
     /** Async Bitwarden / Vaultwarden sign-in flow with automatic 2FA prompt support. */

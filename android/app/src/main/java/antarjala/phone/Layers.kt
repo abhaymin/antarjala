@@ -221,7 +221,11 @@ class Ask(
             textSize = 16f
             setTextColor(Look.ink)
             setHintTextColor(Look.quiet)
-            val isSecret = hint.contains("password", ignoreCase = true) || hint.contains("passphrase", ignoreCase = true)
+            val isSecret = hint.contains("password", ignoreCase = true) ||
+                hint.contains("passphrase", ignoreCase = true) ||
+                hint.contains("api key", ignoreCase = true) ||
+                hint.contains("token", ignoreCase = true) ||
+                hint.contains("secret", ignoreCase = true)
             inputType = if (isSecret) {
                 android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             } else {
