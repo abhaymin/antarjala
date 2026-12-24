@@ -116,7 +116,7 @@ class Script(first: MainActivity, script: String) {
             }
             "speak" -> { Speech.choose(app, if (rest == "-") null else rest); then(4000) }
             "fill" -> {   // the fields of a question, with | between
-                (app.layers.lastOrNull() as? Ask)?.boxes?.zip(rest.split(" | "))?.forEach { (box, text) -> box.setText(text) }
+                (app.layers.lastOrNull().let { (it as? Ask)?.boxes ?: (it as? Passkeys.Card)?.run { listOf(box) } })?.zip(rest.split(" | "))?.forEach { (box, text) -> box.setText(text) }
                 then(300)
             }
             // A picture of one's own, made here: bands of blue, light or dark.
@@ -163,11 +163,13 @@ class Script(first: MainActivity, script: String) {
                     "offers" -> if (app.offers.visibility == View.VISIBLE) app.offers.titles.joinToString(",") else "off"
                     "small" -> if (app.small) "on" else "off"
                     "note" -> Note.said
+                    "pressable" -> if (controls().any { name(it) == want }) want else "not there"
+                    "passkey", "passkey-has" -> (app.layers.lastOrNull() as? Passkeys.Card)?.run { "$asks ${if (box.isShown) "[password] " else ""}$says".trim() } ?: "no card"
                     "room" -> Measure.room(app.layers.lastOrNull() ?: app.dock)
                     "place" -> Measure.place(app)
                     else -> "no such check"
                 }
-                has(is_, when (what) { "url" -> is_.contains(want); "ends" -> is_.endsWith(want) && is_.startsWith("…"); else -> is_ == want })
+                has(is_, when (what) { "url", "passkey-has" -> is_.contains(want); "ends" -> is_.endsWith(want) && is_.startsWith("…"); else -> is_ == want })
             }
             else -> { failed++; say("FAIL $step (no such step)"); then(0) }
         }
@@ -175,7 +177,7 @@ class Script(first: MainActivity, script: String) {
 
     /** On once it takes room and the bar stands on it, off once it takes none and the bar is back in its place. */
     private fun keyboard(): String {
-        val tall = app.field.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+        val tall = app.field.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.ime())?.bottom ?: 0
         val below = app.bar.rootView.height - IntArray(2).also(app.bar::getLocationInWindow)[1] - app.bar.height
         return if (tall > 0 && below == tall) "on" else if (tall == 0 && app.dock.translationY == 0f) "off" else "$tall high, bar $below up"
     }

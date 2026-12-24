@@ -1,0 +1,83 @@
+# Passkeys kept in Bitwarden: signs in with ones Bitwarden's own apps would have written, and says no.
+# Needs ../../../jnanadvara/tools/selftest/passkeys.py running (it says how).
+set passwords "bitwarden"
+set vault_require_https false
+go http://localhost:8792/
+wait 1500
+js early => function object
+js navigator.credentials + '' + (navigator.credentials.get instanceof Function) => true
+# Not signed in to Bitwarden: it says where, and the page hears no.
+js void go('get') => undefined
+wait 1000
+expect passkey Sign in to Bitwarden in Settings › Passwords to use a passkey on localhost.
+click button Close
+wait 700
+js r => NotAllowedError
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1000
+click choice bw-preset Custom
+wait 500
+click bw-server
+type http://localhost:8231
+click bw-email
+type pk8792@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 8000
+expect part button Lock
+key Close
+wait 800
+# Two accounts here, and not the third, which is another site's.
+js void go('get') => undefined
+wait 1500
+expect passkey Choose a passkey for localhost
+expect part button ann
+expect part button ben
+expect nopart button eve
+mark choose
+click button ann
+wait 1500
+js r => in as ann uv=1 count=0
+expect nopart passkey
+# One that counts its uses goes up by one, on the server too.
+js void go('get') => undefined
+wait 1500
+click button ben
+wait 2500
+js r => in as ben uv=1 count=6
+js vault('ben/0/passkeys/0/counter') => 6
+js vault('ben/0/password') => pw
+# Not now, Escape, and the page giving up.
+js void go('get') => undefined
+wait 1500
+click button Not now
+wait 700
+js r => NotAllowedError
+js void go('get') => undefined
+wait 1500
+expect part passkey
+press escape
+wait 700
+js r => NotAllowedError
+expect nopart passkey
+js (window.c = new AbortController(), void go('get', {}, {top: {signal: c.signal}})) => undefined
+wait 1500
+expect part passkey
+js void c.abort() => undefined
+wait 700
+expect nopart passkey
+js r => AbortError
+# Never a card for the list under a field, or for another site.
+js void go('get', {}, {top: {mediation: 'conditional'}}) => undefined
+wait 700
+expect nopart passkey
+js void go('get', {}, {pk: {rpId: 'bank.example'}}) => undefined
+wait 1000
+expect nopart passkey
+js r => SecurityError
+quit

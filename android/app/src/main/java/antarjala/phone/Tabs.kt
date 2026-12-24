@@ -29,6 +29,8 @@ import org.wpewebkit.wpeview.WebView
  */
 class Tab(val secret: Boolean = false, private val kept: JSONObject = JSONObject()) {
     var url: String = kept.optString("url")
+    var loaded = ""                     // where the page there is came from, not one still on its way
+    var leaving = false                 // a load has started, and its page is not here yet
     var title: String = kept.optString("title")
     var titled = ""   // the title its visit was kept with
     var group: Long = kept.optLong("group")

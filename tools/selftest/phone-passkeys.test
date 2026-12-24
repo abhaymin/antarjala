@@ -1,0 +1,128 @@
+# Bitwarden and its passkeys on the phone: signing in, the card, the setting, and pages that cheat.
+# Needs jnanadvara/tools/selftest/passkeys.py on 8792 with its Vaultwarden on 8231: PORTS="8231 8792".
+expect shield ready
+tap field
+letters localhost:8792
+press enter
+expect title Test site
+# The page is opened again with the scripts its keeper of passwords wants.
+set passwords bitwarden
+set vault_require_https off
+js typeof window.__searchPasskey + ' ' + early => function function object
+tap menu
+choose Settings
+choose Passwords
+choose Custom
+fill http://localhost:8231
+choose Save
+choose Sign in
+fill pk8792@example.local | Correct-Horse-7
+mark sign-in
+choose Sign in
+wait 6000
+expect pref passkey_password true
+expect room ok
+mark signed-in
+choose Lock
+choose Back
+choose Back
+expect screen page
+
+# Locked: the card takes the master password, says when it is wrong, and goes on once it is right.
+js void go('get') => undefined
+expect passkey Bitwarden is locked. Enter your master password to use a passkey on localhost. [password] 
+wait 1000
+mark locked
+fill wrong
+choose Continue
+wait 2500
+expect passkey-has Bitwarden:
+fill Correct-Horse-7
+choose Continue
+expect passkey Choose a passkey for localhost
+expect room ok
+mark choose
+choose ann
+js r => in as ann uv=1 count=0
+js void go('get') => undefined
+expect passkey Choose a passkey for localhost
+choose ben
+js r => in as ben uv=1 count=6
+# No is no, by the button and by Back.
+js void go('get') => undefined
+expect passkey Choose a passkey for localhost
+choose Not now
+js r => NotAllowedError
+expect screen page
+js void go('create', {user: 'cat'}) => undefined
+expect passkey Save a passkey for cat on localhost to Bitwarden?
+mark save
+choose Save
+js r => made uv=1 count=0
+js void vault('cat/0').then(function(v){ window.was = v }) => undefined
+js was => 'notes': 'keep me'
+js void go('create', {user: 'cat', exclude: true}) => undefined
+expect passkey Bitwarden already has a passkey for this account on localhost.
+choose Close
+js r => InvalidStateError
+js void go('create', {user: 'cat'}) => undefined
+expect passkey Replace the passkey for cat on localhost in Bitwarden?
+choose Replace
+js r => made
+js void vault('cat/0/passkeys/len').then(function(v){ window.n = 'has ' + v }) => undefined
+js n => has 1
+js void go('get', {}, {pk: {rpId: 'bank.example'}}) => undefined
+js r => SecurityError
+expect screen page
+js void go('get', {}, {top: {mediation: 'conditional'}}) => undefined
+js r => NotSupportedError
+
+# The setting off: a yes is enough, with Bitwarden locked, also for a site that wants to be sure.
+tap menu
+choose Settings
+choose Passwords
+choose Ask for the master password for passkeys
+expect pref passkey_password false
+mark setting
+choose Lock
+choose Back
+choose Back
+js void go('get', {uv: 'required'}) => undefined
+expect passkey Choose a passkey for localhost
+choose ann
+js r => in as ann uv=1 count=0
+js void go('create', {user: 'zoe', uv: 'required'}) => undefined
+expect passkey Save a passkey for zoe on localhost to Bitwarden?
+choose Save
+js r => made uv=1 count=0
+# The passwords are locked all the same, and with the setting on again so are the passkeys.
+tap menu
+choose Settings
+choose Passwords
+expect pressable Unlock
+choose Ask for the master password for passkeys
+expect pref passkey_password true
+choose Back
+choose Back
+js void go('get') => undefined
+expect passkey Bitwarden is locked. Enter your master password to use a passkey on localhost. [password] 
+fill Correct-Horse-7
+choose Continue
+expect passkey Choose a passkey for localhost
+# The card goes with its page.
+js void (location.href = '/framed') => undefined
+expect screen page
+# A frame of another site can't ask for the page.
+wait 3000
+js framed => sent
+expect screen page
+
+# The sign-in form: the accounts of the site there is, and no password for a page that says it is on its way to it.
+js void (window.got = '', window.__searchFill = function(u, p){ got += u + '/' + p }, webkit.messageHandlers.searchForms.postMessage(JSON.stringify({kind: 'fill', user: 'ann'}))) => undefined
+js got => ann/pw
+js void (location.href = 'http://fay.localhost:8792/') => undefined
+expect url fay.localhost:8792
+wait 2000
+js void (window.got = 'none', window.__searchFill = function(u, p){ got += u + '/' + p }, location.href = 'http://localhost:8792/slow', setInterval(function(){ webkit.messageHandlers.searchForms.postMessage(JSON.stringify({kind: 'fill', user: 'ann'})) }, 200)) => undefined
+expect url localhost:8792/slow
+js location.host + ' ' + got => fay.localhost:8792 none

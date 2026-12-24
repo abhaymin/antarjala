@@ -1,7 +1,7 @@
 // The phones' one way in: a JSON request, a JSON answer. Kotlin and Swift draw the screens; what
 // an address means, and every word on screen, is decided here as on the desktop.
 
-use crate::{address, ai, bitwarden, crypto, hibp, lang, store, sync, vault};
+use crate::{address, ai, bitwarden, crypto, hibp, lang, passkey, store, sync, vault};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 
@@ -14,6 +14,11 @@ pub fn call(request: &str) -> String {
 fn answer(request: &str) -> Result<Value, String> {
     let r: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
     let arg = |name: &str| r[name].as_str().ok_or_else(|| format!("no {name}"));
+    // Where `passkey_password` is off: `free`, and the vault's key as "bw_key" gave it, if one is kept.
+    let trust = || {
+        let free = r["free"] == true;
+        passkey::Trust { free, key: r["key"].as_str().filter(|_| free).and_then(|k| B64.decode(k).ok()).map(crypto::Secret::new) }
+    };
     Ok(match arg("op")? {
         "open" => {
             store::set_home(arg("dir")?.into());
@@ -116,6 +121,7 @@ fn answer(request: &str) -> Result<Value, String> {
                     }
                     s.vault_clipboard_seconds = v;
                 }
+                "passkey_password" => s.passkey_password = yes()?,
                 "vault_require_https" => s.vault_require_https = yes()?,
                 "bitwarden_server" => {
                     let url = arg("value")?.trim().trim_end_matches('/').to_string();
@@ -338,6 +344,8 @@ fn answer(request: &str) -> Result<Value, String> {
             "page": include_str!("../../shared/page.js"),
             "ease": include_str!("../../shared/ease.js"),
             "forms": include_str!("../../shared/forms.js"),
+            // Top frame only, and only where Bitwarden keeps the passwords; it posts to "searchPasskey".
+            "passkeys": include_str!("../../shared/passkeys.js"),
             "shield": shield(&settings()),
         }),
         // ---- Unified Self Password Manager & Direct Bitwarden / Vaultwarden RPCs ----
@@ -558,6 +566,15 @@ fn answer(request: &str) -> Result<Value, String> {
                 Err(e) => json!({ "error": e }),
             }
         }
+        // A page's navigator.credentials: what to put to the person, then their yes. `url` is what the engine
+        // says is loaded, never what the page says.
+        // A script for the page at `url` and no other (what fills a password, what answers for a passkey).
+        "only_at" => json!({ "text": address::only_at(arg("url")?, arg("js")?) }),
+        "passkey_ask" => passkey::ask(arg("kind")?, arg("url")?, &r["options"], &trust()),
+        "passkey_answer" => passkey::answer(arg("kind")?, arg("url")?, &r["options"], arg("choice")?, &trust()),
+        // For the system's keyring or keystore, where `passkey_password` is off; handed back as `key`.
+        "bw_key" => json!({ "key": bitwarden::vault_key().map(|k| B64.encode(&*k)) }),
+        "vault_generate" if r["words"].is_u64() => json!({ "password": crypto::generate_passphrase(r["words"].as_u64().unwrap_or(6) as usize) }),
         "vault_generate" => {
             let len = r["length"].as_u64().unwrap_or(20) as usize;
             let upper = r["upper"].as_bool().unwrap_or(true);

@@ -1,0 +1,68 @@
+# Passkeys kept in Bitwarden: made with the vault locked, and pages that cheat.
+set passwords "bitwarden"
+set vault_require_https false
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1000
+click choice bw-preset Custom
+wait 500
+click bw-server
+type http://localhost:8231
+click bw-email
+type pk8792@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 8000
+expect part button Lock
+click button Lock
+wait 800
+key Close
+wait 800
+go http://localhost:8792/
+wait 1500
+# Locked: the card itself takes the master password.
+js void go('create', {user: 'cat'}) => undefined
+wait 1000
+expect passkey Bitwarden is locked. Enter your master password to use a passkey on localhost.
+mark locked
+click passkey-password
+type wrong
+click button Continue
+wait 2500
+expect passkey Bitwarden:
+expect part passkey-password
+click passkey-password
+type Correct-Horse-7
+press enter
+wait 3500
+expect passkey Save a passkey for cat on localhost to Bitwarden?
+mark save
+click button Save
+wait 3000
+js r => made uv=1 count=0
+# Into the login cat had, and nothing else of it touched.
+js vault('cat/len') => 1
+js vault('cat/0') => 'password': 'pw', 'notes': 'keep me', 'favorite': True
+js vault('cat/0/passkeys/0') => 'keyCurve': 'P-256', 'keyType': 'public-key'
+js vault('cat/0/passkeys/0/credentialId').then(function(v){ return (window.was = v).length }) => 36
+# A frame of another site can't ask for the page.
+go http://localhost:8792/framed
+wait 2500
+js framed => sent
+expect nopart passkey
+# A page can't say it is another site's.
+js void (window.__searchPost && __searchPost('searchPage', JSON.stringify({ url: 'https://bank.example/' }))) => undefined
+wait 500
+expect url localhost:8792
+# A page on its way out: asked and answered as the page it is, and the card goes with it.
+js void go('get') => undefined
+wait 1500
+expect part passkey
+js void (location.href = '/slow') => undefined
+wait 7500
+expect nopart passkey
+quit

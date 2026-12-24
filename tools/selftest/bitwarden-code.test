@@ -1,0 +1,27 @@
+# Two-factor: the password once, then only the code. CODE is put in as the test is run (bitwarden.py's key).
+set passwords "bitwarden"
+settings
+section passwords
+click find-setting
+type bitwarden
+wait 1500
+click choice bw-preset Custom
+wait 800
+click bw-server
+type http://localhost:8231
+click bw-email
+type bo@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 5000
+expect part bw-code
+expect nopart bw-password
+expect part bw-say
+click bw-code
+type 121520
+mark code
+click button Sign in
+wait 6000
+expect part button Lock
+quit

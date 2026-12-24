@@ -245,6 +245,9 @@ class Settings(private val app: MainActivity) {
                     val pw = Core.ask("vault_generate", "length" to 20).optString("password")
                     app.vault.copySecret(pw)
                 }
+                rows += Row(app, R.drawable.plus, Core.word("Passphrase")) {
+                    app.vault.copySecret(Core.ask("vault_generate", "words" to 6).optString("password"))
+                }
                 rows += Row(app, R.drawable.lock, Core.word("Master password"), Core.word("Lock your saved passwords with a master password")) {
                     val fields = if (st.optBoolean("has_master")) listOf(Core.word("Master password") to "", Core.word("New master password") to "") else listOf(Core.word("New master password") to "")
                     app.lay(Ask(app, Core.word("Master password"), Core.word("Save"), false, null, fields) { said ->
@@ -311,7 +314,7 @@ class Settings(private val app: MainActivity) {
                                 Thread {
                                     val r = Core.ask("vault_unlock", "keeper" to "bitwarden", "password" to said[0])
                                     app.runOnUiThread {
-                                        if (r.optBoolean("ok")) page.refresh() else page.say("Bitwarden: ${r.optString("error")}")
+                                        if (r.optBoolean("ok")) { app.vault.opened(); page.refresh() } else page.say("Bitwarden: ${r.optString("error")}")
                                     }
                                 }.start()
                             })
@@ -319,6 +322,7 @@ class Settings(private val app: MainActivity) {
                     }
                     rows += Row(app, R.drawable.trash, Core.word("Sign out")) {
                         Core.ask("bw_logout")
+                        app.vault.keepPasskeyKey()
                         page.say(Core.word("Signed out of Bitwarden"))
                         page.refresh()
                     }
@@ -330,6 +334,8 @@ class Settings(private val app: MainActivity) {
                         })
                     }
                 }
+                rows += toggle(Core.word("Ask for the master password for passkeys"),
+                    Core.word("Off, your yes is enough, even while Bitwarden is locked: its key is then kept in this device's keyring"), "passkey_password", page)
                 cards += card(app, rows)
             }
             else -> {

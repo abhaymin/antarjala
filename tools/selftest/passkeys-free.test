@@ -1,0 +1,81 @@
+# Passkeys kept in Bitwarden: with the master password not asked for, by the setting.
+set passwords "bitwarden"
+set vault_require_https false
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1000
+click choice bw-preset Custom
+wait 500
+click bw-server
+type http://localhost:8231
+click bw-email
+type pk8792@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 8000
+expect part button Lock
+expect setting passkey_password true
+click set-passkey-password
+wait 1500
+expect setting passkey_password false
+mark setting
+click button Lock
+wait 800
+wait 800
+expect part button Unlock
+key Close
+wait 800
+go http://localhost:8792/
+wait 1500
+# Bitwarden is locked, and the site wants to be sure: a yes is enough.
+js void go('get', {uv: 'required'}) => undefined
+wait 2500
+expect passkey Choose a passkey for localhost
+expect nopart passkey-password
+click button ann
+wait 2500
+js r => in as ann uv=1 count=0
+# One that counts, and a new one, are saved to the server all the same.
+js void go('get') => undefined
+wait 2500
+click button ben
+wait 4000
+js r => in as ben uv=0 count=6
+js void go('create', {user: 'cat', uv: 'required'}) => undefined
+wait 2500
+expect passkey Save a passkey for cat on localhost to Bitwarden?
+click button Save
+wait 4000
+js r => made uv=1 count=0
+js vault('cat/0/passkeys/len') => 1
+# A login marked in Bitwarden for the master password still wants it.
+go http://fay.localhost:8792/
+wait 2000
+js void go('get', {}, {pk: {rpId: 'fay.localhost'}}) => undefined
+wait 2500
+expect part passkey-password
+press escape
+wait 500
+# The passwords themselves stayed locked, and with the setting on again passkeys do too.
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1000
+expect part button Unlock
+expect nopart button Lock
+click set-passkey-password
+wait 1000
+key Close
+wait 800
+go http://localhost:8792/
+wait 1500
+js void go('get') => undefined
+wait 2500
+expect passkey Bitwarden is locked. Enter your master password to use a passkey on localhost.
+quit

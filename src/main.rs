@@ -68,13 +68,16 @@ pub fn glass(window: &mut Window, on: bool) {
     }
 }
 
-/// The window less the shadow margin it draws around itself, in device pixels.
+/// The window less the shadow margin it draws around itself, in device pixels. An edge against
+/// the screen's (a window maximised, or snapped to a side) has no margin.
 pub fn glass_region(window: &Window) -> [i64; 4] {
     let s = window.scale_factor();
-    let inset = f32::from(window.client_inset().unwrap_or(px(0.))) * s;
+    let edge = gpui_kit::component::window_paddings(window);
     let size = window.viewport_size();
-    let (w, h) = (f32::from(size.width) * s, f32::from(size.height) * s);
-    [inset as i64, inset as i64, (w - 2. * inset).max(0.) as i64, (h - 2. * inset).max(0.) as i64]
+    let (left, top) = (f32::from(edge.left) * s, f32::from(edge.top) * s);
+    let w = f32::from(size.width) * s - left - f32::from(edge.right) * s;
+    let h = f32::from(size.height) * s - top - f32::from(edge.bottom) * s;
+    [left as i64, top as i64, w.max(0.) as i64, h.max(0.) as i64]
 }
 
 fn main() {

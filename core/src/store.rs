@@ -168,6 +168,8 @@ pub struct Settings {
     pub vault_clipboard_seconds: u32,
     /// Refuse to autofill passwords on non-HTTPS pages (except localhost / 127.0.0.1 / [::1]).
     pub vault_require_https: bool,
+    /// Bitwarden's passkeys ask for the master password: while it is locked, and where a site wants to be sure.
+    pub passkey_password: bool,
     /// Direct Bitwarden or self-hosted Vaultwarden server URL.
     pub bitwarden_server: String,
     /// Email address for direct Bitwarden / Vaultwarden sign-in.
@@ -358,6 +360,7 @@ impl Default for Settings {
             vault_biometric: true,
             vault_clipboard_seconds: 30,
             vault_require_https: true,
+            passkey_password: true,
             bitwarden_server: "https://vault.bitwarden.com".into(),
             bitwarden_email: String::new(),
             bitwarden_ca_pem: String::new(),

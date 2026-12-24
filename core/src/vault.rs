@@ -35,6 +35,35 @@ pub struct VaultEntry {
     /// "self" or "bitwarden"
     pub source: String,
     pub org_id: Option<String>,
+    /// Bitwarden's only, in memory only: never written to our own vault or its export.
+    #[serde(skip)]
+    pub passkeys: Vec<Passkey>,
+    /// Its owner wants the master password again before it is used.
+    #[serde(skip)]
+    pub reprompt: bool,
+}
+
+/// A passkey, as Bitwarden keeps one in a login.
+#[derive(Clone, Default, PartialEq)]
+pub struct Passkey {
+    pub id: Vec<u8>,
+    /// The id as it is stored: a UUID, or "b64." and the bytes.
+    pub stored_id: String,
+    pub rp: String,
+    pub rp_name: String,
+    pub handle: Vec<u8>,
+    pub user: String,
+    pub display: String,
+    /// PKCS#8, P-256.
+    pub key: Zeroizing<Vec<u8>>,
+    pub counter: u32,
+    pub discoverable: bool,
+}
+
+impl std::fmt::Debug for Passkey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Passkey for {}", self.rp)
+    }
 }
 
 impl VaultEntry {

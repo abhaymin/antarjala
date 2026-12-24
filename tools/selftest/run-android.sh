@@ -1,6 +1,6 @@
 #!/bin/bash
 # Plays phone.test on a phone or emulator, and pulls a picture at each MARK.
-#   [TEST=phone-tabs.test] [KEEP=1, the app and what it saved] tools/selftest/run-android.sh <apk> <out-dir> [serial]
+#   [TEST=phone-tabs.test] [KEEP=1, the app and what it saved] [PORTS="more of this computer's ports the test needs"] tools/selftest/run-android.sh <apk> <out-dir> [serial]
 #   (needs adb, python3; `kill` needs an emulator's root). The runs after the script are phone.test's own.
 set -u
 APK=$1; R=$2; D=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +10,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory "$D/phone" >/dev/null 2
 trap 'kill $WEB 2>/dev/null' EXIT
 $A root >/dev/null 2>&1; $A wait-for-device
 if [ -n "${KEEP:-}" ]; then $A shell am force-stop $P; else $A uninstall $P >/dev/null 2>&1; $A install -r "$APK" >/dev/null || exit 1; fi
-$A reverse tcp:8765 tcp:8765 >/dev/null
+for p in 8765 ${PORTS:-}; do $A reverse tcp:$p tcp:$p >/dev/null; done
 [ -n "${NIGHT:-}" ] && $A shell cmd uimode night "$NIGHT" >/dev/null
 # An emulator takes the computer's keyboard for its own, and then keeps the one on its screen away.
 [ "$($A shell getprop ro.boot.qemu)" = 1 ] && $A shell settings put secure show_ime_with_hard_keyboard 1

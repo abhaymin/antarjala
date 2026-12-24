@@ -59,20 +59,34 @@
   document.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'mouse') onPress(e); }, true);
   var CSS = ':host{all:initial;position:fixed;z-index:2147483647}' +
     '.m{background:#fff8ee;color:#1e1e1e;border:1px solid #e9dcc8;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.16);' +
-    'padding:4px;font:13px system-ui,sans-serif;min-width:200px}' +
+    'padding:4px;font:13px system-ui,sans-serif;min-width:200px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}' +
     '.r{padding:7px 10px;border-radius:7px;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
     '.r:hover{background:#fedab8}.n{color:#6b6b6b;font-size:12px;padding:4px 10px 2px}' +
     '@media (prefers-color-scheme:dark){.m{background:#1e1e1e;color:#f2f2f2;border-color:#333}.r:hover{background:#254a50}.n{color:#a3a3a3}}';
+  // Each name once (a click fills by name), the one this page asks for first: typed already, else written on it.
+  function inOrder(users) {
+    var p = password(field.form || document), u = userFor(p);
+    var typed = u && u.value.trim().toLowerCase(), page = (document.body.innerText || '').toLowerCase();
+    function rank(n) {
+      n = n.toLowerCase();
+      return n && n === typed ? 0 : n.indexOf('@') > 0 && page.indexOf(n) >= 0 ? 1 : 2;
+    }
+    return users.filter(function (n, i) { return users.indexOf(n) === i; })
+      .sort(function (a, b) { return rank(a) - rank(b); });
+  }
   // users: the site's sign-ins by name; locked: the password manager's name when it needs unlocking.
   window.__searchAccounts = function (users, locked) {
     close();
     if (!field || (!users.length && !locked)) return;
     var r = field.getBoundingClientRect();
     menu = document.createElement('div');
-    menu.style.cssText = 'left:' + r.left + 'px;top:' + (r.bottom + 4) + 'px';
+    // Under the field, or over it where there is more room; what doesn't fit scrolls.
+    var under = innerHeight - r.bottom - 12, over = r.top - 12, up = under < 160 && over > under;
+    menu.style.cssText = 'left:' + r.left + 'px;' + (up ? 'bottom:' + (innerHeight - r.top + 4) : 'top:' + (r.bottom + 4)) + 'px';
     var root = menu.attachShadow({ mode: 'closed' });
     var box = document.createElement('div');
     box.className = 'm';
+    box.style.maxHeight = Math.max(80, Math.min(320, up ? over : under)) + 'px';
     box.style.minWidth = Math.max(200, r.width) + 'px';
     var style = document.createElement('style');
     style.textContent = CSS;
@@ -95,7 +109,7 @@
       box.appendChild(n);
       row('Unlock ' + locked + '…', { kind: 'unlock' });
     }
-    users.forEach(function (u) { row(u || '(no name)', { kind: 'fill', user: u }); });
+    inOrder(users).forEach(function (u) { row(u || '(no name)', { kind: 'fill', user: u }); });
     document.documentElement.appendChild(menu);
   };
   function set(el, v) {

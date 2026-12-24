@@ -49,33 +49,54 @@ class Vault(private val app: MainActivity) {
         return gen.generateKey()
     }
 
-    /** Retrieves or creates a 64-byte random device key wrapped with Android Keystore AES-256-GCM. */
-    fun loadOrCreateDeviceKey(): String? = runCatching {
-        val sp = prefsStore()
-        val ivB64 = sp.getString("dk_iv", null)
-        val ctB64 = sp.getString("dk_ct", null)
-        if (ivB64 != null && ctB64 != null) {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, keystoreKey(), GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP)))
-            val raw = cipher.doFinal(Base64.decode(ctB64, Base64.NO_WRAP))
-            if (raw.size == 64) return@runCatching Base64.encodeToString(raw, Base64.NO_WRAP)
-        }
-        val raw = ByteArray(64).also { SecureRandom().nextBytes(it) }
-        storeDeviceKey(Base64.encodeToString(raw, Base64.NO_WRAP))
-        Base64.encodeToString(raw, Base64.NO_WRAP)
+    /** Something kept on the phone, closed with a key that never leaves the Android Keystore. */
+    private fun kept(name: String): String? = runCatching {
+        val iv = prefsStore().getString("${name}_iv", null) ?: return null
+        val ct = prefsStore().getString("${name}_ct", null) ?: return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, keystoreKey(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+        val raw = cipher.doFinal(Base64.decode(ct, Base64.NO_WRAP))
+        if (raw.size == 64) Base64.encodeToString(raw, Base64.NO_WRAP) else null
     }.getOrNull()
 
-    fun storeDeviceKey(b64: String) {
+    private fun keep(name: String, b64: String) {
         runCatching {
-            val raw = Base64.decode(b64, Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, keystoreKey())
-            val ct = cipher.doFinal(raw)
+            val ct = cipher.doFinal(Base64.decode(b64, Base64.NO_WRAP))
             prefsStore().edit()
-                .putString("dk_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                .putString("dk_ct", Base64.encodeToString(ct, Base64.NO_WRAP))
+                .putString("${name}_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                .putString("${name}_ct", Base64.encodeToString(ct, Base64.NO_WRAP))
                 .apply()
         }
+    }
+
+    /** Retrieves or creates a 64-byte random device key. */
+    fun loadOrCreateDeviceKey(): String? = kept("dk") ?: runCatching {
+        val raw = ByteArray(64).also { SecureRandom().nextBytes(it) }
+        Base64.encodeToString(raw, Base64.NO_WRAP).also(::storeDeviceKey)
+    }.getOrNull()
+
+    fun storeDeviceKey(b64: String) = keep("dk", b64)
+
+    /** Bitwarden's key, there only where passkeys work without the master password. */
+    fun passkeyKey(): String? = kept("bk")
+
+    /** Keeps the open vault's key where passkeys work without the master password, and takes it away where they don't. */
+    fun keepPasskeyKey() {
+        val wanted = !app.prefs.optBoolean("passkey_password", true) && app.prefs.optString("passwords") == "bitwarden"
+        if (wanted && Core.ask("vault_status").optBoolean("bw_connected")) {
+            val said = Core.ask("bw_key")
+            if (!said.isNull("key")) keep("bk", said.getString("key"))
+        } else prefsStore().edit().remove("bk_iv").remove("bk_ct").apply()
+    }
+
+    /** Bitwarden was opened, or signed in to. */
+    fun opened() { if (!app.prefs.optBoolean("passkey_password", true)) keepPasskeyKey() }
+
+    /** A script for the page at `url`, which does nothing in any other: the engine can be a moment ahead of the page. */
+    fun tell(tab: Tab, url: String, js: String) {
+        tab.view?.evaluateJavascript(Core.ask("only_at", "url" to url, "js" to js).getString("text")) {}
     }
 
     /** Ensures the self-vault is unlocked when no separate master password is set. */
@@ -92,7 +113,7 @@ class Vault(private val app: MainActivity) {
         val keeper = app.prefs.optString("passwords", "browser")
         if (keeper != "browser" && keeper != "bitwarden") return
         val m = runCatching { JSONObject(raw) }.getOrNull() ?: return
-        val url = tab.url
+        val url = tab.loaded   // not the address of a page still on its way
         if (!url.startsWith("https://") && !url.startsWith("http://")) return
         when (m.optString("kind")) {
             "sent" -> if (!tab.secret) {
@@ -103,12 +124,12 @@ class Vault(private val app: MainActivity) {
                 val res = Core.ask("vault_list", "url" to url)
                 if (res.optBoolean("locked")) {
                     val label = if (keeper == "bitwarden") "Bitwarden" else "Vault"
-                    showAccounts(tab, emptyList(), label)
+                    showAccounts(tab, url, emptyList(), label)
                     return
                 }
                 val arr = res.optJSONArray("items") ?: JSONArray()
                 val users = (0 until arr.length()).map { arr.getJSONObject(it).optString("user") }
-                showAccounts(tab, users, null)
+                showAccounts(tab, url, users, null)
             }
             "fill" -> {
                 val user = m.optString("user")
@@ -117,10 +138,7 @@ class Vault(private val app: MainActivity) {
                 val id = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("user") == user }?.optString("id") ?: return
                 val sec = Core.ask("vault_get", "id" to id, "url" to url)
                 val pass = sec.optString("pass")
-                if (sec.has("pass") && tab.url == url) {
-                    val js = "window.__searchFill && window.__searchFill(${JSONObject.quote(user)}, ${JSONObject.quote(pass)})"
-                    tab.view?.evaluateJavascript(js) {}
-                }
+                if (sec.has("pass")) tell(tab, url, "window.__searchFill && window.__searchFill(${JSONObject.quote(user)}, ${JSONObject.quote(pass)})")
             }
             "unlock" -> {
                 Settings(app).open()
@@ -128,10 +146,10 @@ class Vault(private val app: MainActivity) {
         }
     }
 
-    private fun showAccounts(tab: Tab, users: List<String>, locked: String?) {
+    private fun showAccounts(tab: Tab, url: String, users: List<String>, locked: String?) {
         val uJson = JSONArray(users).toString()
         val lJson = if (locked == null) "null" else JSONObject.quote(locked)
-        tab.view?.evaluateJavascript("window.__searchAccounts && window.__searchAccounts($uJson, $lJson)") {}
+        tell(tab, url, "window.__searchAccounts && window.__searchAccounts($uJson, $lJson)")
     }
 
     /** Called when a page moves on after a sign-in form was submitted: auto-save with Undo or ask. */
@@ -292,6 +310,9 @@ class Vault(private val app: MainActivity) {
             val pw = Core.ask("vault_generate", "length" to 20).optString("password")
             copySecret(pw)
         }
+        actionRows += Row(app, R.drawable.plus, Core.word("Passphrase")) {
+            copySecret(Core.ask("vault_generate", "words" to 6).optString("password"))
+        }
         if (!locked && keeper == "bitwarden") {
             actionRows += Row(app, R.drawable.retry, Core.word("Sync")) {
                 Thread {
@@ -319,7 +340,7 @@ class Vault(private val app: MainActivity) {
                         Thread {
                             val r = Core.ask("vault_unlock", "keeper" to keeper, "password" to said[0])
                             main.post {
-                                if (r.optBoolean("ok")) page.refresh() else page.say(r.optString("error", "Failed"))
+                                if (r.optBoolean("ok")) { if (keeper == "bitwarden") opened(); page.refresh() } else page.say(r.optString("error", "Failed"))
                             }
                         }.start()
                     })
@@ -553,6 +574,7 @@ class Vault(private val app: MainActivity) {
                 when {
                     r.optBoolean("ok") -> {
                         app.settled(null)
+                        opened()
                         page.say(Core.fill("Signed in to Bitwarden ({n} logins)", "n" to r.optInt("count").toString()))
                         page.refresh()
                     }
