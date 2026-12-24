@@ -437,6 +437,11 @@ servers only:
 Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
 - `browser` (default): Built-in encrypted self-vault (`vault.enc`, Argon2id + CipherString Type 2 AES-256-CBC + HMAC-SHA256 Encrypt-then-MAC) in `antarjala-core`, shared across Desktop, Android, iOS, and Jñānadvāra (via `libantarjala_core.so`). Supports device-key wrapping in OS keyring / Android Keystore / iOS Keychain, optional master password, auto-lock (`vault_lock_minutes`), clipboard auto-clear (`vault_clipboard_seconds`), HTTPS-only autofill (`vault_require_https`), password generator, health check, TOTP (RFC 6238), and Bitwarden JSON / CSV import & export.
 - `bitwarden`: Direct zero-plugin Bitwarden / Vaultwarden integration in `antarjala-core` (US `vault.bitwarden.com`, EU `vault.bitwarden.eu`, or any self-hosted Vaultwarden URL + optional custom CA PEM via `bitwarden_ca_pem`). Supports PBKDF2-SHA256 & Argon2id, HKDF-Expand-only stretch, 2FA/TOTP, RSA-OAEP org keys, encrypted offline cache (`bitwarden_cache.enc`), and full cipher create/update (`encryptedFor`)/delete for Undo. Zero extensions and zero external `rbw` CLI required.
+- Which page a saved sign-in is for: the same host, `www.` aside (`crypto::same_site`, mode 0). One saved on
+  `one.example.com` is not offered on `two.example.com` or `example.com`. This holds for `browser`, `bitwarden` and `app`, and is
+  stricter than Bitwarden's own base-domain match; its host, starts-with, exact, pattern and never matches are kept.
+- iPhone: sign-ins are looked up by the page that asked (`WKFrameInfo.securityOrigin`, top frame), never by the
+  tab's address, and are written only where `location.origin` is still that site.
 - `system` (mobile): Hands autofill off to the OS password manager service.
 - `app`: a password manager's app, through an adapter (setting `password_app`): `rbw` (Bitwarden, any
   server, Vaultwarden included, through [rbw](https://github.com/doy/rbw)), `pass` (browserpass's layout,

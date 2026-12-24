@@ -59,13 +59,22 @@ final class Vault {
         return Core.ask("vault_unlock", ["device_key": b64])["ok"] as? Bool == true
     }
 
-    func onFormMessage(_ tab: Tab, body: Any) {
+    /// The site of the page that wrote, as `location.origin` says it. Never the tab's address: that may already be
+    /// the next page's while this one still shows.
+    static func origin(_ message: WKScriptMessage) -> String? {
+        let from = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, ["https", "http"].contains(from.`protocol`), !from.host.isEmpty else { return nil }
+        let usual = from.port == 0 || from.port == (from.`protocol` == "https" ? 443 : 80)
+        return "\(from.`protocol`)://\(from.host)" + (usual ? "" : ":\(from.port)")
+    }
+
+    func onFormMessage(_ tab: Tab, _ message: WKScriptMessage) {
         let keeper = app.prefs["passwords"] as? String ?? "browser"
         guard keeper == "browser" || keeper == "bitwarden",
-              let raw = body as? String,
+              let raw = message.body as? String,
               let m = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
-              let url = tab.url?.absoluteString,
-              url.hasPrefix("https://") || url.hasPrefix("http://") else { return }
+              let origin = Self.origin(message) else { return }
+        let url = origin + "/"
         switch m["kind"] as? String {
         case "sent":
             if !tab.secret {
@@ -75,18 +84,18 @@ final class Vault {
             if keeper == "browser" { _ = ensureSelfOpen() }
             let res = Core.ask("vault_list", ["url": url])
             if res["locked"] as? Bool == true {
-                showAccounts(tab, [], locked: keeper == "bitwarden" ? "Bitwarden" : "Vault")
+                showAccounts(tab, origin, [], locked: keeper == "bitwarden" ? "Bitwarden" : "Vault")
                 return
             }
             let items = res["items"] as? [[String: Any]] ?? []
-            showAccounts(tab, items.compactMap { $0["user"] as? String }, locked: nil)
+            showAccounts(tab, origin, items.compactMap { $0["user"] as? String }, locked: nil)
         case "fill":
             let user = m["user"] as? String ?? ""
             let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
             guard let id = items.first(where: { $0["user"] as? String == user })?["id"] as? String else { return }
             let sec = Core.ask("vault_get", ["id": id, "url": url])
-            guard let pass = sec["pass"] as? String, tab.url?.absoluteString == url else { return }
-            fill(tab, user: user, pass: pass)
+            guard let pass = sec["pass"] as? String else { return }
+            fill(tab, origin, user: user, pass: pass)
         case "unlock":
             Settings(app).open(over: app)
         default:
@@ -94,19 +103,25 @@ final class Vault {
         }
     }
 
-    private func showAccounts(_ tab: Tab, _ users: [String], locked: String?) {
+    /// Runs a script only in a page of that site: another may have come since it asked.
+    private func run(_ tab: Tab, at origin: String, _ script: String) {
+        tab.view?.evaluateJavaScript("if (location.origin === \(enc(origin))) { \(script) }", in: nil, in: Self.world)
+    }
+
+    private func enc(_ s: String) -> String {
+        let d = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data("[\"\"]".utf8)
+        return String(decoding: d, as: UTF8.self).dropFirst().dropLast().description
+    }
+
+    private func showAccounts(_ tab: Tab, _ origin: String, _ users: [String], locked: String?) {
         let uData = (try? JSONSerialization.data(withJSONObject: users)) ?? Data("[]".utf8)
         let uJson = String(decoding: uData, as: UTF8.self)
         let lJson = locked.map { "\"\($0)\"" } ?? "null"
-        tab.view?.evaluateJavaScript("window.__searchAccounts && window.__searchAccounts(\(uJson), \(lJson))", in: nil, in: Self.world)
+        run(tab, at: origin, "window.__searchAccounts && window.__searchAccounts(\(uJson), \(lJson))")
     }
 
-    private func fill(_ tab: Tab, user: String, pass: String) {
-        let enc = { (s: String) -> String in
-            let d = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data("[\"\"]".utf8)
-            return String(decoding: d, as: UTF8.self).dropFirst().dropLast().description
-        }
-        tab.view?.evaluateJavaScript("window.__searchFill && window.__searchFill(\(enc(user)), \(enc(pass)))", in: nil, in: Self.world)
+    private func fill(_ tab: Tab, _ origin: String, user: String, pass: String) {
+        run(tab, at: origin, "window.__searchFill && window.__searchFill(\(enc(user)), \(enc(pass)))")
     }
 
     func movedOn(_ tab: Tab) {

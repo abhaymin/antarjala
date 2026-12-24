@@ -42,6 +42,10 @@ class Pages(http.server.SimpleHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        # A site that never answers, while the page before it is still in view.
+        if path == "/never":
+            time.sleep(60)
+            return
         if path == "/refused.bin":
             self.send_response(403)
             self.send_header("Content-Type", "text/plain")

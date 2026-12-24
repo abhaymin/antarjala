@@ -259,7 +259,7 @@ pub fn run(cmd: &std::path::Path, args: &[&str], input: Option<&str>, wait: std:
     }
 }
 
-/// PSL-safe site check (blocks `a.github.io` matching `b.github.io`, `a.co.uk` matching `b.co.uk`).
+/// The same host, `www.` aside: a sign-in of `one.example.com` is not one of `two.example.com`.
 pub fn same_site(host: &str, uri: &str) -> bool {
     let page_url = format!("https://{host}/");
     crypto::same_site(&page_url, uri, 0, false)
@@ -779,8 +779,8 @@ mod tests {
     fn sign_ins_show_only_on_their_own_site() {
         assert!(same_site("example.com", "https://example.com/login"));
         assert!(same_site("www.example.com", "https://example.com/"));
-        assert!(same_site("login.example.com", "https://example.com/"));
-        assert!(same_site("example.com", "https://login.example.com/"));
+        assert!(!same_site("login.example.com", "https://example.com/"));
+        assert!(!same_site("example.com", "https://login.example.com/"));
         assert!(same_site("127.0.0.1", "http://127.0.0.1:8765/"));
         assert!(!same_site("a.github.io", "https://b.github.io/"));
         assert!(!same_site("a.co.uk", "https://b.co.uk/"));

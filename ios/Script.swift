@@ -89,6 +89,14 @@ final class Script {
             case "back": NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil); await rest(800)
             // Words in the field of a list (bookmarks, history, downloads), as typed.
             case "find": if let shelf = front as? Shelf { shelf.field.text = what == "-" ? "" : what; shelf.field.sendActions(for: .editingChanged) }; await rest(500)
+            // `vault address user password`: a sign-in put in the store. `form {…}`: what the sign-in script would say.
+            case "vault":
+                let w = what.split(separator: " ").map(String.init)
+                _ = app.vault.ensureSelfOpen()
+                if Core.ask("vault_save", ["url": w[0], "name": "", "user": w[1], "pass": w[2]])["ok"] as? Bool != true { failed += 1; say("FAIL \(step)") }
+            case "form":
+                app.page?.evaluateJavaScript("window.webkit.messageHandlers.searchForms.postMessage(\(String(reflecting: what)))", in: nil, in: Vault.world)
+                await rest(700)
             case "measure": await Measure.run(what, app)
             case "many": Measure.many(Int(what) ?? 0, app)
             case "site": _ = Core.ask("add tile", ["text": what]); app.newTab.fill()
@@ -201,6 +209,11 @@ final class Script {
         case "place": return Measure.place(app)
         case "live": return "\(app.tabs.filter { $0.view != nil }.count)"
         case "title": return app.front.name
+        // The names kept for a site, in order.
+        case "kept":
+            let host = want.split(separator: " ").first.map(String.init) ?? ""
+            let items = Core.ask("vault_list", ["url": "http://\(host):8765/"])["items"] as? [[String: Any]] ?? []
+            return host + " " + items.compactMap { $0["user"] as? String }.sorted().joined(separator: ",")
         case "saved": return (Core.ask("tabs")["tabs"] as? [[String: Any]] ?? []).compactMap { ($0["url"] as? String).flatMap(URL.init)?.fragment ?? "-" }.joined(separator: ",")
         case "screen": return (front as? Page)?.heading.text ?? (front is Menu ? "menu" : front === app ? "page" : "\(type(of: front))")
         case "entries": return (front as? Shelf)?.names.joined(separator: ",") ?? "no list"

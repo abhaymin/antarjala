@@ -229,7 +229,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         tab.watching = [view.observe(\.url) { [weak self, weak tab] view, _ in
             MainActor.assumeIsolated {
                 // Kept in the tab: WebKit forgets it when the page's process dies.
-                guard let self, let tab, tab.lost == nil, let to = view.url, to.absoluteString != "about:blank" else { return }
+                guard let self, let tab, tab.lost == nil, tab.starting == nil, let to = view.url, to.absoluteString != "about:blank" else { return }
                 tab.url = to
                 if tab === self.front, !self.field.isFirstResponder { self.name() }
                 self.soon()
@@ -256,6 +256,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         tab.view?.stopLoading()
         tab.view?.removeFromSuperview()
         tab.view = nil
+        tab.starting = nil
         tab.shown = false
         tab.posing = false
     }
@@ -270,7 +271,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
             tab.way = nil
             view.interactionState = way
         } else {
-            view.load(URLRequest(url: url))
+            tab.asked = view.load(URLRequest(url: url))
         }
     }
 
@@ -1103,7 +1104,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         switch message.name {
         case "proof": heard.append("\(message.body)")
-        case "searchForms": if let view = message.webView, let tab = tab(view) { vault.onFormMessage(tab, body: message.body) }
+        case "searchForms": if let view = message.webView, let tab = tab(view) { vault.onFormMessage(tab, message) }
         case "ready": if let view = message.webView, let tab = tab(view) { dusk(tab); Ease.dress(view) }
         default:
             guard message.frameInfo.isMainFrame, let view = message.webView, let tab = tab(view), !tab.secret,
@@ -1115,10 +1116,21 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
 
     private func tab(_ view: WKWebView) -> Tab? { tabs.first { $0.view === view } }
 
+    // WebKit gives the address of a page on its way as the view's own while the page before still shows. One a page
+    // sent us to is not named until it is here, or a page could go by the name of a site that never answers.
+    func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard let tab = tab(view) else { return }
+        tab.starting = navigation
+        guard tab.asked == nil || tab.asked !== navigation, tab.shown, tab.lost == nil, let here = view.backForwardList.currentItem?.url else { return }
+        tab.url = here
+        if tab === front, !field.isFirstResponder { name() }
+    }
+
     // Shown once the first of it is here: until then it is an empty white, over a dark app too.
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tab(view) else { return }
-        (tab.shown, tab.lost, tab.died, tab.reading, tab.dusky) = (true, nil, false, false, false)
+        (tab.shown, tab.lost, tab.died, tab.reading, tab.dusky, tab.starting) = (true, nil, false, false, false, nil)
+        if let here = view.url, here.absoluteString != "about:blank" { tab.url = here }
         if tab === front { shrink(false) }
         if tab === front { render() }
     }
@@ -1126,6 +1138,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     // Nothing of it came: the card says why. A download, or one that another took the place of, is not a failure.
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let why = error as NSError
+        if let tab = tab(view), tab.starting === navigation { tab.starting = nil }
         guard let tab = tab(view), why.code != NSURLErrorCancelled, !(why.domain == "WebKitErrorDomain" && why.code == 102) else { return }
         tab.lost = why.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? tab.url
         tab.url = tab.lost
@@ -1148,6 +1161,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         guard let tab = tab(view) else { return }
         tab.deaths = Date.now.timeIntervalSince(tab.fell) > 60 ? 1 : tab.deaths + 1
         tab.fell = .now
+        tab.starting = nil
         guard tab === front else { return drop(tab) }   // one behind opens again when it is looked at
         if tab.deaths < 3 { view.reload() } else { tab.died = true; render() }
     }
