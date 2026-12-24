@@ -7,9 +7,16 @@ license = "MIT"
 
 [workspace]
 members = ["core"]
+exclude = ["patches"]
 
 [workspace.dependencies]
 rsa = { version = "0.9", features = ["sha2"] }
+
+[features]
+default = ["apple-private"]
+# Names Apple keeps to itself, and the page inspector that needs one. A Mac App Store build goes without:
+# cargo build --release --no-default-features
+apple-private = ["wry/devtools", "wry/apple-private", "gpui-fast-macos/apple-private"]
 
 [dependencies]
 antarjala-core = { path = "core", features = ["hybrid-tls"] }
@@ -17,7 +24,7 @@ antarjala-core = { path = "core", features = ["hybrid-tls"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "x11", "component", "assets"] }
 gpui-webview = { version = "0.12.0", features = ["gpui-fast"] }
-wry = { version = "0.57", features = ["devtools"] }
+wry = "0.57"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sys-locale = "0.3"
@@ -44,6 +51,8 @@ x11 = { version = "2.21", features = ["xlib"] }
 x11rb = { version = "0.13", features = ["shape"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Named here only for its apple-private feature; GPUI brings it.
+gpui-fast-macos = { version = "0.1.20", default-features = false }
 objc2 = "0.6.4"
 objc2-foundation = { version = "0.3.2", features = ["NSString", "NSError"] }
 objc2-web-kit = { version = "0.3.2", features = ["WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "block2"] }
@@ -52,6 +61,11 @@ block2 = "0.6"
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+
+# The same versions, with Apple's private names behind the apple-private feature: patches/README.md.
+[patch.crates-io]
+wry = { path = "patches/wry" }
+gpui-fast-macos = { path = "patches/gpui-fast-macos" }
 
 [profile.release]
 strip = true

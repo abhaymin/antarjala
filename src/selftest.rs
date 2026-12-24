@@ -313,7 +313,10 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                 }
                 "menu" => (b.menu.is_some() == (want == "open"), if b.menu.is_some() { "open" } else { "closed" }.into()),
                 "inspector" => {
+                    #[cfg(any(debug_assertions, feature = "apple-private"))]
                     let on = tab.and_then(|t| t.handle.as_ref()).map_or(false, |h| h.raw().is_devtools_open());
+                    #[cfg(not(any(debug_assertions, feature = "apple-private")))]
+                    let on = false;
                     (on == (want == "open"), if on { "open" } else { "closed" }.into())
                 }
                 // Where a split's lines are, as parts of the whole.

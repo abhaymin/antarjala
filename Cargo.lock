@@ -297,6 +297,7 @@ dependencies = [
  "async-channel",
  "base64 0.22.1",
  "block2 0.6.2",
+ "gpui-fast-macos",
  "gpui-kit",
  "gpui-webview",
  "gtk",
@@ -3114,8 +3115,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-macos"
 version = "0.1.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7f699143f8229ff718cf041d7bdf83920b7918d4ee205331f72faa88702489f"
 dependencies = [
  "accesskit 0.24.1",
  "accesskit_macos 0.26.3",
@@ -10178,8 +10177,6 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 [[package]]
 name = "wry"
 version = "0.57.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c7bdc0b007462dd8a6cdb598e131e6899efa7eec16afdab4ee94b33f344c705"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",

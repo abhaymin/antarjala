@@ -2198,7 +2198,7 @@ impl Browser {
                 items.push(("Duplicate".into(), act(Rc::new(move |b, w, cx| b.duplicate(id, w, cx)))));
                 items.push(("Copy Address".into(), act(Rc::new(move |b, _, cx| b.copy_address(id, cx)))));
                 items.push(("Bookmark".into(), act(Rc::new(move |b, _, cx| b.toggle_bookmark(id, cx)))));
-                if web {
+                if web && crate::web::INSPECTOR {
                     items.push(("Inspect Page".into(), act(Rc::new(move |b, _, _| crate::web::inspect(b, id)))));
                 }
                 items.push(("Close Other Tabs".into(), act(Rc::new(move |b, w, cx| b.close_others(id, w, cx)))));

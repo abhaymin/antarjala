@@ -712,12 +712,19 @@ pub fn reload_origin(b: &Browser, id: u64) {
     }
 }
 
+/// Whether this build has the page inspector: a Mac App Store one goes without (Cargo.toml).
+pub const INSPECTOR: bool = cfg!(any(debug_assertions, feature = "apple-private"));
+
+#[cfg(any(debug_assertions, feature = "apple-private"))]
 pub fn inspect(b: &Browser, id: u64) {
     if let Some(h) = b.tab(id).and_then(|t| t.handle.as_ref()) {
         let page = h.raw();
         if page.is_devtools_open() { page.close_devtools() } else { page.open_devtools() }
     }
 }
+
+#[cfg(not(any(debug_assertions, feature = "apple-private")))]
+pub fn inspect(_: &Browser, _: u64) {}
 
 /// Ctrl+Shift+P (⇧⌘P): the page's largest video, floated above everything.
 pub fn float(b: &mut Browser, cx: &mut Context<Browser>) {
