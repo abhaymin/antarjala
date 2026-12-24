@@ -72,10 +72,15 @@ class Vault(private val app: MainActivity) {
     }
 
     /** Retrieves or creates a 64-byte random device key. */
-    fun loadOrCreateDeviceKey(): String? = kept("dk") ?: runCatching {
-        val raw = ByteArray(64).also { SecureRandom().nextBytes(it) }
-        Base64.encodeToString(raw, Base64.NO_WRAP).also(::storeDeviceKey)
-    }.getOrNull()
+    fun loadOrCreateDeviceKey(): String? {
+        kept("dk")?.let { return it }
+        // Passwords are here already: a new key could not open them, and must not take the old one's place.
+        if (Core.ask("vault_status").optBoolean("has_file")) return null
+        return runCatching {
+            val raw = ByteArray(64).also { SecureRandom().nextBytes(it) }
+            Base64.encodeToString(raw, Base64.NO_WRAP).also(::storeDeviceKey)
+        }.getOrNull()
+    }
 
     fun storeDeviceKey(b64: String) = keep("dk", b64)
 

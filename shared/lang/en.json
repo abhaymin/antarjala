@@ -697,5 +697,7 @@
  "Closed a tab": "Closed a tab",
  "Clicked on {site}": "Clicked on {site}",
  "Typed on {site}": "Typed on {site}",
- "Scrolled {site}": "Scrolled {site}"
+ "Scrolled {site}": "Scrolled {site}",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.",
+ "The keyring didn't keep the key, so your master password stays": "The keyring didn't keep the key, so your master password stays"
 }

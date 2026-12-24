@@ -697,5 +697,7 @@
  "Closed a tab": "タブを閉じました",
  "Clicked on {site}": "{site} をクリックしました",
  "Typed on {site}": "{site} に入力しました",
- "Scrolled {site}": "{site} をスクロールしました"
+ "Scrolled {site}": "{site} をスクロールしました",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "保存したパスワードは残っていますが、鍵を読み取れません。デバイスのキーリングのロックを解除して、もう一度お試しください。",
+ "The keyring didn't keep the key, so your master password stays": "キーリングに鍵を保存できなかったため、マスターパスワードはそのままです"
 }

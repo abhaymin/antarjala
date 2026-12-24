@@ -416,14 +416,15 @@ pub fn self_vault_unlock(_b: &mut Browser, password: String, cx: &mut Context<Br
 }
 
 pub fn self_vault_set_master(_b: &mut Browser, current: Option<String>, next: String, cx: &mut Context<Browser>) {
-    let task = cx.background_executor().spawn(async move { core_vault::set_master_password(current.as_deref(), &next) });
+    let task = cx.background_executor().spawn(async move {
+        core_vault::set_master_password(current.as_deref(), &next, |key| {
+            keyring::Entry::new(KEYRING_SERVICE, DEVICE_KEY_USER).is_ok_and(|e| e.set_password(&B64.encode(key)).is_ok())
+        })
+    });
     cx.spawn(async move |this, cx| {
         let r = task.await;
         let _ = this.update(cx, |b, cx| match r {
-            Ok(sym) => {
-                if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, DEVICE_KEY_USER) {
-                    let _ = e.set_password(&B64.encode(&*sym));
-                }
+            Ok(()) => {
                 b.note("Master password updated", cx);
                 cx.notify();
             }

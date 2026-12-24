@@ -697,5 +697,7 @@
  "Closed a tab": "ایک ٹیب بند کیا",
  "Clicked on {site}": "{site} پر کلک کیا",
  "Typed on {site}": "{site} پر ٹائپ کیا",
- "Scrolled {site}": "{site} اسکرول کیا"
+ "Scrolled {site}": "{site} اسکرول کیا",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "آپ کے محفوظ پاس ورڈ یہیں ہیں، مگر ان کی کلید پڑھی نہیں جا سکی۔ اپنے آلے کی کی رنگ اَن لاک کریں، پھر دوبارہ کوشش کریں۔",
+ "The keyring didn't keep the key, so your master password stays": "کی رنگ نے کلید نہیں رکھی، اس لیے آپ کا ماسٹر پاس ورڈ برقرار ہے"
 }

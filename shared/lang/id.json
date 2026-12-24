@@ -697,5 +697,7 @@
  "Closed a tab": "Menutup satu tab",
  "Clicked on {site}": "Mengeklik di {site}",
  "Typed on {site}": "Mengetik di {site}",
- "Scrolled {site}": "Menggulir {site}"
+ "Scrolled {site}": "Menggulir {site}",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "Kata sandi tersimpan Anda ada di sini, tetapi kuncinya tidak bisa dibaca. Buka keyring perangkat Anda, lalu coba lagi.",
+ "The keyring didn't keep the key, so your master password stays": "Keyring tidak menyimpan kuncinya, jadi kata sandi utama Anda tetap berlaku"
 }

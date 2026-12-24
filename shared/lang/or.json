@@ -697,5 +697,7 @@
  "Closed a tab": "ଗୋଟିଏ ଟ୍ୟାବ୍ ବନ୍ଦ କଲା",
  "Clicked on {site}": "{site}ରେ କ୍ଲିକ୍ କଲା",
  "Typed on {site}": "{site}ରେ ଟାଇପ୍ କଲା",
- "Scrolled {site}": "{site} ସ୍କ୍ରୋଲ୍ କଲା"
+ "Scrolled {site}": "{site} ସ୍କ୍ରୋଲ୍ କଲା",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "ଆପଣଙ୍କ ସଞ୍ଚିତ ପାସୱାର୍ଡ ଏଠାରେ ଅଛି, କିନ୍ତୁ ସେଗୁଡ଼ିକର ଚାବି ପଢ଼ିହେଉନାହିଁ। ଆପଣଙ୍କ ଡିଭାଇସର କୀରିଂ ଅନଲକ୍ କରି ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।",
+ "The keyring didn't keep the key, so your master password stays": "କୀରିଂ ଚାବି ରଖିଲା ନାହିଁ, ତେଣୁ ଆପଣଙ୍କ ମାଷ୍ଟର ପାସୱାର୍ଡ ରହିବ"
 }

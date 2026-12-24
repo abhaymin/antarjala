@@ -697,5 +697,7 @@
  "Closed a tab": "Cerró una pestaña",
  "Clicked on {site}": "Hizo clic en {site}",
  "Typed on {site}": "Escribió en {site}",
- "Scrolled {site}": "Se desplazó por {site}"
+ "Scrolled {site}": "Se desplazó por {site}",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "Tus contraseñas guardadas están aquí, pero no se puede leer su clave. Desbloquea el llavero del dispositivo e inténtalo de nuevo.",
+ "The keyring didn't keep the key, so your master password stays": "El llavero no guardó la clave, así que tu contraseña maestra se mantiene"
 }

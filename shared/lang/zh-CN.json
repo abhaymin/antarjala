@@ -697,5 +697,7 @@
  "Closed a tab": "已关闭一个标签页",
  "Clicked on {site}": "已在 {site} 上点击",
  "Typed on {site}": "已在 {site} 上输入",
- "Scrolled {site}": "已滚动 {site}"
+ "Scrolled {site}": "已滚动 {site}",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "您保存的密码仍在这里，但无法读取其密钥。请解锁设备的密钥环，然后重试。",
+ "The keyring didn't keep the key, so your master password stays": "密钥环未能保存密钥，因此主密码保持不变"
 }

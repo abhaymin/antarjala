@@ -697,5 +697,7 @@
  "Closed a tab": "أغلق علامة تبويب",
  "Clicked on {site}": "نقر على {site}",
  "Typed on {site}": "كتب على {site}",
- "Scrolled {site}": "مرّر {site}"
+ "Scrolled {site}": "مرّر {site}",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "كلمات مرورك المحفوظة هنا، لكن تعذرت قراءة مفتاحها. افتح قفل سلسلة المفاتيح في جهازك ثم حاول مرة أخرى.",
+ "The keyring didn't keep the key, so your master password stays": "لم تحتفظ سلسلة المفاتيح بالمفتاح، لذا تبقى كلمة مرورك الرئيسية"
 }

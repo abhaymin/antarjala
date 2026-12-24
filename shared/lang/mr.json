@@ -697,5 +697,7 @@
  "Closed a tab": "एक टॅब बंद केला",
  "Clicked on {site}": "{site} वर क्लिक केले",
  "Typed on {site}": "{site} वर टाइप केले",
- "Scrolled {site}": "{site} स्क्रोल केले"
+ "Scrolled {site}": "{site} स्क्रोल केले",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "तुमचे जतन केलेले पासवर्ड इथेच आहेत, पण त्यांची की वाचता येत नाही. तुमच्या डिव्हाइसचे कीरिंग अनलॉक करा, मग पुन्हा प्रयत्न करा.",
+ "The keyring didn't keep the key, so your master password stays": "कीरिंगने की ठेवली नाही, म्हणून तुमचा मास्टर पासवर्ड कायम राहील"
 }

@@ -697,5 +697,7 @@
  "Closed a tab": "A fermé un onglet",
  "Clicked on {site}": "A cliqué sur {site}",
  "Typed on {site}": "A écrit sur {site}",
- "Scrolled {site}": "A fait défiler {site}"
+ "Scrolled {site}": "A fait défiler {site}",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "Vos mots de passe enregistrés sont là, mais leur clé est illisible. Déverrouillez le trousseau de l’appareil, puis réessayez.",
+ "The keyring didn't keep the key, so your master password stays": "Le trousseau n’a pas gardé la clé, votre mot de passe principal reste donc en place"
 }

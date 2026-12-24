@@ -697,5 +697,7 @@
  "Closed a tab": "탭 하나 닫음",
  "Clicked on {site}": "{site}에서 클릭함",
  "Typed on {site}": "{site}에서 입력함",
- "Scrolled {site}": "{site} 스크롤함"
+ "Scrolled {site}": "{site} 스크롤함",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "저장한 비밀번호는 그대로 있지만 키를 읽을 수 없습니다. 기기의 키링을 잠금 해제한 후 다시 시도하세요.",
+ "The keyring didn't keep the key, so your master password stays": "키링이 키를 보관하지 못해 마스터 비밀번호가 그대로 유지됩니다"
 }

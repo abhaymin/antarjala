@@ -407,8 +407,10 @@ fn answer(request: &str) -> Result<Value, String> {
         "vault_set_master" => {
             let current = r["current"].as_str().filter(|s| !s.is_empty());
             let next = r["next"].as_str().unwrap_or("");
-            match vault::set_master_password(current, next) {
-                Ok(sym) => json!({ "ok": true, "device_key": B64.encode(&*sym), "has_master": !next.is_empty() }),
+            // The phone's own store is asked after: Android and iOS keep the key they are given here.
+            let mut key = String::new();
+            match vault::set_master_password(current, next, |k| { key = B64.encode(k); true }) {
+                Ok(()) => json!({ "ok": true, "device_key": key, "has_master": !next.is_empty() }),
                 Err(e) => json!({ "error": e }),
             }
         }

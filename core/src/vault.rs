@@ -219,6 +219,9 @@ fn new_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// Said where there are saved passwords that can't be opened: nothing may be written over them.
+pub const CLOSED: &str = "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.";
+
 pub fn has_file() -> bool {
     store::home().join(VAULT_FILE).exists()
 }
@@ -268,6 +271,10 @@ pub fn unlock_device_key(key_bytes: &[u8]) -> Result<(), String> {
         st.touch();
         return Ok(());
     }
+    // A file that can't be read is still somebody's passwords, not an empty vault.
+    if has_file() {
+        return Err(CLOSED.into());
+    }
     st.entries = vec![];
     st.has_master = false;
     st.sym_key = Some(arr);
@@ -307,8 +314,9 @@ pub fn unlock_master(password: &str) -> Result<(), String> {
 }
 
 /// Sets or changes the self-vault's Argon2id master password.
-/// If `next` is empty, removes the master password wrapper (caller keeps device key in OS keyring).
-pub fn set_master_password(current: Option<&str>, next: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+/// `keep` puts the vault's key in the system's keyring. If `next` is empty the master password goes, and
+/// that key alone opens the vault: so it is kept first, and where it can't be nothing changes.
+pub fn set_master_password(current: Option<&str>, next: &str, keep: impl FnOnce(&[u8]) -> bool) -> Result<(), String> {
     let existing = read_vault_file();
     if let Some(vf) = &existing {
         if vf.has_master {
@@ -318,7 +326,17 @@ pub fn set_master_password(current: Option<&str>, next: &str) -> Result<Zeroizin
     }
     let mut st = state().lock().unwrap();
     st.sync_home();
+    // Only an open vault has its entries here: from a closed one, an empty list would be saved over them.
+    if has_file() && !st.unlocked {
+        return Err(CLOSED.into());
+    }
+    if !next.is_empty() && next.len() < 8 {
+        return Err("master password must be at least 8 characters".into());
+    }
     let sym = st.sym_key.clone().unwrap_or_else(crypto::random_sym_key);
+    if !keep(&*sym) && next.is_empty() {
+        return Err("The keyring didn't keep the key, so your master password stays".into());
+    }
     let (enc, mac) = crypto::split_sym_key(&sym);
     let json = Zeroizing::new(serde_json::to_vec(&st.entries).map_err(|e| e.to_string())?);
     let data = crypto::encrypt_type2(&enc, &mac, &json)?;
@@ -336,9 +354,6 @@ pub fn set_master_password(current: Option<&str>, next: &str) -> Result<Zeroizin
             data,
         }
     } else {
-        if next.len() < 8 {
-            return Err("master password must be at least 8 characters".into());
-        }
         let salt = crypto::random_bytes(32);
         let (w_enc, w_mac) = crypto::derive_vault_key_argon2id(next, &salt, 65536, 3, 1)?;
         let wrapped_key = crypto::encrypt_type2(&w_enc, &w_mac, &*sym)?;
@@ -357,11 +372,10 @@ pub fn set_master_password(current: Option<&str>, next: &str) -> Result<Zeroizin
     };
     let bytes = serde_json::to_vec_pretty(&vf).map_err(|e| e.to_string())?;
     store::save_private(VAULT_FILE, &bytes)?;
-    let out_key = Zeroizing::new(sym.to_vec());
     st.sym_key = Some(sym);
     st.unlocked = true;
     st.touch();
-    Ok(out_key)
+    Ok(())
 }
 
 /// Returns the decrypted symmetric key bytes (if unlocked) so OS keyring/biometric unlock can wrap it.
@@ -813,6 +827,31 @@ mod tests {
 
         // Re-unlocking restores persisted encrypted vault.
         unlock_device_key(&*key).unwrap();
+        assert_eq!(count(), 1);
+
+        // Closed, a new master password is refused, and the file isn't touched.
+        lock();
+        let file = store::home().join(VAULT_FILE);
+        let before = std::fs::read(&file).unwrap();
+        assert_eq!(set_master_password(None, "a new password", |_| panic!("no key to keep")).unwrap_err(), CLOSED);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        // So is a file that can't be read: it isn't taken for no vault at all.
+        std::fs::write(&file, &before[..before.len() / 2]).unwrap();
+        assert_eq!(unlock_device_key(&*key).unwrap_err(), CLOSED);
+        assert_eq!(std::fs::read(&file).unwrap(), &before[..before.len() / 2]);
+        std::fs::write(&file, &before).unwrap();
+        // The master password only goes once the key is kept.
+        unlock_device_key(&*key).unwrap();
+        set_master_password(None, "a new password", |_| false).unwrap();
+        lock();
+        let with = std::fs::read(&file).unwrap();
+        assert!(set_master_password(Some("a new password"), "", |_| false).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), with);
+        assert!(has_master());
+        let mut kept = vec![];
+        set_master_password(Some("a new password"), "", |k| { kept = k.to_vec(); true }).unwrap();
+        lock();
+        unlock_device_key(&kept).unwrap();
         assert_eq!(count(), 1);
         delete_entry(&id).unwrap();
         assert_eq!(count(), 0);

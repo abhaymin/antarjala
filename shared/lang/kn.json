@@ -697,5 +697,7 @@
  "Closed a tab": "ಒಂದು ಟ್ಯಾಬ್ ಮುಚ್ಚಿತು",
  "Clicked on {site}": "{site} ನಲ್ಲಿ ಕ್ಲಿಕ್ ಮಾಡಿತು",
  "Typed on {site}": "{site} ನಲ್ಲಿ ಟೈಪ್ ಮಾಡಿತು",
- "Scrolled {site}": "{site} ಸ್ಕ್ರೋಲ್ ಮಾಡಿತು"
+ "Scrolled {site}": "{site} ಸ್ಕ್ರೋಲ್ ಮಾಡಿತು",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "ನಿಮ್ಮ ಉಳಿಸಿದ ಪಾಸ್‌ವರ್ಡ್‌ಗಳು ಇಲ್ಲೇ ಇವೆ, ಆದರೆ ಅವುಗಳ ಕೀಲಿಯನ್ನು ಓದಲಾಗುತ್ತಿಲ್ಲ. ನಿಮ್ಮ ಸಾಧನದ ಕೀರಿಂಗ್ ಅನ್‌ಲಾಕ್ ಮಾಡಿ, ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+ "The keyring didn't keep the key, so your master password stays": "ಕೀರಿಂಗ್ ಕೀಲಿಯನ್ನು ಇಟ್ಟುಕೊಳ್ಳಲಿಲ್ಲ, ಆದ್ದರಿಂದ ನಿಮ್ಮ ಮಾಸ್ಟರ್ ಪಾಸ್‌ವರ್ಡ್ ಹಾಗೆಯೇ ಇರುತ್ತದೆ"
 }

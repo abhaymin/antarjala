@@ -697,5 +697,7 @@
  "Closed a tab": "ഒരു ടാബ് അടച്ചു",
  "Clicked on {site}": "{site}-ൽ ക്ലിക്ക് ചെയ്തു",
  "Typed on {site}": "{site}-ൽ ടൈപ്പ് ചെയ്തു",
- "Scrolled {site}": "{site} സ്ക്രോൾ ചെയ്തു"
+ "Scrolled {site}": "{site} സ്ക്രോൾ ചെയ്തു",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "നിങ്ങൾ സേവ് ചെയ്ത പാസ്‌വേഡുകൾ ഇവിടെത്തന്നെയുണ്ട്, പക്ഷേ അവയുടെ കീ വായിക്കാനാകുന്നില്ല. ഉപകരണത്തിന്റെ കീറിംഗ് അൺലോക്ക് ചെയ്ത് വീണ്ടും ശ്രമിക്കുക.",
+ "The keyring didn't keep the key, so your master password stays": "കീറിംഗ് കീ സൂക്ഷിച്ചില്ല, അതിനാൽ നിങ്ങളുടെ മാസ്റ്റർ പാസ്‌വേഡ് അതേപടി തുടരും"
 }

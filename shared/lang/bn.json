@@ -697,5 +697,7 @@
  "Closed a tab": "একটি ট্যাব বন্ধ করেছে",
  "Clicked on {site}": "{site}-এ ক্লিক করেছে",
  "Typed on {site}": "{site}-এ টাইপ করেছে",
- "Scrolled {site}": "{site} স্ক্রল করেছে"
+ "Scrolled {site}": "{site} স্ক্রল করেছে",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "আপনার সংরক্ষিত পাসওয়ার্ড এখানেই আছে, কিন্তু তাদের কী পড়া যাচ্ছে না। আপনার ডিভাইসের কীরিং আনলক করে আবার চেষ্টা করুন।",
+ "The keyring didn't keep the key, so your master password stays": "কীরিং কী-টি রাখেনি, তাই আপনার মাস্টার পাসওয়ার্ড থাকছে"
 }

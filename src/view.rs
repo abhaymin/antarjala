@@ -4364,8 +4364,10 @@ impl Browser {
                     } else {
                         fill("{n} saved logins, encrypted on this device", &[("n", &hr.total.to_string())])
                     }
-                } else {
+                } else if has_master {
                     tr("Locked. Enter your master password to unlock").to_string()
+                } else {
+                    tr(antarjala_core::vault::CLOSED).to_string()
                 };
                 let mut acts = div().flex().items_center().gap(px(6.));
                 if unlocked {
@@ -4387,7 +4389,7 @@ impl Browser {
                             crate::vault::self_vault_unlock(b, pw, cx);
                         })).into_any_element());
                     }
-                } else if let Some(i_new) = input("vault_master_new") {
+                } else if let Some(i_new) = input("vault_master_new").filter(|_| unlocked) {
                     let cur_opt = if has_master { input("vault_master") } else { None };
                     let mut col = div().flex().flex_col().gap(px(6.));
                     if let Some(ic) = cur_opt {

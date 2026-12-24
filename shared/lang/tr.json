@@ -697,5 +697,7 @@
  "Closed a tab": "Bir sekme kapatıldı",
  "Clicked on {site}": "{site} üzerinde tıklandı",
  "Typed on {site}": "{site} üzerinde yazıldı",
- "Scrolled {site}": "{site} kaydırıldı"
+ "Scrolled {site}": "{site} kaydırıldı",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "Kayıtlı parolalarınız burada, ancak anahtarları okunamıyor. Cihazınızın anahtarlığını açıp yeniden deneyin.",
+ "The keyring didn't keep the key, so your master password stays": "Anahtarlık anahtarı saklamadı, bu yüzden ana parolanız kalıyor"
 }

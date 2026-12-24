@@ -697,5 +697,7 @@
  "Closed a tab": "ਇੱਕ ਟੈਬ ਬੰਦ ਕੀਤੀ",
  "Clicked on {site}": "{site} 'ਤੇ ਕਲਿੱਕ ਕੀਤਾ",
  "Typed on {site}": "{site} 'ਤੇ ਟਾਈਪ ਕੀਤਾ",
- "Scrolled {site}": "{site} ਸਕ੍ਰੋਲ ਕੀਤਾ"
+ "Scrolled {site}": "{site} ਸਕ੍ਰੋਲ ਕੀਤਾ",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "ਤੁਹਾਡੇ ਸੰਭਾਲੇ ਪਾਸਵਰਡ ਇੱਥੇ ਹੀ ਹਨ, ਪਰ ਉਹਨਾਂ ਦੀ ਕੁੰਜੀ ਪੜ੍ਹੀ ਨਹੀਂ ਜਾ ਸਕੀ। ਆਪਣੇ ਡਿਵਾਈਸ ਦਾ ਕੀਰਿੰਗ ਅਨਲੌਕ ਕਰੋ, ਫਿਰ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+ "The keyring didn't keep the key, so your master password stays": "ਕੀਰਿੰਗ ਨੇ ਕੁੰਜੀ ਨਹੀਂ ਰੱਖੀ, ਇਸ ਲਈ ਤੁਹਾਡਾ ਮਾਸਟਰ ਪਾਸਵਰਡ ਬਣਿਆ ਰਹੇਗਾ"
 }

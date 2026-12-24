@@ -697,5 +697,7 @@
  "Closed a tab": "ఒక ట్యాబ్ మూసింది",
  "Clicked on {site}": "{site}లో క్లిక్ చేసింది",
  "Typed on {site}": "{site}లో టైప్ చేసింది",
- "Scrolled {site}": "{site}ను స్క్రోల్ చేసింది"
+ "Scrolled {site}": "{site}ను స్క్రోల్ చేసింది",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "మీ సేవ్ చేసిన పాస్‌వర్డ్‌లు ఇక్కడే ఉన్నాయి, కానీ వాటి కీని చదవలేకపోయాం. మీ పరికరం కీరింగ్‌ను అన్‌లాక్ చేసి, మళ్లీ ప్రయత్నించండి.",
+ "The keyring didn't keep the key, so your master password stays": "కీరింగ్ కీని ఉంచలేదు, కాబట్టి మీ మాస్టర్ పాస్‌వర్డ్ అలాగే ఉంటుంది"
 }

@@ -697,5 +697,7 @@
  "Closed a tab": "এটা টেব বন্ধ কৰিলে",
  "Clicked on {site}": "{site}ত ক্লিক কৰিলে",
  "Typed on {site}": "{site}ত টাইপ কৰিলে",
- "Scrolled {site}": "{site} স্ক্ৰল কৰিলে"
+ "Scrolled {site}": "{site} স্ক্ৰল কৰিলে",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "আপোনাৰ সংৰক্ষিত পাছৱৰ্ডবোৰ ইয়াতেই আছে, কিন্তু সেইবোৰৰ চাবি পঢ়িব পৰা নগ'ল। আপোনাৰ ডিভাইচৰ কীৰিং আনলক কৰি আকৌ চেষ্টা কৰক।",
+ "The keyring didn't keep the key, so your master password stays": "কীৰিঙে চাবি নাৰাখিলে, গতিকে আপোনাৰ মাষ্টাৰ পাছৱৰ্ড থাকিব"
 }

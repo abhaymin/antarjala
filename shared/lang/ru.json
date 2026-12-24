@@ -697,5 +697,7 @@
  "Closed a tab": "Закрыта вкладка",
  "Clicked on {site}": "Нажатие на {site}",
  "Typed on {site}": "Ввод текста на {site}",
- "Scrolled {site}": "Прокрутка {site}"
+ "Scrolled {site}": "Прокрутка {site}",
+ "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.": "Сохранённые пароли на месте, но их ключ не удаётся прочитать. Разблокируйте связку ключей устройства и попробуйте снова.",
+ "The keyring didn't keep the key, so your master password stays": "Связка ключей не сохранила ключ, поэтому мастер-пароль остаётся"
 }
