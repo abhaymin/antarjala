@@ -966,7 +966,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         let now = asked, text = field.text ?? "", before = typed
         typed = text
         guard field.markedTextRange == nil else { offers.isHidden = true; return }
-        // Before a letter, or with the address as it was: the pages last seen.
+        // Before a letter, or with the address as it was: the pages last seen, then your sites.
         let fresh = text.trimmingCharacters(in: .whitespaces).isEmpty || (text == url?.absoluteString && before.isEmpty)
         // The rest of an address is put after one more letter at the end; not after a paste, or a letter taken back.
         let grown = !fresh && text.count == before.count + 1 && text.hasPrefix(before) && field.selectedTextRange?.end == field.endOfDocument
@@ -976,7 +976,16 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         if fresh { typed = "" }
         Core.later("suggest", ["text": fresh ? "" : text, "tabs": known, "here": url?.absoluteString ?? ""]) { $0 } then: { [weak self] said in
             guard let self, self.asked == now, self.field.isFirstResponder else { return }
-            var whole: String?
+            var said = said, whole: String?
+            if fresh {
+                var hits = said["hits"] as? [[String: Any]] ?? []
+                let there = Set(hits.compactMap { $0["url"] as? String } + [self.url?.absoluteString ?? ""])
+                hits += (Core.ask("tiles")["tiles"] as? [[String: Any]] ?? []).filter { !there.contains($0["url"] as? String ?? "") }.prefix(6).map { site -> [String: Any] in
+                    let whole = site["url"] as? String ?? "", bare = whole.components(separatedBy: "://").last ?? whole
+                    return site.merging(["kind": "bookmark", "bare": bare.hasSuffix("/") ? String(bare.dropLast()) : bare]) { $1 }
+                }
+                said["hits"] = hits
+            }
             if grown, let rest = said["whole"] as? String, rest.count > text.count { self.finish(text, rest); whole = rest }
             self.offers.show(said, text, whole: whole != nil) { pick in
                 self.stopEditing()
@@ -1121,8 +1130,10 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard let tab = tab(view) else { return }
         tab.starting = navigation
-        guard tab.asked == nil || tab.asked !== navigation, tab.shown, tab.lost == nil, let here = view.backForwardList.currentItem?.url else { return }
-        tab.url = here
+        guard tab.shown, tab.lost == nil else { return }
+        let asked = tab.asked != nil && tab.asked === navigation
+        guard let to = asked ? view.url : view.backForwardList.currentItem?.url else { return }
+        tab.url = to
         if tab === front, !field.isFirstResponder { name() }
     }
 
@@ -1138,7 +1149,11 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     // Nothing of it came: the card says why. A download, or one that another took the place of, is not a failure.
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let why = error as NSError
-        if let tab = tab(view), tab.starting === navigation { tab.starting = nil }
+        if let tab = tab(view), tab.starting === navigation {
+            tab.starting = nil
+            // It became a download, or was stopped: the page there was is still the one here.
+            if tab.shown, tab.lost == nil, let here = view.backForwardList.currentItem?.url { tab.url = here; if tab === front, !field.isFirstResponder { name() } }
+        }
         guard let tab = tab(view), why.code != NSURLErrorCancelled, !(why.domain == "WebKitErrorDomain" && why.code == 102) else { return }
         tab.lost = why.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? tab.url
         tab.url = tab.lost
@@ -1187,7 +1202,7 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
         guard let tab = tab(view) else { return Downloads.shared.take(download, secret: false) }
         Downloads.shared.take(download, secret: tab.secret)
         // Back to the page there was; a tab that was only for the file is not needed.
-        if tab.shown { tab.url = view.url ?? tab.url; if tab === front { name() } }
+        if tab.shown { tab.url = view.backForwardList.currentItem?.url ?? view.url ?? tab.url; if tab === front { name() } }
         else if tab.child { close(tab) }
         else { drop(tab); tab.url = nil; if tab === front { render() } }
     }

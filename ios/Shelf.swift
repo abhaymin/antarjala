@@ -454,7 +454,6 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
                 label.adjustsFontForContentSizeCategory = true
                 label.textColor = label === name ? Look.ink : Look.quiet
             }
-            note.lineBreakMode = .byTruncatingMiddle
             time.setContentCompressionResistancePriority(.required, for: .horizontal)
             time.setContentHuggingPriority(.required, for: .horizontal)
             // The time stands on the title's line, its letters on the same base.
@@ -489,7 +488,8 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
             file.isHidden = url != nil
             let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             name.numberOfLines = big ? 3 : 1
-            note.numberOfLines = 1   // an address on one line, its middle left out
+            note.numberOfLines = 1
+            note.lineBreakMode = url == nil ? .byTruncatingMiddle : .byTruncatingTail   // an address keeps its beginning: whose site it is
             // An address keeps its beginning at the left in every language; the line itself starts where the language does.
             let right = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.effectiveUserInterfaceLayoutDirection == .rightToLeft
             for label in [name, note] { label.textAlignment = right ? .right : .left }
