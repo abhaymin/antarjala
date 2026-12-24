@@ -8,8 +8,11 @@ license = "MIT"
 [workspace]
 members = ["core"]
 
+[workspace.dependencies]
+rsa = { version = "0.9", features = ["sha2"] }
+
 [dependencies]
-antarjala-core = { path = "core" }
+antarjala-core = { path = "core", features = ["hybrid-tls"] }
 # Already in the build through GPUI; named here to decode the window icon.
 image = { version = "0.25", default-features = false, features = ["png"] }
 gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-fast", "x11", "component", "assets"] }
@@ -25,7 +28,7 @@ keyring = "4"
 base64 = "0.22"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
-rsa = { version = "0.9", features = ["sha2"] }
+rsa.workspace = true
 # Downloads in the app itself, several parts at once; certificates checked as the system checks them.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

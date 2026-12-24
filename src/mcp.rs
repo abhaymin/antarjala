@@ -919,7 +919,7 @@ pub fn handle_rpc(req: &Value, live: bool) -> Option<Value> {
 
 #[cfg(unix)]
 fn sock_path() -> std::path::PathBuf {
-    store::home().join("mcp.sock")
+    store::socket("mcp.sock")
 }
 
 #[cfg(unix)]
@@ -933,8 +933,9 @@ pub fn start_live_server() {
     if path.exists() {
         let _ = std::fs::remove_file(&path);
     }
-    let Ok(listener) = UnixListener::bind(&path) else {
-        return;
+    let listener = match UnixListener::bind(&path) {
+        Ok(listener) => listener,
+        Err(e) => return eprintln!("antarjala: could not open mcp.sock: {e}"),
     };
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     std::thread::spawn(move || {

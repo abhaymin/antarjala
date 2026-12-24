@@ -3518,6 +3518,7 @@ impl Browser {
 
     fn download_rows(&self, q: &str, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::fetch::{self, State};
+        use crate::download_guard as guard;
         // What could not be finished, and why, until closed.
         let mut rows: Vec<AnyElement> = self
             .told
@@ -3604,10 +3605,21 @@ impl Browser {
                 }
                 None if d.done => {
                     lead = "check";
-                    let open_file = file.clone();
-                    buttons.push(icon_button(("open-d", i), "external-link", "Open", p, cx, move |_, _, cx| cx.open_url(&format!("file://{open_file}"))).into_any_element());
+                    if guard::direct(&file) {
+                        let open_file = file.clone();
+                        buttons.push(icon_button(("open-d", i), "external-link", "Open", p, cx, move |b, _, cx| guard::open(b, &open_file, cx)).into_any_element());
+                    }
+                    if guard::eligible(self, &file) {
+                        let lookup = file.clone();
+                        buttons.push(icon_button(("vt-d", i), "shield", "Send SHA-256 to VirusTotal", p, cx, move |b, _, cx| guard::check(b, lookup.clone(), false, cx)).into_any_element());
+                    }
+                    #[cfg(target_os = "linux")]
+                    if std::path::Path::new("/usr/bin/clamscan").is_file() {
+                        let scan = file.clone();
+                        buttons.push(icon_button(("scan-d", i), "shield", "Scan locally", p, cx, move |b, _, cx| guard::check(b, scan.clone(), true, cx)).into_any_element());
+                    }
                     buttons.push(icon_button(("show-d", i), "folder", "Show in Folder", p, cx, move |_, _, cx| cx.open_url(&format!("file://{dir}"))).into_any_element());
-                    [tr("Done").to_string(), if d.size > 0 { fetch::size(d.size) } else { String::new() }, host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
+                    [self.download_checks.get(&file).map(|s| s.label().to_string()).unwrap_or_else(|| if guard::direct(&file) { tr("Done").to_string() } else { "Review in folder".into() }), if d.size > 0 { fetch::size(d.size) } else { String::new() }, host].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
                 }
                 None if fetch::can_resume(std::path::Path::new(&d.path)) => {
                     lead = "pause";
@@ -3633,9 +3645,9 @@ impl Browser {
                 buttons.push(icon_button(("remove-d", i), "trash", "Remove from list", p, cx, move |b, _, cx| fetch::remove(b, &gone, cx)).into_any_element());
             }
             let done = d.done;
-            icon_list_row(("d", i), lead, &name, &sub, buttons, p, cx, move |_, _, cx| {
+            icon_list_row(("d", i), lead, &name, &sub, buttons, p, cx, move |b, _, cx| {
                 if done {
-                    cx.open_url(&format!("file://{file}"))
+                    guard::open(b, &file, cx)
                 }
             })
         }));

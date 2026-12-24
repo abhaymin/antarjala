@@ -47,7 +47,7 @@ struct IpcReq {
 
 #[cfg(unix)]
 fn sock_path() -> std::path::PathBuf {
-    store::home().join("instance.sock")
+    store::socket("instance.sock")
 }
 
 #[cfg(unix)]
@@ -76,8 +76,9 @@ pub fn start_server() {
     }
     let path = sock_path();
     let _ = std::fs::remove_file(&path);
-    let Ok(listener) = UnixListener::bind(&path) else {
-        return;
+    let listener = match UnixListener::bind(&path) {
+        Ok(listener) => listener,
+        Err(e) => return eprintln!("antarjala: could not open instance.sock: {e}"),
     };
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     std::thread::spawn(move || {

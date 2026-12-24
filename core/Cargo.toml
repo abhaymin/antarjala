@@ -6,6 +6,7 @@ description = "What every Antarjāla shares, desktop and phone: addresses, langu
 license = "MIT"
 
 [features]
+hybrid-tls = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 sync-crypto = ["dep:ring"]
 sync-network = ["sync-crypto", "dep:url", "dep:roxmltree", "ureq/platform-verifier"]
 sync-ffi = ["sync-keyring"]
@@ -26,7 +27,7 @@ hmac = "0.12"
 hkdf = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 argon2 = "0.5"
-rsa = { version = "0.9", features = ["sha2"] }
+rsa.workspace = true
 sha2 = "0.10"
 sha1 = "0.10"
 base64 = "0.22"

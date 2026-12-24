@@ -169,8 +169,8 @@ pub fn endpoints(server: &str) -> Result<(String, String), String> {
 
 /// Builds a TLS-verified `ureq::Agent` using `ring` + `webpki-roots` (+ optional custom CA PEM for self-hosted Vaultwarden).
 pub fn build_agent(ca_pem_path: &str) -> Result<ureq::Agent, String> {
-    // Ensure ring is registered as the process-level CryptoProvider on every platform.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // Ensure the configured TLS provider is registered as the process-level CryptoProvider on every platform.
+    let _ = crate::tls_provider().install_default();
     let ca_trim = ca_pem_path.trim();
     if !ca_trim.is_empty() {
         let data = std::fs::read(ca_trim).map_err(|e| format!("failed to read CA cert: {e}"))?;

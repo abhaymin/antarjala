@@ -13,6 +13,7 @@
 mod browser;
 mod ext;
 mod fetch;
+mod download_guard;
 mod ipc;
 mod mcp;
 mod selftest;
@@ -77,6 +78,7 @@ pub fn glass_region(window: &Window) -> [i64; 4] {
 }
 
 fn main() {
+    let _ = antarjala_core::tls_provider().install_default();
     let given: Vec<String> = std::env::args().skip(1).collect();
     if given.iter().any(|a| a == "--mcp") {
         mcp::run_stdio_bridge();
