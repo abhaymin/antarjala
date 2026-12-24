@@ -7,9 +7,9 @@ plugins {
 def abi = project.findProperty("abi") ?: "arm64-v8a"
 
 // The key that signs what goes to Google Play. Kept outside the repository: storeFile, storePassword, keyAlias, keyPassword.
-def upload = new Properties()
+def held = new Properties()
 def uploadFile = new File(System.getenv("ANTARJALA_UPLOAD") ?: "${System.getProperty('user.home')}/.config/antarjala/upload.properties")
-if (uploadFile.exists()) uploadFile.withInputStream { upload.load(it) }
+if (uploadFile.exists()) uploadFile.withInputStream { held.load(it) }
 
 android {
     namespace = "antarjala.phone"
@@ -27,10 +27,10 @@ android {
 
     signingConfigs {
         if (uploadFile.exists()) upload {
-            storeFile file(upload.storeFile)
-            storePassword upload.storePassword
-            keyAlias upload.keyAlias
-            keyPassword upload.keyPassword
+            storeFile file(held.storeFile)
+            storePassword held.storePassword
+            keyAlias held.keyAlias
+            keyPassword held.keyPassword
         }
     }
 

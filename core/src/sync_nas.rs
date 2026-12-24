@@ -184,7 +184,7 @@ impl Write for FtpStream {
 }
 
 fn build_tls_config(ca_pem_path: &str) -> Result<Arc<rustls::ClientConfig>, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls_provider().install_default();
     let mut roots = rustls::RootCertStore::empty();
     let ca_trim = ca_pem_path.trim();
     if !ca_trim.is_empty() {

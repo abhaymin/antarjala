@@ -40,7 +40,7 @@ fn agent() -> Agent {
         .timeout_global(Some(Duration::from_secs(60)))
         .tls_config(TlsConfig::builder()
             .root_certs(RootCerts::PlatformVerifier)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .unversioned_rustls_crypto_provider(Arc::new(crate::tls_provider()))
             .build())
         .build().new_agent()
 }

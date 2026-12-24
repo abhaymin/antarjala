@@ -41,6 +41,22 @@ pub fn home() -> PathBuf {
     dir
 }
 
+/// Where the local socket `name` lives: with the other files, unless that path is too long for one.
+pub fn socket(name: &str) -> PathBuf {
+    fit_socket(home().join(name), &user_home())
+}
+
+/// macOS allows 103 bytes in a socket's path (Linux 107), and a sandboxed Mac app's data folder is longer.
+/// Then a short name straight in the person's folder, one for each full path.
+fn fit_socket(path: PathBuf, base: &std::path::Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    if path.as_os_str().len() <= 103 {
+        return path;
+    }
+    let sum = Sha256::digest(path.to_string_lossy().as_bytes());
+    base.join(format!(".anta-{:02x}{:02x}{:02x}{:02x}.sock", sum[0], sum[1], sum[2], sum[3]))
+}
+
 /// Where downloads go: the desktop's Downloads folder (XDG's, on Linux).
 pub fn downloads() -> PathBuf {
     if cfg!(target_os = "linux") {
@@ -475,6 +491,9 @@ pub type HiddenBySite = BTreeMap<String, Vec<Hidden>>;
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Download {
+    /// A desktop private download is shown during this run, never saved.
+    #[serde(skip)]
+    pub private: bool,
     pub url: String,
     pub path: String,
     pub done: bool,
@@ -487,6 +506,16 @@ pub struct Download {
     /// A phone's: stopped by the reader, to go on from where it was.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+}
+
+/// Only remove completed history entries. Leave files and unfinished jobs alone.
+pub fn clear_finished_downloads(downloads: &mut Vec<Download>) {
+    downloads.retain(|d| !d.done);
+}
+
+/// Persist regular downloads only, including when saving while a private download runs.
+pub fn downloads_for_disk(downloads: &[Download]) -> Vec<Download> {
+    downloads.iter().filter(|d| !d.private).cloned().collect()
 }
 
 fn is_zero(n: &u64) -> bool { *n == 0 }
@@ -602,6 +631,28 @@ mod tests {
         assert_eq!(closed_for_disk(&restored), restored);
     }
 
+    #[test]
+    fn clear_finished_preserves_unfinished_jobs_and_privacy() {
+        let paused = Download { path: "paused".into(), paused: true, ..Default::default() };
+        let active = Download { path: "active".into(), private: true, ..Default::default() };
+        let mut rows = vec![
+            Download { done: true, ..Default::default() }, paused.clone(), active.clone(),
+            Download { private: true, done: true, ..Default::default() },
+        ];
+        clear_finished_downloads(&mut rows);
+        assert_eq!(rows, vec![paused.clone(), active]);
+        assert_eq!(downloads_for_disk(&rows), vec![paused]);
+    }
+
+    #[test]
+    fn private_downloads_are_not_persisted() {
+        let normal = Download { url: "https://example.org/file".into(), path: "normal.bin".into(), ..Default::default() };
+        let private = Download { url: String::new(), path: "private.bin".into(), private: true, ..Default::default() };
+        let saved = downloads_for_disk(&[normal.clone(), private]);
+        assert_eq!(saved, vec![normal]);
+        assert!(!serde_json::to_string(&saved).unwrap().contains("private.bin"));
+    }
+
     // search-v/store_test.v reads the same text and checks the same things.
     #[test]
     fn files_read_as_search_v_writes_them() {
@@ -634,5 +685,36 @@ mod tests {
         walk(&chrome["roots"]["bookmark_bar"], "", &mut out);
         assert_eq!(out.len(), 2);
         assert_eq!((out[1].title.as_str(), out[1].folder.as_str()), ("V", "Bar/Docs"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod socket_tests {
+    use super::fit_socket;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_long_socket_path_becomes_a_short_one() {
+        let plain = PathBuf::from("/home/someone/.local/share/antarjala/mcp.sock");
+        assert_eq!(fit_socket(plain.clone(), Path::new("/home/someone")), plain);
+
+        // The folder macOS gives the App Store build.
+        let base = Path::new("/Users/someone/Library/Containers/com.abhaymenon.antarjala/Data");
+        let data = base.join("Library/Application Support/antarjala");
+        let mcp = fit_socket(data.join("mcp.sock"), base);
+        let one = fit_socket(data.join("instance.sock"), base);
+        assert!(mcp.starts_with(base) && mcp.as_os_str().len() <= 103 && one.as_os_str().len() <= 103);
+        assert_ne!(mcp, one);
+        assert_eq!(mcp, fit_socket(data.join("mcp.sock"), base));
+    }
+
+    #[test]
+    fn a_socket_opens_where_the_usual_path_is_too_long() {
+        let base = std::env::temp_dir().join(format!("anta-{}", std::process::id()));
+        let deep = base.join("d".repeat(110));
+        std::fs::create_dir_all(&deep).unwrap();
+        assert!(std::os::unix::net::UnixListener::bind(deep.join("mcp.sock")).is_err());
+        assert!(std::os::unix::net::UnixListener::bind(fit_socket(deep.join("mcp.sock"), &base)).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
