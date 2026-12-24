@@ -457,6 +457,9 @@ Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
   stricter than Bitwarden's own base-domain match; its host, starts-with, exact, pattern and never matches are kept.
 - iPhone: sign-ins are looked up by the page that asked (`WKFrameInfo.securityOrigin`, top frame), never by the
   tab's address, and are written only where `location.origin` is still that site.
+- iPhone: a new key for the built-in vault is made only where the Keychain says there is none and there is no vault
+  file. Where it can't be read, or the vault won't open, the vault stays closed and Settings offers no master password.
+  Taking the master password away keeps the key first, and stops if that fails (`phone-vault.test`).
 - `system` (mobile): Hands autofill off to the OS password manager service.
 - `app`: a password manager's app, through an adapter (setting `password_app`): `rbw` (Bitwarden, any
   server, Vaultwarden included, through [rbw](https://github.com/doy/rbw)), `pass` (browserpass's layout,

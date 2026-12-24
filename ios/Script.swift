@@ -11,6 +11,7 @@ final class Script {
     private let app: Screen
     private var steps: ArraySlice<String>
     private var passed = 0, failed = 0
+    private var master = ""
 
     static func start(_ app: Screen) {
         guard let path = ProcessInfo.processInfo.environment["SCRIPT"], let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
@@ -94,6 +95,20 @@ final class Script {
                 let w = what.split(separator: " ").map(String.init)
                 _ = app.vault.ensureSelfOpen()
                 if Core.ask("vault_save", ["url": w[0], "name": "", "user": w[1], "pass": w[2]])["ok"] as? Bool != true { failed += 1; say("FAIL \(step)") }
+            // The Keychain refusing, or without the vault's key, and as it was again.
+            case "keys":
+                switch what {
+                case "refuse": app.vault.refuses = errSecInteractionNotAllowed
+                case "answer": app.vault.refuses = nil
+                case "lose": app.vault.lose()
+                default: app.vault.find()
+                }
+            case "lock": _ = Core.ask("vault_lock")
+            // `master now | next`: past the sheet, as one left open while the vault locked itself would.
+            case "master":
+                let two = what.components(separatedBy: " | ")
+                app.vault.setMaster(two[0] == "-" ? "" : two[0], two[1] == "-" ? "" : two[1]) { self.master = $0 ?? "ok" }
+                await rest(2500)
             case "form":
                 app.page?.evaluateJavaScript("window.webkit.messageHandlers.searchForms.postMessage(\(String(reflecting: what)))", in: nil, in: Vault.world)
                 await rest(700)
@@ -222,8 +237,14 @@ final class Script {
         case "small": return app.small ? "on" : "off"
         case "note": return Note.said
         case "pressable": return controls().contains { $0.isEnabled && ($0.accessibilityLabel == Core.word(want) || ($0 as? Row)?.title == Core.word(want)) } ? want : "not there"
+        case "pressable-not": return state("pressable", want) == want ? "there" : want
         case "passkey", "passkey-has": return (front as? Passkeys.Card).map { "\($0.asks) \($0.box.isHidden ? "" : "[password] ")\($0.says)".trimmingCharacters(in: .whitespaces) } ?? "no card"
         case "keychain": return app.vault.passkeyKey == nil ? "empty" : "key"
+        case "vault": return app.vault.ensureSelfOpen() ? "open" : "closed"
+        case "vault-key": return app.vault.hasKey ? "kept" : "none"
+        case "vault-file": return Core.ask("vault_status")["has_file"] as? Bool == true ? "there" : "none"
+        case "has-master": return Core.ask("vault_status")["has_master"] as? Bool == true ? "yes" : "no"
+        case "master": return master
         case "room": return Measure.room(front, app)
         case "back": return app.back.isEnabled ? "on" : "off"
         case "shield": return app.filter == nil ? "none" : "ready"

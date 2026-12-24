@@ -18,7 +18,22 @@ final class Vault {
 
     init(_ app: Screen) { self.app = app }
 
-    private func kept(_ account: String) -> String? {
+    #if SELFTEST
+    /// What the Keychain says to everything, where a test wants it to refuse.
+    var refuses: OSStatus?
+    private(set) var lost: String?
+    func lose() { lost = kept(keychainAccount); keep(keychainAccount, nil) }
+    func find() { if let lost { keep(keychainAccount, lost) } }
+    var hasKey: Bool { kept(keychainAccount) != nil }
+    #endif
+
+    private func kept(_ account: String) -> String? { read(account).value }
+
+    /// What is kept, or why not: only `errSecItemNotFound` says that there is nothing.
+    private func read(_ account: String) -> (value: String?, status: OSStatus) {
+        #if SELFTEST
+        if let refuses { return (nil, refuses) }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -27,26 +42,33 @@ final class Vault {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        return ((item as? Data).flatMap { String(data: $0, encoding: .utf8) }, status)
     }
 
-    func storeDeviceKey(_ b64: String) { keep(keychainAccount, b64) }
+    @discardableResult
+    func storeDeviceKey(_ b64: String) -> Bool { keep(keychainAccount, b64) }
 
     /// Kept for this device alone, and read only while it is unlocked; nothing takes away what there was.
-    private func keep(_ account: String, _ b64: String?) {
+    /// Written over in place, so that what there was stays where the new one is refused.
+    @discardableResult
+    private func keep(_ account: String, _ b64: String?) -> Bool {
+        #if SELFTEST
+        if refuses != nil { return false }
+        #endif
         let match: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(match as CFDictionary)
-        guard let b64 else { return }
-        var add = match
-        add[kSecValueData as String] = Data(b64.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        guard let b64 else { return SecItemDelete(match as CFDictionary) == errSecSuccess }
+        let new: [String: Any] = [
+            kSecValueData as String: Data(b64.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(match as CFDictionary, new as CFDictionary)
+        if status == errSecItemNotFound { status = SecItemAdd(match.merging(new) { $1 } as CFDictionary, nil) }
+        return status == errSecSuccess
     }
 
     /// Bitwarden's key, there only where passkeys work without the master password.
@@ -55,25 +77,47 @@ final class Vault {
     /// Keeps the open vault's key where passkeys work without the master password, and takes it away where they don't.
     func keepPasskeyKey() {
         let wanted = !(app.prefs["passkey_password"] as? Bool ?? true) && app.prefs["passwords"] as? String == "bitwarden"
-        guard wanted, Core.ask("vault_status")["bw_connected"] as? Bool == true else { return keep(bitwardenAccount, nil) }
+        guard wanted, Core.ask("vault_status")["bw_connected"] as? Bool == true else { keep(bitwardenAccount, nil); return }
         if let key = Core.ask("bw_key")["key"] as? String { keep(bitwardenAccount, key) }
     }
 
     /// Bitwarden was opened, or signed in to.
     func opened() { if !(app.prefs["passkey_password"] as? Bool ?? true) { keepPasskeyKey() } }
 
+    /// A new key is made only where the Keychain has none and no vault needs one: a key that can't be read now
+    /// may still be the one every saved password needs.
     func ensureSelfOpen() -> Bool {
         let st = Core.ask("vault_status")
         if st["unlocked"] as? Bool == true { return true }
         if st["has_master"] as? Bool == true { return false }
-        if let dk = kept(keychainAccount), Core.ask("vault_unlock", ["device_key": dk])["ok"] as? Bool == true {
-            return true
-        }
+        let had = read(keychainAccount)
+        if let dk = had.value { return Core.ask("vault_unlock", ["device_key": dk])["ok"] as? Bool == true }
+        guard had.status == errSecItemNotFound, st["has_file"] as? Bool == false else { return false }
         var bytes = [UInt8](repeating: 0, count: 64)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return false }
         let b64 = Data(bytes).base64EncodedString()
-        storeDeviceKey(b64)
-        return Core.ask("vault_unlock", ["device_key": b64])["ok"] as? Bool == true
+        return storeDeviceKey(b64) && Core.ask("vault_unlock", ["device_key": b64])["ok"] as? Bool == true
+    }
+
+    /// Sets the master password, or takes it away where `next` is empty. Without one the vault opens by the key in the
+    /// Keychain alone, so that is kept first. A vault that isn't open has no logins to write: it is left as it is.
+    func setMaster(_ current: String, _ next: String, then: @escaping (String?) -> Void) {
+        let hasMaster = Core.ask("vault_status")["has_master"] as? Bool == true
+        guard hasMaster || ensureSelfOpen() else { return then(Core.word("Vault locked")) }
+        let set = {
+            Core.later("vault_set_master", ["current": current, "next": next], { $0 }) { [weak self] r in
+                guard r["ok"] as? Bool == true else { return then(r["error"] as? String ?? "Failed") }
+                if let dk = r["device_key"] as? String, !dk.isEmpty { self?.storeDeviceKey(dk) }
+                then(nil)
+            }
+        }
+        guard hasMaster, next.isEmpty else { return set() }
+        Core.later("vault_unlock", ["keeper": "browser", "password": current], { $0 }) { [weak self] r in
+            guard let self else { return }
+            guard r["ok"] as? Bool == true else { return then(r["error"] as? String ?? "Failed") }
+            guard let dk = Core.ask("vault_device_key")["device_key"] as? String, storeDeviceKey(dk) else { return then("Could not save") }
+            set()
+        }
     }
 
     /// The site of the page that wrote, as `location.origin` says it. Never the tab's address: that may already be

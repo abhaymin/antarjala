@@ -607,6 +607,7 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
             case "browser":
                 let unlocked = app.vault.ensureSelfOpen()
                 let st = Core.ask("vault_status")
+                let hasMaster = st["has_master"] as? Bool == true
                 let hr = st["health"] as? [String: Any]
                 let n = hr?["total"] as? Int ?? 0
                 let w = hr?["weak"] as? Int ?? 0
@@ -615,9 +616,8 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                     ? ((w > 0 || r > 0)
                         ? Core.fill("{n} saved logins. {w} short, {r} reused.", ["n": "\(n)", "w": "\(w)", "r": "\(r)"])
                         : Core.fill("{n} saved logins, encrypted on this device", ["n": "\(n)"]))
-                    : Core.word("Locked. Enter your master password to unlock")
-                let hasMaster = st["has_master"] as? Bool == true
-                cards.append(Sheet.card([
+                    : Core.word(hasMaster ? "Locked. Enter your master password to unlock" : "Vault locked")
+                var rows: [UIView] = [
                     Sheet.block(Core.word("Saved passwords"), desc),
                     Row(Look.lock, Core.word("Show"), .chevron) { self.go(self.vaultList())() },
                     Row(Look.plus, Core.word("Generate")) {
@@ -625,30 +625,29 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                             self.app.vault.copySecret(pw)
                         }
                     },
-                    Row(Look.lock, Core.word("Master password"), note: Core.word("Lock your saved passwords with a master password")) { [weak sheet] in
+                ]
+                // A vault that won't open has no master password to be given: a new one would start it empty.
+                if unlocked || hasMaster {
+                    rows.append(Row(Look.lock, Core.word("Master password"), note: Core.word("Lock your saved passwords with a master password")) { [weak sheet] in
                         let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
                         let newField: (UITextField) -> Void = { $0.placeholder = Core.word("New master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
                         let fields = hasMaster ? [passField, newField] : [newField]
                         sheet?.ask(Core.word("Master password"), nil, fields: fields, yes: Core.word("Save")) { said in
                             let cur = hasMaster ? said[0] : ""
                             let next = hasMaster ? said[1] : said[0]
-                            Core.later("vault_set_master", ["current": cur, "next": next], { $0 }) { r in
-                                if r["ok"] as? Bool == true {
-                                    if let dk = r["device_key"] as? String, !dk.isEmpty { self.app.vault.storeDeviceKey(dk) }
-                                    self.say(Core.word("Master password updated"), sheet)
-                                    sheet?.refresh()
-                                } else {
-                                    self.say(r["error"] as? String ?? "Failed", sheet)
-                                }
+                            self.app.vault.setMaster(cur, next) { wrong in
+                                self.say(wrong ?? Core.word("Master password updated"), sheet)
+                                sheet?.refresh()
                             }
                         }
-                    },
-                    Row(Look.lock, Core.word("Lock")) { [weak sheet] in
-                        _ = Core.ask("vault_lock")
-                        self.say(Core.word("Vault locked"), sheet)
-                        sheet?.refresh()
-                    },
-                ]))
+                    })
+                }
+                rows.append(Row(Look.lock, Core.word("Lock")) { [weak sheet] in
+                    _ = Core.ask("vault_lock")
+                    self.say(Core.word("Vault locked"), sheet)
+                    sheet?.refresh()
+                })
+                cards.append(Sheet.card(rows))
             case "bitwarden":
                 let st = Core.ask("vault_status")
                 let connected = st["bw_connected"] as? Bool == true
