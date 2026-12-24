@@ -66,6 +66,26 @@ class Downloads(private val app: MainActivity) {
         onChange()
     }
 
+    /** Taken from the list while keeping the file on disk. */
+    fun removeRecordOnly(name: String) {
+        going.remove(name)?.first?.cancel()
+        Core.ask("download", "path" to name)
+        onChange()
+    }
+
+    /** Removes all finished download entries from the list while keeping their files on disk. */
+    fun clearFinished() {
+        val all = Core.ask("downloads").optJSONArray("files") ?: return
+        for (i in 0 until all.length()) {
+            val one = all.getJSONObject(i)
+            val name = one.optString("path")
+            if (name.isNotEmpty() && one.optBoolean("done")) {
+                Core.ask("download", "path" to name)
+            }
+        }
+        onChange()
+    }
+
     fun open(name: String) {
         val uri = Uri.parse("content://${app.packageName}.files/" + Uri.encode(name))
         val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, Files.type(name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

@@ -55,6 +55,13 @@ final class Menu: UIViewController {
         for (icon, word, open) in [(Look.bookmark, Core.word("Bookmarks"), Shelf.Kind.bookmarks), (Look.history, Core.word("History"), .history), (Look.downloads, Core.word("Downloads"), .downloads)] {
             all.addArrangedSubview(Row(icon, word, .none, then { [app] in app.show(open) }))
         }
+        let keeper = app.prefs["passwords"] as? String ?? "browser"
+        if keeper == "browser" || keeper == "bitwarden" {
+            all.addArrangedSubview(Row(Look.lock, Core.word("Passwords"), .none, then { [app] in app.showPasswords() }))
+        }
+        if app.prefs["ai_enabled"] as? Bool == true {
+            all.addArrangedSubview(Row(Look.spark, Core.word("AI Assistant"), .none, then { [app] in app.showAiChat() }))
+        }
         all.addArrangedSubview(Row(Look.settings, Core.word("Settings"), .none, then { [app] in app.showSettings() }))
     }
 

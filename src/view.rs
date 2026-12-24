@@ -133,7 +133,11 @@ impl Render for Browser {
             }
         }
         let gap = px(8.);
+        // On glass the room around the page is frosted as the column is, or the desktop shows through it bare.
+        let (frost, tint) = self.chrome_ground(&p, false);
         let main = div()
+            .relative()
+            .when(self.glassy, |d| d.bg(frost).when_some(tint, |d, tint| d.child(div().absolute().top_0().left_0().size_full().bg(tint))))
             .flex_1()
             .min_w_0()
             .h_full()
@@ -210,13 +214,14 @@ impl Browser {
             div()
                 .flex_none()
                 .h(px(42.))
-                .mt(px(8.))
-                .mx(px(8.))
+                .mb(px(8.))
+                // Beside a card the frame's own room is around it already.
+                .when(!self.carded(), |d| d.mt(px(8.)).mx(px(8.)))
                 .px(px(14.))
                 .rounded(px(10.))
                 .bg(p.ground)
                 .border_1()
-                .border_color(rgb(LAGOON))
+                .border_color(p.hairline)
                 .flex()
                 .items_center()
                 .gap(px(10.))
@@ -233,13 +238,10 @@ impl Browser {
                         .when(!ag.session.is_empty(), |d| {
                             d.child(div().flex_none().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.ink).child(ag.session.clone()))
                         })
-                        .when(ag.bg_tabs > 0, |d| {
-                            d.child(div().flex_none().px(px(6.)).py(px(1.)).rounded(px(6.)).bg(p.wash).text_size(px(11.)).text_color(p.muted).child(fill("{n} background", &[("n", &ag.bg_tabs.to_string())])))
-                        })
                         .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(p.muted).truncate().child(ag.last_action.clone())),
                 )
                 .when(ag.bg_tabs > 0, |d| {
-                    d.child(button("agent-inspect", "Inspect", p, cx, |b, w, cx| b.inspect_agent_tab(w, cx)))
+                    d.child(button("agent-inspect", "Show", p, cx, |b, w, cx| b.inspect_agent_tab(w, cx)))
                 })
                 .child(button("agent-stop", "Stop", p, cx, |b, _, cx| b.stop_agent(cx)).text_color(p.danger))
                 .into_any_element(),
@@ -300,8 +302,8 @@ impl Browser {
             div()
                 .flex_none()
                 .h(px(52.))
-                .mt(px(8.))
-                .mx(px(8.))
+                .mb(px(8.))
+                .when(!self.carded(), |d| d.mt(px(8.)).mx(px(8.)))
                 .px(px(14.))
                 .rounded(px(10.))
                 .bg(p.ground)
@@ -1462,8 +1464,7 @@ impl Browser {
     fn strip(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown();
         let glass = self.glassy;
-        let (ground, tint) = self.chrome_ground(p, false);
-        let ground = if glass || self.wall_behind() { ground } else { p.frame };
+        let ground = if self.wall_behind() { self.chrome_ground(p, false).0 } else { p.frame };
         let p = &if glass { on_glass(*p, self.dark()) } else { *p };
         let pal = *p;
         let tabs: Vec<_> = self.order().into_iter().filter_map(|id| self.tab(id)).collect();
@@ -1476,10 +1477,9 @@ impl Browser {
             .pr(px(8.))
             .gap(px(2.))
             .relative()
-            .bg(ground)
+            .when(!glass, |d| d.bg(ground))
             .border_b_1()
             .border_color(p.hairline)
-            .when_some(tint, |d, tint| d.child(div().absolute().top_0().left_0().size_full().bg(tint)))
             .on_drop(cx.listener(|b, d: &Dragged, _, cx| b.drop_tab(d.0, Drop::End, cx)))
             .child(self.lights(px(40.), None, cx))
             .children(tabs.iter().map(|t| {
@@ -1599,6 +1599,7 @@ impl Browser {
             .when(self.panel.is_some(), |d| d.child(deferred(self.panel_card(p, window, cx)).with_priority(1)))
             .when(self.find_open, |d| d.child(deferred(over(here).child(self.find_bar(p, cx))).with_priority(1)))
             .when(self.offer.is_some(), |d| d.child(deferred(self.offer_bar(p, cx)).with_priority(2)))
+            .when_some(self.passkey_card(p, cx), |d, c| d.child(deferred(c).with_priority(2)))
             .when(self.menu.is_some(), |d| d.child(deferred(self.menu_card(p, cx)).with_priority(3)))
     }
 
@@ -1640,7 +1641,15 @@ impl Browser {
                             inset: false,
                         }])
                     })
-                    .when(split.is_some(), |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |b, _, w, cx| if b.active() != id { b.select(id, w, cx) })))
+                    .when(split.is_some(), |d| {
+                        d.on_mouse_down(MouseButton::Left, cx.listener(move |b, _, w, cx| {
+                            if b.active() != id {
+                                b.select(id, w, cx);
+                            } else if b.blank_in_front() && !b.field_open {
+                                b.open_field(Mode::Address, w, cx);
+                            }
+                        }))
+                    })
                     .child(self.half(id, p, cx)),
             )
             .into_any_element()
@@ -1750,8 +1759,13 @@ impl Browser {
             }
             _ => {
                 let blank = self.tab(id).map_or(true, |t| t.url.is_empty());
+                let show_prompt = blank && !(self.field_open && id == self.active());
                 let ground = if self.wall_behind() { div().size_full() } else { self.wall(p) };
-                ground.relative().when(blank && self.settings.tiles, |d| d.child(self.tiles_row(p, cx))).into_any_element()
+                ground
+                    .relative()
+                    .when(show_prompt, |d| d.child(self.blank_field_prompt(id, p, cx)))
+                    .when(blank && self.settings.tiles, |d| d.child(self.tiles_row(p, cx)))
+                    .into_any_element()
             }
         }
     }
@@ -1759,7 +1773,9 @@ impl Browser {
     /// The background behind a blank tab: nothing, a colour, a gradient or a picture, at its strength.
     fn wall(&self, p: &Pal) -> Div {
         let v = self.settings.wall_value.trim();
-        let base = div().size_full().relative().bg(p.ground);
+        // On the card it keeps to the card's inside corners; behind the whole window it has none.
+        let r = px(if self.carded() && !self.wall_behind() { 9. } else { 0. });
+        let base = div().size_full().relative().rounded(r).bg(p.ground);
         let painted = match self.settings.wall.as_str() {
             "colour" => base.bg(colour(v).unwrap_or(p.ground)),
             "gradient" => {
@@ -1767,12 +1783,12 @@ impl Browser {
                 base.bg(linear_gradient(160., linear_color_stop(rgb(a), 0.), linear_color_stop(rgb(b), 1.)))
             }
             "picture" if !v.is_empty() => {
-                base.child(img(std::path::PathBuf::from(v)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover))
+                base.child(img(std::path::PathBuf::from(v)).absolute().top_0().left_0().size_full().rounded(r).object_fit(ObjectFit::Cover))
             }
             _ => return base,
         };
         let fade = 1. - self.settings.wall_strength.clamp(0., 1.);
-        painted.when(fade > 0.01, |d| d.child(div().absolute().top_0().left_0().size_full().bg(Hsla { a: fade, ..p.ground })))
+        painted.when(fade > 0.01, |d| d.child(div().absolute().top_0().left_0().size_full().rounded(r).bg(Hsla { a: fade, ..p.ground })))
     }
 
     /// The Home tiles under where the field sits: open, × to hide, drag onto another to move, + to add.
@@ -1846,8 +1862,8 @@ impl Browser {
                 }))
                 .into_any_element()
         };
-        div().absolute().top(px(170.)).left_0().right_0().flex().justify_center().child(
-            div().w(px(560.)).flex().flex_wrap().justify_center().gap(px(6.)).children(tiles).child(plus),
+        div().absolute().top(px(170.)).left_0().right_0().px(px(16.)).flex().justify_center().child(
+            div().w(px(560.)).max_w_full().flex().flex_wrap().justify_center().gap(px(6.)).children(tiles).child(plus),
         )
     }
 
@@ -1889,6 +1905,45 @@ impl Browser {
                 spread_radius: px(0.),
                 inset: false,
             }])
+    }
+
+    fn blank_field_prompt(&self, id: u64, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .top(px(96.))
+            .flex()
+            .justify_center()
+            .px(px(16.))
+            .left_0()
+            .right_0()
+            .child(
+                self.card(p)
+                    .id(("blank-field", id))
+                    .w(px(560.))
+                    .max_w_full()
+                    .cursor_text()
+                    .hover(|st| st.border_color(p.muted))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |b, _, w, cx| {
+                        cx.stop_propagation();
+                        b.select(id, w, cx);
+                        if !b.field_open {
+                            b.open_field(Mode::Address, w, cx);
+                        }
+                    }))
+                    .child(
+                        div()
+                            .h(px(40.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .text_size(px(17.))
+                            .text_color(p.muted)
+                            .child(div().flex_1().min_w_0().truncate().child(tr("Search or enter address").to_string()))
+                            .child(div().flex_none().child(icon("search", 15.))),
+                    ),
+            )
     }
 
     fn field_card(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2031,6 +2086,44 @@ impl Browser {
             .child(glyph("find-prev", "up", p, cx, |b, _, cx| web::find_step(b, false, cx)))
             .child(glyph("find-next", "down", p, cx, |b, _, cx| web::find_step(b, true, cx)))
             .child(glyph("find-done", "close", p, cx, |b, _, cx| b.close_find(cx)))
+    }
+
+    /// A page asks for a passkey: the browser's own card, over the page and out of its reach.
+    fn passkey_card(&self, p: &Pal, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let a = self.passkey.as_ref().filter(|_| self.passkey_card_open())?;
+        let mut row = div().id("passkey-choices").flex().flex_wrap().justify_end().gap(px(6.)).max_h(px(180.)).overflow_y_scroll();
+        for (i, (id, label)) in a.choices.iter().enumerate() {
+            let id = id.clone();
+            row = row.child(button(("passkey-yes", i), label, p, cx, move |b, w, cx| crate::vault::passkey_yes(b, &id, w, cx)).when(a.busy, |d| d.opacity(0.5)));
+        }
+        let no = if a.choices.is_empty() { "Close" } else { "Not now" };
+        row = row.child(button("passkey-no", no, p, cx, |b, _, cx| crate::vault::passkey_decline(b, cx)));
+        Some(
+            div().absolute().bottom(px(if self.offer.is_some() { 64. } else { 12. })).left_0().right_0().flex().justify_center().child(
+                div()
+                    .relative()
+                    .child(probe("passkey"))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .w(px(400.))
+                    .max_w(relative(0.94))
+                    .bg(p.ground)
+                    .border_1()
+                    .border_color(p.hairline)
+                    .rounded(px(10.))
+                    .child(corners(10.))
+                    .px(px(14.))
+                    .py(px(12.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(div().flex().gap(px(8.)).child(div().flex_none().pt(px(2.)).text_color(p.muted).child(icon("key", 16.))).child(div().flex_1().min_w_0().child(a.text.clone())))
+                    .when(a.password, |d| d.child(
+                        div().relative().h(px(32.)).px(px(8.)).rounded(px(8.)).border_1().border_color(p.faint).flex().items_center().child(probe("passkey-password")).child(Input::new(&a.input).appearance(false).small()),
+                    ))
+                    .when(!a.say.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(p.muted).child(a.say.clone())))
+                    .child(row),
+            ),
+        )
     }
 
     fn offer_bar(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2225,7 +2318,12 @@ impl Browser {
                                     .on_click(cx.listener(|b, _, w, cx| b.toggle_ai_dock_mode(w, cx))),
                             )
                         })
-                        .child(glyph("panel-x", "close", p, cx, |b, _, cx| b.close_panel(cx))),
+                        .child(glyph("panel-x", "close", p, cx, |b, w, cx| {
+                            b.close_panel(cx);
+                            if b.blank_in_front() {
+                                b.open_field(Mode::Address, w, cx);
+                            }
+                        })),
                 )
                 .when(searchable, |d| {
                     d.child(div().px(px(4.)).h(px(34.)).flex().items_center().child(Input::new(&self.query).appearance(false)))
@@ -2342,6 +2440,7 @@ impl Browser {
                     let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
                     crate::vault::copy_secret(b, pw, cx);
                 }));
+                bar = bar.child(icon_button("pw-gen-words", "key", "Passphrase", p, cx, |b, _, cx| crate::vault::copy_secret(b, antarjala_core::crypto::generate_passphrase(6), cx)));
                 if unlocked {
                     let label = if self.vault_hibp_busy { "Checking…" } else { "Check breaches (HIBP)" };
                     bar = bar.child(icon_button("pw-hibp", "shield-alert", label, p, cx, |b, _, cx| b.check_vault_breaches(cx)));
@@ -2809,8 +2908,11 @@ impl Browser {
                             .child(icon("panel-right-close", 14.))
                             .on_click(cx.listener(|b, _, w, cx| b.toggle_ai_dock_mode(w, cx))),
                     )
-                    .child(glyph("ai-dock-x", "close", p, cx, |b, _, cx| {
+                    .child(glyph("ai-dock-x", "close", p, cx, |b, w, cx| {
                         b.ai_dock_open = false;
+                        if b.blank_in_front() {
+                            b.open_field(Mode::Address, w, cx);
+                        }
                         cx.notify();
                     })),
             )
@@ -4114,7 +4216,7 @@ impl Browser {
                             )
                     })),
             );
-        div().size_full().bg(p.ground).flex().text_color(p.ink).child(nav).child(body).into_any_element()
+        div().size_full().bg(p.ground).when(self.carded(), |d| d.rounded(px(9.))).flex().text_color(p.ink).child(nav).child(body).into_any_element()
     }
 
     /// Every setting: its section, its group, its words for "Find a setting", and how to draw it.
@@ -4124,7 +4226,7 @@ impl Browser {
         let box_row = |i: Entity<gpui_kit::component::input::InputState>| div().mt(px(8.)).h(px(32.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i).appearance(false).small()).into_any_element();
         let mut out: Vec<SettingEntry> = vec![];
         let mut add = |section, group, title: &str, desc: &str, below: bool, control: AnyElement| {
-            out.push(SettingEntry { section, group, title: tr(title).into(), desc: fill(desc, &[]), words: format!("{title} {desc}"), below, control: Some(control), lead: None });
+            out.push(SettingEntry { section, group, title: tr(title).into(), desc: fill(desc, &[]), words: format!("{title} {desc} {group} {}", tr(group)), below, control: Some(control), lead: None });
         };
 
         // General
@@ -4200,18 +4302,17 @@ impl Browser {
         }));
         add("tabs", "Window", "The page", "As a card leaves a little room around the page, with rounded corners", true, pictures("page", &[("card", "As a card"), ("edge", "Edge to edge")], if s.page_card { "card" } else { "edge" }, p, cx, |b, v| b.settings.page_card = v == "card"));
         let side_modes = [("expanded", "Expanded"), ("compact", "Icons only")].map(|(a, b)| (a.to_string(), b.to_string()));
-        add("tabs", "Window", "Sidebar", "Full column with titles, a slim icon rail, or tucked to the edge", false, choices("sidebar", &side_modes, if s.side_compact { "compact" } else { "expanded" }, p, cx, |b, v| {
+        add("tabs", "Window", "Sidebar", "Full column with titles, or a slim icon rail", false, choices("sidebar", &side_modes, if s.side_compact { "compact" } else { "expanded" }, p, cx, |b, v| {
             b.settings.side_compact = v == "compact";
         }));
         add("tabs", "Window", "Hide the column until the pointer reaches the edge", "The page takes the whole window", false, toggle("set-hides", s.side_hides, p, cx, |b, _, _| {
             b.settings.side_hides = !b.settings.side_hides;
             b.side_shown = false;
         }));
-        add("tabs", "Tabs", "Hide the New tab row", "Open a new tab with the keyboard or the plus instead", false, toggle("set-newtab", s.hide_new_tab_row, p, cx, |b, _, _| b.settings.hide_new_tab_row = !b.settings.hide_new_tab_row));
-        add("tabs", "Tabs", "Site tiles on a new tab", "The sites in the Home folder of your bookmarks", false, toggle("set-tiles", s.tiles, p, cx, |b, _, _| b.settings.tiles = !b.settings.tiles));
-        add("tabs", "Tabs", "Show how far you've read", "The tab in front fills as you scroll down its page", false, toggle("set-reading", s.shows_reading, p, cx, |b, _, _| b.settings.shows_reading = !b.settings.shows_reading));
         add("tabs", "Window", "Always show the address bar", "Shows a compact address and security bar at the top of the sidebar", false, toggle("set-addrbar", s.show_address_bar, p, cx, |b, _, _| b.settings.show_address_bar = !b.settings.show_address_bar));
-        add("tabs", "Window", "Separate cookies per space", "Keep Work and Personal sign-ins isolated in each space", false, toggle("set-containers", s.space_containers, p, cx, |b, _, _| b.settings.space_containers = !b.settings.space_containers));
+        add("tabs", "Window", "Show how far you've read", "The tab in front fills as you scroll down its page", false, toggle("set-reading", s.shows_reading, p, cx, |b, _, _| b.settings.shows_reading = !b.settings.shows_reading));
+        add("tabs", "New tab", "Hide the New tab row", "Open a new tab with the keyboard or the plus instead", false, toggle("set-newtab", s.hide_new_tab_row, p, cx, |b, _, _| b.settings.hide_new_tab_row = !b.settings.hide_new_tab_row));
+        add("tabs", "New tab", "Site tiles on a new tab", "The sites in the Home folder of your bookmarks", false, toggle("set-tiles", s.tiles, p, cx, |b, _, _| b.settings.tiles = !b.settings.tiles));
 
         // Browsing
         let sleeps = [("15", "{n} min"), ("30", "{n} min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), fill(b, &[("n", a)])));
@@ -4221,6 +4322,7 @@ impl Browser {
             let names = self.spaces.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", ");
             add("browsing", "Spaces", "This space's name", &fill("Spaces: {names}. Switch with {keys}", &[("names", &names), ("keys", shortcut("⌃1–9", "Alt+1–9"))]), true, box_row(i));
         }
+        add("browsing", "Spaces", "Separate cookies per space", "Keep Work and Personal sign-ins isolated in each space", false, toggle("set-containers", s.space_containers, p, cx, |b, _, _| b.settings.space_containers = !b.settings.space_containers));
 
         // Privacy
         let paused = if s.shield_paused.is_empty() { tr("none").into() } else { s.shield_paused.join(", ") };
@@ -4240,11 +4342,11 @@ impl Browser {
             ("extension", "A password manager extension"),
         ]
         .map(|(a, b)| (a.to_string(), b.to_string()));
-        add("passwords", "Passwords", "Who keeps your passwords", "Choose a password manager to have it save and fill sign-ins instead", true, choices("keeper", &keepers, &s.passwords, p, cx, |b, v| b.settings.passwords = v));
+        add("passwords", "", "Who keeps your passwords", "Choose a password manager to have it save and fill sign-ins instead", true, choices("keeper", &keepers, &s.passwords, p, cx, |b, v| b.settings.passwords = v));
         let keeper_kind = crate::vault::keeper(&s);
         if matches!(keeper_kind, crate::vault::Keeper::Browser | crate::vault::Keeper::Bitwarden) {
             let saving = [("save", "Save on its own"), ("ask", "Ask each time")].map(|(a, b)| (a.to_string(), b.to_string()));
-            add("passwords", "Passwords", "When you sign in", "Save new and changed passwords on their own, with Undo, or ask each time", true, choices("saving", &saving, &s.password_saving, p, cx, |b, v| b.settings.password_saving = v));
+            add("passwords", "", "When you sign in", "Save new and changed passwords on their own, with Undo, or ask each time", true, choices("saving", &saving, &s.password_saving, p, cx, |b, v| b.settings.password_saving = v));
             let locks = [("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), b.to_string()));
             add("passwords", "Security", "Auto-lock vault", "Locks your passwords automatically after you step away", true, choices("vault-lock", &locks, &s.vault_lock_minutes.to_string(), p, cx, |b, v| b.settings.vault_lock_minutes = v.parse().unwrap_or(15)));
             let clips = [("15", "15 s"), ("30", "30 s"), ("60", "60 s")].map(|(a, b)| (a.to_string(), b.to_string()));
@@ -4273,6 +4375,7 @@ impl Browser {
                             let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
                             crate::vault::copy_secret(b, pw, cx);
                         }))
+                        .child(icon_button("gen-words", "plus", "Passphrase", p, cx, |b, _, cx| crate::vault::copy_secret(b, antarjala_core::crypto::generate_passphrase(6), cx)))
                         .child(icon_button("lock-pw", "lock", "Lock", p, cx, |b, _, cx| crate::vault::lock_all(b, cx)));
                 }
                 add("passwords", "Local vault", "Saved passwords", &status_line, false, acts.into_any_element());
@@ -4305,13 +4408,17 @@ impl Browser {
                 let presets = [
                     ("https://vault.bitwarden.com", "Bitwarden US"),
                     ("https://vault.bitwarden.eu", "Bitwarden EU"),
+                    // Any other address: your own server.
+                    ("", "Custom"),
                 ];
+                let own = !presets.iter().any(|(url, _)| *url == s.bitwarden_server);
+                let say = (!self.bw_say.is_empty()).then(|| div().child(probe("bw-say")).relative().text_size(px(12.)).text_color(p.ink).child(self.bw_say.clone()));
                 let preset_row = div()
                     .flex()
                     .flex_wrap()
                     .gap(px(4.))
                     .children(presets.iter().enumerate().map(|(i, &(url, label))| {
-                        let on = s.bitwarden_server == url;
+                        let on = if url.is_empty() { own } else { s.bitwarden_server == url };
                         let url = url.to_string();
                         keyed(div().id(("bw-preset", i)), p)
                             .relative()
@@ -4327,18 +4434,25 @@ impl Browser {
                             .child(tr(label).to_string())
                             .on_click(cx.listener(move |b, _, w, cx| {
                                 b.settings.bitwarden_server = url.clone();
+                                crate::vault::bw_reset(b);
                                 b.sync_input("bw_server", &url, w, cx);
                                 b.settings_changed(w, cx);
                             }))
                     }));
                 let mut srv = div().flex().flex_col().gap(px(6.)).child(preset_row);
                 if let Some(i) = input("bw_server") {
-                    srv = srv.child(box_row(i));
+                    srv = srv.child(div().relative().child(probe("bw-server")).child(box_row(i)));
                 }
                 if let Some(i) = input("bw_ca_pem") {
                     srv = srv.child(box_row(i));
                 }
                 add("passwords", "Bitwarden", "Server URL", "Sign in directly to Bitwarden or your own Vaultwarden server, with no extension", true, srv.into_any_element());
+                if !crate::native::NATIVE_PASSKEYS {
+                    add("passwords", "Bitwarden", "Ask for the master password for passkeys", "Off, your yes is enough, even while Bitwarden is locked: its key is then kept in this device's keyring", false, toggle("set-passkey-password", s.passkey_password, p, cx, |b, _, _| {
+                        b.settings.passkey_password = !b.settings.passkey_password;
+                        crate::vault::passkey_keep_key(b);
+                    }));
+                }
                 if bw.connected {
                     let line = if bw.unlocked {
                         fill("Signed in as {email} ({n} logins)", &[("email", &bw.email), ("n", &bw.count.to_string())])
@@ -4356,48 +4470,25 @@ impl Browser {
                     add("passwords", "Bitwarden", "Account", &line, false, acts.into_any_element());
                     if !bw.unlocked {
                         if let Some(i) = input("bw_password") {
-                            add("passwords", "Bitwarden", "Unlock Bitwarden", "Enter your master password to unlock saved logins offline", true, div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i))).child(icon_button("bw-unlock", "key", "Unlock", p, cx, |b, w, cx| {
-                                let pw = b.settings_inputs.iter().find(|(k, _)| k == "bw_password").map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
-                                b.sync_input("bw_password", "", w, cx);
-                                crate::vault::bw_unlock(b, pw, cx);
-                            })).into_any_element());
+                            let line = div().flex().items_center().gap(px(6.)).child(div().flex_1().relative().child(probe("bw-password")).child(box_row(i))).child(icon_button("bw-unlock", "key", "Unlock", p, cx, crate::vault::bw_submit));
+                            add("passwords", "Bitwarden", "Unlock Bitwarden", "Enter your master password to unlock saved logins offline", true, div().flex().flex_col().gap(px(6.)).child(line).children(say).into_any_element());
                         }
                     }
                 } else {
                     let mut form = div().flex().flex_col().gap(px(6.));
                     if let Some(i) = input("bw_email") {
-                        form = form.child(box_row(i));
+                        form = form.child(div().relative().child(probe("bw-email")).child(box_row(i)));
                     }
-                    if let Some(i) = input("bw_password") {
-                        form = form.child(box_row(i));
+                    // Once the server asks for a code, that is all that is left to type.
+                    let (key, name) = if self.bw_two_factor.is_empty() { ("bw_password", "bw-password") } else { ("bw_2fa", "bw-code") };
+                    if let Some(i) = input(key) {
+                        form = form.child(div().relative().child(probe(name)).child(box_row(i)));
                     }
-                    if !self.bw_two_factor.is_empty() {
-                        if let Some(i) = input("bw_2fa") {
-                            form = form.child(box_row(i));
-                        }
-                    }
-                    form = form.child(icon_button("bw-login", "check", "Sign in", p, cx, |b, w, cx| {
-                        let get = |key: &str| b.settings_inputs.iter().find(|(k, _)| k == key).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
-                        let server = if get("bw_server").trim().is_empty() { b.settings.bitwarden_server.clone() } else { get("bw_server").trim().to_string() };
-                        let email = get("bw_email").trim().to_string();
-                        let pw = get("bw_password");
-                        let ca = get("bw_ca_pem").trim().to_string();
-                        let code = get("bw_2fa").trim().to_string();
-                        // Clear sensitive inputs immediately after reading.
-                        b.sync_input("bw_password", "", w, cx);
-                        b.sync_input("bw_2fa", "", w, cx);
-                        let tf = if !code.is_empty() {
-                            let prov = b.bw_two_factor.first().map(|p| p.id).unwrap_or(0);
-                            Some((prov, code))
-                        } else {
-                            None
-                        };
-                        crate::vault::bw_sign_in(b, server, email, pw, tf, ca, cx);
-                    }));
+                    form = form.children(say).child(icon_button("bw-login", "check", "Sign in", p, cx, crate::vault::bw_submit).self_start().when(self.bw_busy, |d| d.opacity(0.5)));
                     add("passwords", "Bitwarden", "Sign in", "Your master password stays on this device. Only a proof of it is sent to sign in.", true, form.into_any_element());
                 }
             }
-            crate::vault::Keeper::Extension => add("passwords", "Passwords", "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", false, button("pw-store", "Open the store", p, cx, |b, w, cx| {
+            crate::vault::Keeper::Extension => add("passwords", "", "Add your manager's extension", "Bitwarden, 1Password, Proton Pass or KeePassXC-Browser, from the Chrome Web Store. {app} won't offer to save or fill on its own. Pages already open pick this up when reloaded", false, button("pw-store", "Open the store", p, cx, |b, w, cx| {
                 let t = b.new_tab("https://chromewebstore.google.com/search/password%20manager", false, Some(b.active()));
                 b.select(t, w, cx);
             }).into_any_element()),
@@ -4410,10 +4501,10 @@ impl Browser {
                     "pass" => "The standard Unix password manager, in browserpass's layout: site/user",
                     _ => "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes",
                 };
-                add("passwords", "Passwords", "Which app", what, true, choices("keeper-app", &apps, &own, p, cx, |b, v| b.settings.password_app = if v == "own" { String::new() } else { v }));
+                add("passwords", "", "Which app", what, true, choices("keeper-app", &apps, &own, p, cx, |b, v| b.settings.password_app = if v == "own" { String::new() } else { v }));
                 if own == "own" {
                     if let Some(i) = input("password_app_path") {
-                        add("passwords", "Passwords", "Your adapter", "Its full path. Only this box can set it", true, div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i))).child(button("pw-use", "Use", p, cx, |b, w, cx| {
+                        add("passwords", "", "Your adapter", "Its full path. Only this box can set it", true, div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i))).child(button("pw-use", "Use", p, cx, |b, w, cx| {
                             let typed = b.settings_inputs.iter().find(|(k, _)| k == "password_app_path").map(|(_, i)| i.read(cx).value().trim().to_string()).unwrap_or_default();
                             if std::path::Path::new(&typed).is_absolute() && std::path::Path::new(&typed).is_file() {
                                 b.settings.password_app = typed;
@@ -4425,7 +4516,7 @@ impl Browser {
                         })).into_any_element());
                     }
                 }
-                add("passwords", "Passwords", "Check the connection", "Asks the app whether it is set up and unlocked", false, icon_button("pw-check", "check", "Check", p, cx, |b, _, cx| crate::vault::check(b, cx)).into_any_element());
+                add("passwords", "", "Check the connection", "Asks the app whether it is set up and unlocked", false, icon_button("pw-check", "check", "Check", p, cx, |b, _, cx| crate::vault::check(b, cx)).into_any_element());
             }
         }
         // Sync (zero-server E2E encrypted: Cloud, iCloud+, Folder, WebDAV, and local NAS)

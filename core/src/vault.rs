@@ -35,6 +35,35 @@ pub struct VaultEntry {
     /// "self" or "bitwarden"
     pub source: String,
     pub org_id: Option<String>,
+    /// Bitwarden's only, in memory only: never written to our own vault or its export.
+    #[serde(skip)]
+    pub passkeys: Vec<Passkey>,
+    /// Its owner wants the master password again before it is used.
+    #[serde(skip)]
+    pub reprompt: bool,
+}
+
+/// A passkey, as Bitwarden keeps one in a login.
+#[derive(Clone, Default, PartialEq)]
+pub struct Passkey {
+    pub id: Vec<u8>,
+    /// The id as it is stored: a UUID, or "b64." and the bytes.
+    pub stored_id: String,
+    pub rp: String,
+    pub rp_name: String,
+    pub handle: Vec<u8>,
+    pub user: String,
+    pub display: String,
+    /// PKCS#8, P-256.
+    pub key: Zeroizing<Vec<u8>>,
+    pub counter: u32,
+    pub discoverable: bool,
+}
+
+impl std::fmt::Debug for Passkey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Passkey for {}", self.rp)
+    }
 }
 
 impl VaultEntry {
@@ -746,6 +775,16 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].user, "alice@example.com");
         assert!(hits[0].has_totp);
+
+        let rpc_search: serde_json::Value = serde_json::from_str(&crate::phone::call(r#"{"op":"vault_search","text":"example.com"}"#)).unwrap();
+        let rpc_item = &rpc_search["items"][0];
+        assert_eq!(rpc_item["url"], "https://example.com/login");
+        assert_eq!(rpc_item["is_weak"], false);
+        assert_eq!(rpc_item["is_reused"], false);
+        let rpc_entry: serde_json::Value = serde_json::from_str(&crate::phone::call(&serde_json::json!({"op":"vault_entry","id":id}).to_string())).unwrap();
+        assert_eq!(rpc_entry["user"], "alice@example.com");
+        assert_eq!(rpc_entry["pass"], "Sup3r!LongPassword");
+        assert_eq!(rpc_entry["url"], "https://example.com/login");
 
         // Wrong host blocked by get_secret verify_url.
         assert!(get_secret(&id, Some("https://evil.org/"), true).is_err());

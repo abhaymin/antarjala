@@ -2,8 +2,9 @@
 // Works identically across Desktop (Linux, macOS, Windows), Android, iOS, and Jñānadvāra.
 // Zero browser extensions, zero external `rbw` CLI, zero project-operated servers.
 
-use crate::vault::{HealthReport, VaultEntry, VaultSecret, VaultSummary, VaultUri};
-use crate::{crypto, store};
+use crate::vault::{HealthReport, Passkey, VaultEntry, VaultSecret, VaultSummary, VaultUri};
+use crate::{crypto, passkey, store};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -75,6 +76,10 @@ struct BwState {
     org_keys: HashMap<String, Zeroizing<[u8; 64]>>,
     entries: Vec<VaultEntry>,
     last_activity: Instant,
+    /// When the master password was last given.
+    verified: Option<Instant>,
+    /// Open for one passkey call, with the key the computer keeps: to everything else it is locked.
+    lent: bool,
     home_dir: String,
 }
 
@@ -89,6 +94,8 @@ impl Default for BwState {
             org_keys: HashMap::new(),
             entries: vec![],
             last_activity: Instant::now(),
+            verified: None,
+            lent: false,
             home_dir: String::new(),
         }
     }
@@ -112,6 +119,8 @@ impl BwState {
         self.sym_key = None;
         self.org_keys.clear();
         self.access_token = None;
+        self.verified = None;
+        self.lent = false;
         self.unlocked = false;
     }
 
@@ -141,7 +150,7 @@ fn save_meta(meta: &BwMeta) -> Result<(), String> {
     store::save_private(BW_META_FILE, &bytes)
 }
 
-fn new_uuid() -> String {
+pub(crate) fn new_uuid() -> String {
     let mut b = crypto::random_bytes(16);
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
@@ -418,6 +427,8 @@ pub fn login(
         st.token_expires_at = Instant::now() + Duration::from_secs(expires_in.saturating_sub(60));
         st.sym_key = Some(sym_key);
         st.unlocked = true;
+        st.lent = false;
+        st.verified = Some(Instant::now());
         st.touch();
     }
     // Persist server/email in settings.json for cross-platform consistency.
@@ -560,6 +571,69 @@ fn with_password(now: &Value, entry: &VaultEntry, key: &[u8; 64], when: &str) ->
     Ok(out)
 }
 
+/// A login's passkeys, opened. Bitwarden's own apps make P-256 keys; one of another kind is left out.
+fn read_passkeys(enc: &[u8; 32], mac: &[u8; 32], login: &Value) -> Vec<Passkey> {
+    let all = small_names(login.clone())["fido2Credentials"].take();
+    let read = |c: &Value| {
+        let x = |k: &str| Zeroizing::new(decrypt_opt(enc, mac, &c[k]));
+        let bytes = |k: &str| B64URL.decode(x(k).trim_end_matches('=')).ok();
+        if x("keyCurve").as_str() != "P-256" || x("keyAlgorithm").as_str() != "ECDSA" {
+            return None;
+        }
+        let stored_id = x("credentialId").to_string();
+        Some(Passkey {
+            id: passkey::stored_bytes(&stored_id)?,
+            stored_id,
+            rp: x("rpId").to_string(),
+            rp_name: x("rpName").to_string(),
+            handle: bytes("userHandle")?,
+            user: x("userName").to_string(),
+            display: x("userDisplayName").to_string(),
+            key: Zeroizing::new(bytes("keyValue")?),
+            // One that can't be read must not start again from nought: a site takes that for a copy.
+            counter: x("counter").parse().ok()?,
+            discoverable: x("discoverable").as_str() == "true",
+        })
+    };
+    all.as_array().into_iter().flatten().filter_map(read).collect()
+}
+
+/// Puts a passkey in a login as Bitwarden writes one. Of one that is there already only the count changes;
+/// a new one takes the place of the same account's on the same site, and any other stays.
+fn put_passkey(login: &mut Value, p: &Passkey, enc: &[u8; 32], mac: &[u8; 32], when: &str) -> Result<(), String> {
+    let mut all = login["fido2Credentials"].as_array().cloned().unwrap_or_default();
+    let is = |c: &Value, k: &str, v: &str| decrypt_opt(enc, mac, &c[k]) == v;
+    let lock = |s: &str| encrypt_opt(enc, mac, s);
+    if let Some(c) = all.iter_mut().find(|c| is(c, "credentialId", &p.stored_id)) {
+        c["counter"] = lock(&p.counter.to_string())?;
+    } else {
+        let handle = B64URL.encode(&p.handle);
+        all.retain(|c| !(is(c, "rpId", &p.rp) && decrypt_opt(enc, mac, &c["userHandle"]).trim_end_matches('=') == handle));
+        all.insert(0, json!({
+            "credentialId": lock(&p.stored_id)?, "keyType": lock("public-key")?, "keyAlgorithm": lock("ECDSA")?, "keyCurve": lock("P-256")?,
+            "keyValue": lock(&Zeroizing::new(B64URL.encode(&*p.key)))?, "rpId": lock(&p.rp)?, "userHandle": lock(&handle)?, "userName": lock(&p.user)?,
+            "counter": lock(&p.counter.to_string())?, "rpName": lock(&p.rp_name)?, "userDisplayName": lock(&p.display)?,
+            "discoverable": lock(if p.discoverable { "true" } else { "false" })?, "creationDate": when,
+        }));
+    }
+    login["fido2Credentials"] = json!(all);
+    Ok(())
+}
+
+/// The unlocked logins, and whether the master password was given in the last five minutes.
+pub(crate) fn peek<T>(f: impl FnOnce(&[VaultEntry], bool) -> T) -> Result<T, String> {
+    let minutes = store::load_settings().vault_lock_minutes;
+    let mut st = state().lock().unwrap();
+    st.sync_home();
+    st.check_auto_lock(minutes);
+    if !st.unlocked && !st.lent {
+        return Err("locked".into());
+    }
+    st.touch();
+    let verified = st.verified.is_some_and(|t| t.elapsed() < Duration::from_secs(300));
+    Ok(f(&st.entries, verified))
+}
+
 /// A time as the server writes it: 2026-12-21T18:05:09.000Z.
 fn iso(secs: u64) -> String {
     let (days, s) = ((secs / 86_400) as i64, secs % 86_400);
@@ -660,6 +734,8 @@ fn parse_sync_json(
             updated: store::now(),
             source: "bitwarden".into(),
             org_id,
+            passkeys: read_passkeys(&c_enc, &c_mac, login),
+            reprompt: c["reprompt"].as_u64().or_else(|| c["Reprompt"].as_u64()).unwrap_or(0) != 0,
         });
     }
     (org_keys, entries)
@@ -706,11 +782,67 @@ pub fn sync() -> Result<usize, String> {
     let _ = save_meta(&updated);
     let mut st = state().lock().unwrap();
     st.meta = Some(updated);
+    // Locked while this was on its way: it stays locked.
+    if st.sym_key.is_none() {
+        return Err("Bitwarden vault is locked".into());
+    }
     st.org_keys = org_keys;
     st.entries = entries;
-    st.unlocked = true;
+    // Lent for a passkey, it stays locked to the rest.
+    st.unlocked = !st.lent;
     st.touch();
     Ok(count)
+}
+
+/// The key to the open vault, for the system's keyring or keystore to hold where passkeys are to work
+/// without the master password.
+pub fn vault_key() -> Option<Zeroizing<[u8; 64]>> {
+    let st = state().lock().unwrap();
+    st.sym_key.clone().filter(|_| st.unlocked)
+}
+
+/// Does `f` with the vault open. Locked, it is opened with `key` for this alone and shut after: passwords
+/// stay locked throughout. A key that isn't this account's (any more) opens nothing.
+pub(crate) fn lend<T>(key: Option<&[u8]>, f: impl FnOnce() -> T) -> T {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let locked = || {
+        let mut st = state().lock().unwrap();
+        st.sync_home();
+        st.check_auto_lock(store::load_settings().vault_lock_minutes);
+        !st.unlocked
+    };
+    if let Some(key) = key.and_then(|k| <&[u8; 64]>::try_from(k).ok()).filter(|_| locked()) {
+        if let Some((meta, val)) = load_meta().zip(load_cache()) {
+            if opens(&meta, key) {
+                let (org_keys, entries) = parse_sync_json(&val, key);
+                let mut st = state().lock().unwrap();
+                if !st.unlocked {
+                    st.meta = Some(meta);
+                    st.sym_key = Some(Zeroizing::new(*key));
+                    st.org_keys = org_keys;
+                    st.entries = entries;
+                    st.lent = true;
+                }
+            }
+        }
+    }
+    let out = f();
+    let mut st = state().lock().unwrap();
+    if st.lent {
+        st.lock();
+    }
+    out
+}
+
+/// Whether a kept key is still the account's: it opens the account's private key.
+fn opens(meta: &BwMeta, key: &[u8; 64]) -> bool {
+    let (enc, mac) = crypto::split_sym_key(key);
+    crypto::decrypt_cipher_string(&enc, &mac, &meta.protected_private_key).is_ok()
+}
+
+fn load_cache() -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(store::home().join(BW_CACHE_FILE)).ok()?).ok()
 }
 
 /// Unlocks a previously signed-in Bitwarden/Vaultwarden vault from its encrypted local cache using the master password.
@@ -720,7 +852,8 @@ pub fn unlock_cached(master_password: &str) -> Result<usize, String> {
     }
     let meta = load_meta().ok_or("not signed in to Bitwarden")?;
     let master_key = derive_master_key(master_password, &meta.email, meta.kdf, meta.kdf_iterations, meta.kdf_memory, meta.kdf_parallelism)?;
-    let sym_key = unwrap_sym_key(&master_key, &meta.protected_key)?;
+    // Its seal doesn't open with another key: that is all a wrong password looks like here.
+    let sym_key = unwrap_sym_key(&master_key, &meta.protected_key).map_err(|_| "the master password is wrong")?;
     let (org_keys, entries) = if let Ok(bytes) = std::fs::read(store::home().join(BW_CACHE_FILE)) {
         let val: Value = serde_json::from_slice(&bytes).map_err(|e| format!("cache json: {e}"))?;
         parse_sync_json(&val, &sym_key)
@@ -735,6 +868,8 @@ pub fn unlock_cached(master_password: &str) -> Result<usize, String> {
     st.org_keys = org_keys;
     st.entries = entries;
     st.unlocked = true;
+    st.lent = false;
+    st.verified = Some(Instant::now());
     st.touch();
     Ok(count)
 }
@@ -793,6 +928,8 @@ pub fn list_for_url(page_url: &str, require_https: bool) -> Result<Vec<VaultSumm
     Ok(st
         .entries
         .iter()
+        // A login with only a passkey has nothing to fill in.
+        .filter(|e| !e.pass.is_empty() || e.passkeys.is_empty())
         .filter(|e| e.uris.iter().any(|u| crypto::same_site(page_url, &u.uri, u.match_mode, require_https)))
         .map(|e| VaultSummary {
             id: e.id.clone(),
@@ -895,16 +1032,27 @@ fn encrypt_opt(enc: &[u8; 32], mac: &[u8; 32], s: &str) -> Result<Value, String>
 /// and password, leaving the rest of it as it is.
 /// Returns `(cipher_id, previous_entry)` for full Undo support.
 pub fn save_cipher(entry: VaultEntry) -> Result<(String, Option<VaultEntry>), String> {
+    save_login(entry, None)
+}
+
+/// Puts a passkey in the login `entry` names, or in a new one made of `entry` if it names none.
+pub(crate) fn save_passkey(entry: VaultEntry, p: &Passkey) -> Result<(), String> {
+    save_login(entry, Some(p)).map(|_| ())
+}
+
+fn save_login(entry: VaultEntry, passkey: Option<&Passkey>) -> Result<(String, Option<VaultEntry>), String> {
     let (meta, token) = ensure_token()?;
     let (sym_key, org_keys, existing) = {
         let mut st = state().lock().unwrap();
         st.sync_home();
-        if !st.unlocked {
+        if !st.unlocked && !(st.lent && passkey.is_some()) {
             return Err("Bitwarden vault is locked".into());
         }
         st.touch();
         let prev = if !entry.id.is_empty() {
             st.entries.iter().find(|e| e.id == entry.id).cloned()
+        } else if passkey.is_some() {
+            None // a passkey with no login named gets one of its own
         } else {
             let h = entry.host();
             st.entries.iter().find(|e| !h.is_empty() && e.host() == h && e.user == entry.user).cloned()
@@ -929,6 +1077,9 @@ pub fn save_cipher(entry: VaultEntry) -> Result<(String, Option<VaultEntry>), St
             return Err(server_error_msg(status, &body));
         }
         on_server = Some(small_names(body)).filter(|b| status != 404 && b["deletedDate"].is_null());
+    }
+    if passkey.is_some() && existing.is_some() && on_server.is_none() {
+        return Err("this login was deleted".into());
     }
     let existing = existing.filter(|_| on_server.is_some());
 
@@ -966,6 +1117,12 @@ pub fn save_cipher(entry: VaultEntry) -> Result<(String, Option<VaultEntry>), St
         let k = key_for(&sym_key, &org_keys, now["organizationId"].as_str().filter(|s| !s.is_empty()), now["key"].as_str()).ok_or(NO_KEY)?;
         payload = with_password(now, &entry, &k, &iso(store::now()))?;
         payload["encryptedFor"] = json!(meta.user_id);
+        if let Some(p) = passkey {
+            let (enc, mac) = crypto::split_sym_key(&k);
+            put_passkey(&mut payload["login"], p, &enc, &mac, &iso(store::now()))?;
+        }
+    } else if let Some(p) = passkey {
+        put_passkey(&mut payload["login"], p, &enc, &mac, &iso(store::now()))?;
     }
 
     let mut resp = if let Some(prev) = &existing {
@@ -997,9 +1154,13 @@ pub fn save_cipher(entry: VaultEntry) -> Result<(String, Option<VaultEntry>), St
         Some(prev) => VaultEntry {
             user: if entry.user.is_empty() { prev.user.clone() } else { entry.user },
             pass: if entry.pass.is_empty() { prev.pass.clone() } else { entry.pass },
+            passkeys: match passkey {
+                None => prev.passkeys.clone(),
+                Some(p) => prev.passkeys.iter().filter(|x| x.id != p.id && !(x.rp == p.rp && x.handle == p.handle)).chain([p]).cloned().collect(),
+            },
             ..prev.clone()
         },
-        None => VaultEntry { name: name_str, ..entry },
+        None => VaultEntry { name: name_str, passkeys: passkey.into_iter().cloned().collect(), ..entry },
     };
     stored.id = saved_id.clone();
     stored.source = "bitwarden".into();
@@ -1115,6 +1276,30 @@ mod tests {
         assert_eq!((&same["login"], &same["passwordHistory"]), (&now["login"], &json!([])));
         assert_eq!(iso(1_797_876_309), "2026-12-21T18:05:09.000Z");
         assert_eq!(iso(951_782_400), "2000-02-29T00:00:00.000Z");
+    }
+
+    #[test]
+    fn a_passkey_is_kept_as_bitwarden_keeps_one() {
+        let key = crypto::random_sym_key();
+        let (enc, mac) = crypto::split_sym_key(&key);
+        let one = |id: &str, handle: u8| Passkey {
+            id: passkey::stored_bytes(id).unwrap(), stored_id: id.into(), rp: "a.example".into(), handle: vec![handle], user: "al".into(),
+            key: Zeroizing::new(vec![9, 9]), discoverable: true, ..Default::default()
+        };
+        let (a, b) = (one("00000000-0000-4000-8000-000000000001", 1), one("00000000-0000-4000-8000-000000000002", 2));
+        let mut login = json!({ "password": "kept" });
+        put_passkey(&mut login, &a, &enc, &mac, "w").unwrap();
+        put_passkey(&mut login, &b, &enc, &mac, "w").unwrap();
+        assert_eq!(read_passkeys(&enc, &mac, &login), [b.clone(), a.clone()]);
+        // Used once more: only the count changes.
+        let was = login["fido2Credentials"].clone();
+        put_passkey(&mut login, &Passkey { counter: 7, ..b.clone() }, &enc, &mac, "later").unwrap();
+        assert_eq!(read_passkeys(&enc, &mac, &login)[0].counter, 7);
+        assert_eq!((&login["fido2Credentials"][0]["keyValue"], &login["fido2Credentials"][0]["creationDate"], &login["fido2Credentials"][1], &login["password"]), (&was[0]["keyValue"], &json!("w"), &was[1], &json!("kept")));
+        // Made again for the same account: the old one goes, another account's stays.
+        let again = one("00000000-0000-4000-8000-000000000003", 1);
+        put_passkey(&mut login, &again, &enc, &mac, "w").unwrap();
+        assert_eq!(read_passkeys(&enc, &mac, &login).iter().map(|p| p.stored_id.clone()).collect::<Vec<_>>(), [again.stored_id, b.stored_id]);
     }
 
     #[test]

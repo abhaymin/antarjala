@@ -10,6 +10,7 @@
 //   set <setting> <json>       change a setting as Settings does (then settings_changed)
 //   settings                   open Settings as a tab
 //   section <id>               show a Settings section
+//   zoom                       the window maximised, or back, as its green light does
 //   find <words>               find on the page
 //   store add                  press the store bar's Add to Antarjāla (on an extension's store page)
 //   mark <name>                print MARK <name> and hold 3 s, for an outside screenshot
@@ -38,6 +39,7 @@
 //   expect ext <id>            that extension is installed and on
 //   expect read <0..1>         how far the tab in front is read, within 0.1
 //   expect storebar on|off     the store bar shows for the page in front
+//   expect glass whole|inset   what is blurred behind the window: all of it, or all but its shadow
 //   js <expression> => <text>  the page's answer to <expression> contains <text>
 //   quit                       end (the report is written as steps run)
 
@@ -172,6 +174,7 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             }
         }
         "settings" => b.open_settings(w, cx),
+        "zoom" => w.zoom_window(),
         // What the sign-in script would say from its own world (a test can't make the real click it needs).
         "vault" => crate::vault::message(b, id, &rest, cx),
         // Presses the offer's button (Save, Update, Unlock).
@@ -334,6 +337,11 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     let want: f32 = want.parse().unwrap_or(-1.);
                     ((r - want).abs() <= 0.1, format!("{r:.2}"))
                 }
+                "glass" => {
+                    let (s, size, at) = (w.scale_factor(), w.viewport_size(), b.glass_box.unwrap_or_default());
+                    let whole = at == [0, 0, (f32::from(size.width) * s) as i64, (f32::from(size.height) * s) as i64];
+                    (if want == "whole" { whole } else { at[0] > 0 && at[1] > 0 }, format!("{at:?} of {size:?}"))
+                }
                 "storebar" => {
                     let shows = tab.map_or(false, |t| crate::ext::store_page(&t.url).is_some());
                     (shows == (want == "on"), if shows { "on" } else { "off" }.into())
@@ -375,6 +383,11 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                 }
                 "told" => {
                     let t = b.told.first().cloned().unwrap_or_default();
+                    (t.contains(want), t)
+                }
+                // What the passkey card says.
+                "passkey" => {
+                    let t = b.passkey.as_ref().map(|a| format!("{} {}", a.text, a.say)).unwrap_or_default();
                     (t.contains(want), t)
                 }
                 "nooffer" => (b.offer.is_none(), b.offer.as_ref().map(|o| o.text.clone()).unwrap_or_default()),

@@ -240,9 +240,13 @@ class Settings(private val app: MainActivity) {
                 val rows = ArrayList<View>()
                 rows += Page.block(app, Core.word("Saved passwords"), desc)
                 rows += Row(app, R.drawable.key, Core.word("Show"), end = Row.End.Chevron) { app.lay(app.vault.listPage()) }
+                rows += Row(app, R.drawable.shield, Core.word("Check breaches (HIBP)"), end = Row.End.Chevron) { app.lay(app.vault.listPage()) }
                 rows += Row(app, R.drawable.plus, Core.word("Generate")) {
                     val pw = Core.ask("vault_generate", "length" to 20).optString("password")
                     app.vault.copySecret(pw)
+                }
+                rows += Row(app, R.drawable.plus, Core.word("Passphrase")) {
+                    app.vault.copySecret(Core.ask("vault_generate", "words" to 6).optString("password"))
                 }
                 rows += Row(app, R.drawable.lock, Core.word("Master password"), Core.word("Lock your saved passwords with a master password")) {
                     val fields = if (st.optBoolean("has_master")) listOf(Core.word("Master password") to "", Core.word("New master password") to "") else listOf(Core.word("New master password") to "")
@@ -310,7 +314,7 @@ class Settings(private val app: MainActivity) {
                                 Thread {
                                     val r = Core.ask("vault_unlock", "keeper" to "bitwarden", "password" to said[0])
                                     app.runOnUiThread {
-                                        if (r.optBoolean("ok")) page.refresh() else page.say("Bitwarden: ${r.optString("error")}")
+                                        if (r.optBoolean("ok")) { app.vault.opened(); page.refresh() } else page.say("Bitwarden: ${r.optString("error")}")
                                     }
                                 }.start()
                             })
@@ -318,6 +322,7 @@ class Settings(private val app: MainActivity) {
                     }
                     rows += Row(app, R.drawable.trash, Core.word("Sign out")) {
                         Core.ask("bw_logout")
+                        app.vault.keepPasskeyKey()
                         page.say(Core.word("Signed out of Bitwarden"))
                         page.refresh()
                     }
@@ -329,6 +334,8 @@ class Settings(private val app: MainActivity) {
                         })
                     }
                 }
+                rows += toggle(Core.word("Ask for the master password for passkeys"),
+                    Core.word("Off, your yes is enough, even while Bitwarden is locked: its key is then kept in this device's keyring"), "passkey_password", page)
                 cards += card(app, rows)
             }
             else -> {
@@ -392,6 +399,15 @@ class Settings(private val app: MainActivity) {
                 rows += toggle(Core.word("Require FTPS (TLS)"), Core.word("Encrypt FTP control and data connections with TLS"), "sync_ftp_tls", page)
             }
             rows += toggle(Core.word("Include encrypted vault"), Core.word("Sync vault.enc alongside bookmarks. It stays encrypted with your master password"), "sync_include_vault", page)
+            val interval = prefs.optInt("sync_interval_minutes", 0).toString()
+            rows += Page.block(app, Core.word("Auto-sync"), Core.word("Automatically sync on a schedule while the browser is open"),
+                Page.choices(app, listOf(
+                    "0" to Core.word("Off"),
+                    "5" to "5m",
+                    "15" to "15m",
+                    "30" to "30m",
+                    "60" to "60m",
+                ), interval) { set("sync_interval_minutes", it.toInt(), page) })
             val setupNote = when {
                 st.optBoolean("configured") -> st.optString("device_name")
                 isOAuth -> Core.word("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.")
@@ -564,6 +580,9 @@ class Settings(private val app: MainActivity) {
                     Row(app, null, name, end = Row.End.Check(id == prov)) { if (id != prov) set("ai_provider", id, page) }
                 })
             cards += card(app, listOf(
+                Row(app, R.drawable.sparkles, Core.word("Open AI Chat"), Core.word("Multi-turn chat across sites"), Row.End.Chevron) {
+                    app.lay(AiChat(app))
+                },
                 Row(app, R.drawable.key, Core.word("Connection"), prefs.optString("ai_model", "llama3.2")) {
                     val fields = listOf(
                         Core.word("Server URL") to prefs.optString("ai_endpoint", "http://127.0.0.1:11434"),
@@ -592,6 +611,24 @@ class Settings(private val app: MainActivity) {
                             Core.ask("ai_ask", "question" to q, "pages" to org.json.JSONArray().put(org.json.JSONObject().put("title", title).put("url", url).put("text", text)))
                         }
                     })
+                },
+                Row(app, R.drawable.tabs, Core.word("Compare tabs")) {
+                    val pages = org.json.JSONArray()
+                    app.tabs.filter { !it.secret && (it.url.startsWith("http://") || it.url.startsWith("https://")) }.forEach { t ->
+                        pages.put(org.json.JSONObject().put("title", t.title).put("url", t.url).put("text", "${t.title}\n${t.url}"))
+                    }
+                    if (pages.length() == 0) {
+                        page.say(Core.word("No open web tabs to tidy"))
+                    } else {
+                        page.say(Core.word("Thinking…"))
+                        Thread {
+                            val r = Core.ask("ai_compare", "pages" to pages)
+                            app.runOnUiThread {
+                                val msg = if (r.has("answer")) r.optString("answer") else r.optString("error")
+                                app.lay(Page(app, { Core.word("Compare tabs") }) { listOf(card(app, listOf(Page.block(app, Core.word("Compare tabs"), msg)))) })
+                            }
+                        }.start()
+                    }
                 },
                 Row(app, R.drawable.tabs, Core.word("Tidy tabs")) {
                     val tabArr = org.json.JSONArray()

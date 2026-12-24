@@ -10,7 +10,7 @@ use crate::address;
 use crate::browser::{Act, Browser};
 use crate::lang::{fill, tr};
 use crate::store;
-use antarjala_core::{bitwarden, crypto, vault as core_vault};
+use antarjala_core::{bitwarden, crypto, passkey, vault as core_vault};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -267,57 +267,97 @@ pub fn same_site(host: &str, uri: &str) -> bool {
 
 // ---- direct Bitwarden / Vaultwarden async actions ----
 
-pub fn bw_sign_in(
-    _b: &mut Browser,
-    server: String,
-    email: String,
-    password: String,
-    two_factor: Option<(u8, String)>,
-    ca_pem: String,
-    cx: &mut Context<Browser>,
-) {
+/// Forgets a sign-in half done.
+pub fn bw_reset(b: &mut Browser) {
+    b.bw_two_factor.clear();
+    b.bw_held.clear();
+    b.bw_say.clear();
+}
+
+/// Settings › Passwords › Bitwarden, Sign in or Unlock: with what its boxes say, emptied as they are read.
+pub fn bw_submit(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
+    if b.bw_busy {
+        return;
+    }
+    let read = |b: &Browser, key: &str, cx: &Context<Browser>| b.settings_inputs.iter().find(|(k, _)| k == key).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
+    let (typed, code) = (read(b, "bw_password", cx), read(b, "bw_2fa", cx).trim().to_string());
+    b.sync_input("bw_password", "", w, cx);
+    b.sync_input("bw_2fa", "", w, cx);
+    if bitwarden::status().connected {
+        b.bw_say = tr("Checking…").to_string();
+        b.bw_busy = true;
+        cx.notify();
+        return bw_unlock(b, typed, cx);
+    }
+    let two_factor = if b.bw_two_factor.is_empty() {
+        b.bw_held = typed;
+        None
+    } else if code.is_empty() {
+        return;
+    } else {
+        // An authenticator app's code if the server takes one, else its first way.
+        let way = b.bw_two_factor.iter().find(|p| p.id == 0).or(b.bw_two_factor.first()).map_or(0, |p| p.id);
+        Some((way, code))
+    };
+    b.bw_say = tr("Signing in…").to_string();
+    b.bw_busy = true;
+    cx.notify();
+    let s = &b.settings;
+    bw_sign_in(s.bitwarden_server.clone(), s.bitwarden_email.clone(), b.bw_held.clone(), two_factor, s.bitwarden_ca_pem.clone(), cx);
+}
+
+fn bw_sign_in(server: String, email: String, password: String, two_factor: Option<(u8, String)>, ca_pem: String, cx: &mut Context<Browser>) {
     let task = cx.background_executor().spawn(async move {
         let tf_ref = two_factor.as_ref().map(|(p, t)| (*p, t.as_str()));
         bitwarden::login(&server, &email, &password, tf_ref, &ca_pem)
     });
     cx.spawn(async move |this, cx| {
         let r = task.await;
-        let _ = this.update(cx, |b, cx| match r {
-            Ok(bitwarden::LoginOutcome::Ok { count }) => {
-                b.bw_two_factor.clear();
-                b.settings.bitwarden_server = bitwarden::status().server;
-                b.settings.bitwarden_email = bitwarden::status().email;
-                b.save_soon(cx);
-                b.note(&fill("Signed in to Bitwarden ({n} logins)", &[("n", &count.to_string())]), cx);
-                cx.notify();
+        let _ = this.update(cx, |b, cx| {
+            b.bw_busy = false;
+            match r {
+                Ok(bitwarden::LoginOutcome::Ok { count }) => {
+                    bw_reset(b);
+                    b.settings.bitwarden_server = bitwarden::status().server;
+                    b.settings.bitwarden_email = bitwarden::status().email;
+                    if !b.settings.passkey_password {
+                        passkey_keep_key(b);
+                    }
+                    b.save_soon(cx);
+                    b.note(&fill("Signed in to Bitwarden ({n} logins)", &[("n", &count.to_string())]), cx);
+                }
+                Ok(bitwarden::LoginOutcome::TwoFactorRequired { providers }) => {
+                    b.bw_two_factor = providers;
+                    b.bw_say = tr("Enter your two-factor code to finish signing in").to_string();
+                }
+                Err(e) => {
+                    bw_reset(b);
+                    b.bw_say = format!("Bitwarden: {e}");
+                }
             }
-            Ok(bitwarden::LoginOutcome::TwoFactorRequired { providers }) => {
-                b.bw_two_factor = providers;
-                b.note("Enter your two-factor code to finish signing in", cx);
-                cx.notify();
-            }
-            Err(e) => {
-                b.note(&format!("Bitwarden: {e}"), cx);
-                cx.notify();
-            }
+            cx.notify();
         });
     })
     .detach();
 }
 
-pub fn bw_unlock(_b: &mut Browser, password: String, cx: &mut Context<Browser>) {
+fn bw_unlock(_b: &mut Browser, password: String, cx: &mut Context<Browser>) {
     let task = cx.background_executor().spawn(async move { bitwarden::unlock_cached(&password) });
     cx.spawn(async move |this, cx| {
         let r = task.await;
-        let _ = this.update(cx, |b, cx| match r {
-            Ok(count) => {
-                b.note(&fill("Unlocked Bitwarden ({n} logins)", &[("n", &count.to_string())]), cx);
-                cx.notify();
+        let _ = this.update(cx, |b, cx| {
+            b.bw_busy = false;
+            match r {
+                Ok(count) => {
+                    b.bw_say.clear();
+                    if !b.settings.passkey_password {
+                        passkey_keep_key(b);
+                    }
+                    b.note(&fill("Unlocked Bitwarden ({n} logins)", &[("n", &count.to_string())]), cx);
+                }
+                Err(e) => b.bw_say = format!("Bitwarden: {e}"),
             }
-            Err(e) => {
-                b.note(&format!("Bitwarden: {e}"), cx);
-                cx.notify();
-            }
+            cx.notify();
         });
     })
     .detach();
@@ -343,7 +383,8 @@ pub fn bw_sync(_b: &mut Browser, cx: &mut Context<Browser>) {
 
 pub fn bw_logout(b: &mut Browser, cx: &mut Context<Browser>) {
     bitwarden::logout();
-    b.bw_two_factor.clear();
+    passkey_keep_key(b);
+    bw_reset(b);
     b.note("Signed out of Bitwarden", cx);
     cx.notify();
 }
@@ -466,13 +507,13 @@ fn say_fail(b: &mut Browser, f: Fail, cx: &mut Context<Browser>) {
     }
 }
 
-fn show_accounts(b: &Browser, id: u64, users: &[String], locked: Option<&str>) {
+fn show_accounts(b: &Browser, id: u64, url: &str, users: &[String], locked: Option<&str>) {
     let js = format!(
         "window.__searchAccounts && window.__searchAccounts({}, {})",
         serde_json::to_string(users).unwrap(),
         serde_json::to_string(&locked).unwrap()
     );
-    forms_js(b, id, &js);
+    forms_js(b, id, &address::only_at(url, &js));
 }
 
 fn forms_js(b: &Browser, id: u64, js: &str) {
@@ -483,9 +524,235 @@ fn forms_js(b: &Browser, id: u64, js: &str) {
     }
 }
 
-fn type_in(b: &Browser, id: u64, user: &str, pass: &str) {
+fn type_in(b: &Browser, id: u64, url: &str, user: &str, pass: &str) {
     let js = format!("window.__searchFill && window.__searchFill({}, {})", serde_json::to_string(user).unwrap(), serde_json::to_string(pass).unwrap());
-    forms_js(b, id, &js);
+    forms_js(b, id, &address::only_at(url, &js));
+}
+
+/// Whether the page in a tab now is one of `url`'s site: while a page is on its way the tab has its
+/// address already, and still the page before.
+fn on_page(b: &Browser, id: u64, url: &str) -> bool {
+    b.tab(id).is_some_and(|t| address::same_place(&t.loaded, url))
+}
+
+// ---- passkeys (shared/passkeys.js asks, antarjala_core::passkey decides) ----
+
+/// A page waiting for a passkey, and what its card says. Nothing is drawn until there is something to say.
+pub struct PasskeyAsk {
+    pub tab: u64,
+    /// The page's number for it.
+    n: u64,
+    kind: String,
+    /// The address the engine loaded the page from: what the passkey is for.
+    url: String,
+    options: serde_json::Value,
+    pub text: String,
+    /// The master password is wanted, in `input`.
+    pub password: bool,
+    pub choices: Vec<(String, String)>,
+    /// What the page hears if the answer is no.
+    fail: String,
+    pub busy: bool,
+    pub say: String,
+    pub input: Entity<gpui_kit::component::input::InputState>,
+    _enter: Subscription,
+    stamp: u64,
+}
+
+const PASSKEY_KEY_USER: &str = "__bitwarden_vault_key__";
+
+/// Where passkeys work without the master password, the open vault's key goes to the system's keyring;
+/// where they don't (or nobody is signed in), it is taken out of there.
+pub fn passkey_keep_key(b: &Browser) {
+    let keep = !b.settings.passkey_password && keeper(&b.settings) == Keeper::Bitwarden && bitwarden::status().connected;
+    std::thread::spawn(move || {
+        let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, PASSKEY_KEY_USER) else { return };
+        if !keep {
+            let _ = e.delete_credential();
+        } else if let Some(k) = bitwarden::vault_key() {
+            let _ = e.set_password(&crypto::Secret::new(B64.encode(&*k)));
+        }
+    });
+}
+
+/// How far the person's yes goes, as they chose in Settings. Reads the keyring: not on the window's thread.
+fn passkey_trust(free: bool) -> passkey::Trust {
+    let kept = || keyring::Entry::new(KEYRING_SERVICE, PASSKEY_KEY_USER).ok()?.get_password().ok().map(crypto::Secret::new);
+    passkey::Trust { free, key: free.then(kept).flatten().and_then(|k| B64.decode(k.as_bytes()).ok()).map(crypto::Secret::new) }
+}
+
+/// Answers the page, if it is still the page that asked.
+fn passkey_reply(b: &Browser, a: &PasskeyAsk, said: &serde_json::Value) {
+    if passkey::page_origin(&a.url).is_some() && on_page(b, a.tab, &a.url) {
+        crate::web::run_js(b, a.tab, &address::only_at(&a.url, &format!("window.__searchPasskey && window.__searchPasskey({}, {said})", a.n)));
+    }
+}
+
+fn refusal(name: &str) -> serde_json::Value {
+    serde_json::json!({ "error": { "name": name, "message": if name == "InvalidStateError" { "There is a passkey for this account already." } else { "The request was not allowed." } } })
+}
+
+/// Not now, Close, Escape: the page is told no.
+pub fn passkey_decline(b: &mut Browser, cx: &mut Context<Browser>) {
+    if let Some(a) = b.passkey.take() {
+        passkey_reply(b, &a, &refusal(&a.fail));
+        b.refocus = true;
+        b.overlay();
+        cx.notify();
+    }
+}
+
+/// The page that asked is gone, and its question with it.
+pub fn passkey_gone(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
+    if b.passkey_code.0 == id {
+        b.passkey_code.1.clear();
+    }
+    if b.passkey.as_ref().is_some_and(|a| a.tab == id) {
+        b.passkey = None;
+        b.overlay();
+        cx.notify();
+    }
+}
+
+/// What a page's passkey script says. It is the page's own word, so only a question and never a fact.
+pub fn passkey_message(b: &mut Browser, id: u64, text: &str, w: &mut Window, cx: &mut Context<Browser>) {
+    let Ok(m) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    let (kind, n) = (m["kind"].as_str().unwrap_or("").to_string(), m["id"].as_u64().unwrap_or(0));
+    // Which of the page's frames spoke isn't known, so the top one is asked: only it hears the code,
+    // and only if it is where the engine says.
+    if kind == "hello" {
+        let Some(url) = b.tab(id).map(|t| t.loaded.clone()) else { return };
+        let code = passkey::code();
+        crate::web::run_js(b, id, &address::only_at(&url, &format!("window.__searchPasskey && window.__searchPasskey({n}, {{ send: '{code}' }})")));
+        b.passkey_code = (id, code, url);
+        return;
+    }
+    if kind == "cancel" {
+        // Once it is being saved it is done; the page just hears no more of it.
+        if b.passkey.as_ref().is_some_and(|a| a.tab == id && a.n == n) {
+            passkey_gone(b, id, cx);
+        }
+        return;
+    }
+    if b.passkey_code.1.is_empty() || (id, m["code"].as_str().unwrap_or("")) != (b.passkey_code.0, b.passkey_code.1.as_str()) {
+        return;
+    }
+    b.passkey_code.1.clear();
+    let url = b.passkey_code.2.clone();
+    let input = cx.new(|cx| gpui_kit::component::input::InputState::new(w, cx).placeholder(tr("Master password").to_string()).masked(true));
+    let enter = cx.subscribe_in(&input, w, |b, _, ev: &gpui_kit::component::input::InputEvent, w, cx| {
+        if matches!(ev, gpui_kit::component::input::InputEvent::PressEnter { .. }) {
+            passkey_yes(b, "", w, cx);
+        }
+    });
+    b.stamp += 1;
+    let ask = PasskeyAsk {
+        tab: id, n, kind, url, options: m["options"].clone(), text: String::new(), password: false, choices: vec![],
+        fail: "NotAllowedError".into(), busy: true, say: String::new(), input, _enter: enter, stamp: b.stamp,
+    };
+    // Only a page in front asks, and not while another's is being answered.
+    if !b.in_front(id) || keeper(&b.settings) != Keeper::Bitwarden || b.passkey.as_ref().is_some_and(|a| a.busy) {
+        return passkey_reply(b, &ask, &refusal("NotAllowedError"));
+    }
+    passkey_decline(b, cx);
+    b.passkey = Some(ask);
+    b.overlay();
+    passkey_look(b, cx);
+}
+
+/// Does a core call for the question in front, off the window's thread; `then` only if it is still in front.
+fn passkey_do(
+    b: &mut Browser,
+    cx: &mut Context<Browser>,
+    work: impl FnOnce(&str, &str, &serde_json::Value) -> serde_json::Value + Send + 'static,
+    then: impl FnOnce(&mut Browser, serde_json::Value, &mut Window, &mut Context<Browser>) + 'static,
+) {
+    let Some(a) = b.passkey.as_mut() else { return };
+    a.busy = true;
+    let (kind, url, options, stamp, link) = (a.kind.clone(), a.url.clone(), a.options.clone(), a.stamp, b.link.clone());
+    let task = cx.background_executor().spawn(async move { work(&kind, &url, &options) });
+    cx.spawn(async move |_, _| {
+        let said = task.await;
+        link.send(move |b, w, cx| {
+            if let Some(a) = b.passkey.as_mut().filter(|a| a.stamp == stamp) {
+                a.busy = false;
+                then(b, said, w, cx);
+                b.overlay();
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+/// Finds out what to put to the person, and shows it.
+fn passkey_look(b: &mut Browser, cx: &mut Context<Browser>) {
+    let free = !b.settings.passkey_password;
+    passkey_do(b, cx, move |kind, url, o| passkey::ask(kind, url, o, &passkey_trust(free)), |b, said, w, cx| {
+        let Some(a) = b.passkey.as_mut() else { return };
+        if said["error"].is_object() {
+            let a = b.passkey.take().unwrap();
+            return passkey_reply(b, &a, &said);
+        }
+        let str = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+        let (site, who) = (str(&said["with"]["site"]), str(&said["with"]["who"]));
+        a.text = fill(&str(&said["text"]), &[("site", &site), ("who", &who)]);
+        a.password = said["password"] == true;
+        a.fail = str(&said["fail"]);
+        a.choices = said["choices"].as_array().into_iter().flatten().map(|c| (str(&c["id"]), str(&c["label"]))).collect();
+        if a.password {
+            let input = a.input.clone();
+            input.update(cx, |s, cx| s.focus(w, cx));
+        }
+    });
+}
+
+/// The person's yes: the master password, or the passkey chosen.
+pub fn passkey_yes(b: &mut Browser, choice: &str, w: &mut Window, cx: &mut Context<Browser>) {
+    let Some(a) = b.passkey.as_mut().filter(|a| !a.busy) else { return };
+    a.say.clear();
+    if a.password {
+        let typed = crypto::Secret::new(a.input.read(cx).value().to_string());
+        let input = a.input.clone();
+        input.update(cx, |s, cx| s.set_value("", w, cx));
+        a.say = tr("Checking…").to_string();
+        return passkey_do(
+            b,
+            cx,
+            move |_, _, _| bitwarden::unlock_cached(&typed).map_or_else(|e| serde_json::json!({ "why": e }), |_| serde_json::Value::Null),
+            |b, said, _, cx| match said["why"].as_str() {
+                Some(why) => b.passkey.as_mut().unwrap().say = format!("Bitwarden: {why}"),
+                None => {
+                    b.passkey.as_mut().unwrap().say.clear();
+                    if !b.settings.passkey_password {
+                        passkey_keep_key(b);
+                    }
+                    passkey_look(b, cx)
+                }
+            },
+        );
+    }
+    let choice = choice.to_string();
+    let free = !b.settings.passkey_password;
+    passkey_do(b, cx, move |kind, url, o| passkey::answer(kind, url, o, &choice, &passkey_trust(free)), |b, said, _, cx| {
+        let why = said["error"]["message"].as_str().unwrap_or("").to_string();
+        // Locked meanwhile, or the master password is wanted after all: asked again.
+        if why == "locked" {
+            return passkey_look(b, cx);
+        }
+        let a = b.passkey.take().unwrap();
+        b.refocus = true;
+        if said["error"].is_object() {
+            passkey_reply(b, &a, &refusal(said["error"]["name"].as_str().unwrap_or("NotAllowedError")));
+            b.note(&format!("Bitwarden: {why}"), cx);
+        } else {
+            passkey_reply(b, &a, &said);
+            if a.kind == "create" {
+                b.note(&fill("Saved to {name}", &[("name", "Bitwarden")]), cx);
+            }
+        }
+    });
+    cx.notify();
 }
 
 /// What the page's sign-in script says.
@@ -493,7 +760,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
     let Ok(m) = serde_json::from_str::<serde_json::Value>(text) else { return };
     let get = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let Some((url, host, private)) = b.tab(id).map(|t| (t.url.clone(), address::host(&t.url), t.private)) else { return };
-    if host.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+    if host.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) || !on_page(b, id, &url) {
         return;
     }
     let require_https = b.settings.vault_require_https;
@@ -503,7 +770,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         ("sent", _) if !private => b.vault_pending = Some((id, host, get("user"), get("pass"))),
         ("focus", Keeper::Browser) => {
             if !ensure_self_vault_open() {
-                show_accounts(b, id, &[], Some("Vault"));
+                show_accounts(b, id, &url, &[], Some("Vault"));
                 return;
             }
             let users: Vec<String> = core_vault::list_for_url(&url, require_https)
@@ -511,7 +778,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 .into_iter()
                 .map(|i| i.user)
                 .collect();
-            show_accounts(b, id, &users, None);
+            show_accounts(b, id, &url, &users, None);
         }
         ("fill", Keeper::Browser) => {
             let user = get("user");
@@ -519,7 +786,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 if let Ok(items) = core_vault::list_for_url(&url, require_https) {
                     if let Some(hit) = items.into_iter().find(|i| i.user == user) {
                         if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
-                            type_in(b, id, &user, &sec.pass);
+                            type_in(b, id, &url, &user, &sec.pass);
                             return;
                         }
                     }
@@ -527,25 +794,24 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             }
             if !require_https || url.starts_with("https://") || matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
                 if let Some(pass) = lookup(&host, &user) {
-                    type_in(b, id, &user, &pass);
+                    type_in(b, id, &url, &user, &pass);
                 }
             }
         }
         ("focus", Keeper::Bitwarden) => match bitwarden::list_for_url(&url, require_https) {
             Ok(items) => {
                 let users: Vec<String> = items.iter().map(|i| i.user.clone()).collect();
-                show_accounts(b, id, &users, None);
+                show_accounts(b, id, &url, &users, None);
             }
-            Err(_) => show_accounts(b, id, &[], Some("Bitwarden")),
+            Err(_) => show_accounts(b, id, &url, &[], Some("Bitwarden")),
         },
         ("fill", Keeper::Bitwarden) => {
             let user = get("user");
             if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
                 if let Some(hit) = items.into_iter().find(|i| i.user == user) {
                     if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
-                        let now = b.tab(id).map(|t| t.url.clone()).unwrap_or_default();
-                        if address::host(&now) == host {
-                            type_in(b, id, &user, &sec.pass);
+                        if on_page(b, id, &url) {
+                            type_in(b, id, &url, &user, &sec.pass);
                         }
                     }
                 }
@@ -556,15 +822,15 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             b.note("Open Settings › Passwords to unlock your vault", cx);
             cx.notify();
         }
-        ("focus", Keeper::App) => app_list(b, &url, cx, move |b, r, cx| match r {
+        ("focus", Keeper::App) => app_list(b, &url.clone(), cx, move |b, r, cx| match r {
             Ok(items) => {
                 let users: Vec<String> = items.iter().map(|i| i.user.clone().unwrap_or_default()).collect();
                 b.vault_items.insert(id, items);
-                show_accounts(b, id, &users, None);
+                show_accounts(b, id, &url, &users, None);
             }
             Err(Fail::Locked) => {
                 let name = app_name(&b.settings);
-                show_accounts(b, id, &[], Some(&name));
+                show_accounts(b, id, &url, &[], Some(&name));
             }
             Err(f) => say_fail(b, f, cx),
         }),
@@ -576,9 +842,8 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             }
             app_do(b, vec!["get".into(), item.id], None, 20, cx, move |b, r, cx| match r {
                 Ok(pass) => {
-                    let now = b.tab(id).map(|t| address::host(&t.url)).unwrap_or_default();
-                    if now == host {
-                        type_in(b, id, &user, pass.trim_end_matches(['\n', '\r']));
+                    if on_page(b, id, &url) {
+                        type_in(b, id, &url, &user, pass.trim_end_matches(['\n', '\r']));
                     }
                 }
                 Err(f) => say_fail(b, f, cx),

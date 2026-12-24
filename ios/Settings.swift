@@ -303,6 +303,14 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
         screen.present(book, animated: true)
     }
 
+    func openVault(over screen: UIViewController) {
+        let book = Book(rootViewController: vaultList(behind: { Core.word("Back") }))
+        book.overrideUserInterfaceStyle = .unspecified
+        self.book = book
+        Self.shown = self
+        screen.present(book, animated: true)
+    }
+
     /// Made again, at Language, so that every screen is laid out the way the new language is read.
     func reopen() {
         guard let book, let screen = book.presentingViewController else { return }
@@ -728,26 +736,245 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
         }
     }
 
-    private func vaultList() -> Sheet {
-        Sheet({ Core.word("Passwords") }, behind: behind) { [self] sheet in
-            let res = Core.ask("vault_search", ["text": ""])
-            if res["locked"] as? Bool == true {
-                return [Sheet.card([Sheet.block(Core.word("Vault is locked"), Core.word("Unlock in Settings › Passwords"))])]
-            }
+    private func vaultList(behind backLabel: (() -> String)? = nil) -> Sheet {
+        var searchQuery = ""
+        var filter = "all"
+        return Sheet({ Core.word("Passwords") }, behind: backLabel ?? behind) { [self] sheet in
+            let keeper = app.prefs["passwords"] as? String ?? "browser"
+            if keeper == "browser" { _ = app.vault.ensureSelfOpen() }
+            let res = Core.ask("vault_search", ["text": searchQuery])
+            let locked = res["locked"] as? Bool ?? false
             let items = res["items"] as? [[String: Any]] ?? []
-            if items.isEmpty {
-                return [Sheet.card([Sheet.block(Core.word("No saved passwords yet"), Core.word("Sign in to a site or add logins in your vault"))])]
+            let st = Core.ask("vault_status")
+            let hr = st["health"] as? [String: Any]
+            let total = hr?["total"] as? Int ?? items.count
+            let weakCount = hr?["weak"] as? Int ?? 0
+            let reusedCount = hr?["reused"] as? Int ?? 0
+            let breachedCount = app.vault.breaches.values.filter { $0 > 0 }.count
+            var healthParts = [Core.fill("{n} saved logins", ["n": "\(total)"])]
+            if weakCount > 0 { healthParts.append(Core.fill("{n} weak", ["n": "\(weakCount)"])) }
+            if reusedCount > 0 { healthParts.append(Core.fill("{n} reused", ["n": "\(reusedCount)"])) }
+            if breachedCount > 0 { healthParts.append("Breached (\(breachedCount))") }
+
+            var topRows: [UIView] = []
+            if !locked {
+                topRows.append(Sheet.block(Core.word("Passwords"), healthParts.joined(separator: " · ")))
+                topRows.append(Row(Look.plus, Core.word("Add login")) { [weak sheet] in
+                    let gen = Core.ask("vault_generate", ["length": 20])["password"] as? String ?? ""
+                    let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Password"); $0.text = gen; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
+                    sheet?.ask(Core.word("Add login"), nil, fields: [
+                        Self.plain("Site URL (https://...)", ""),
+                        Self.plain("Name", ""),
+                        Self.plain("Username", ""),
+                        passField,
+                        Self.plain("TOTP secret (optional)", ""),
+                        Self.plain("Notes", ""),
+                    ], yes: Core.word("Save")) { said in
+                        let url = said[0]
+                        let host = Core.ask("host", ["url": url])["text"] as? String ?? ""
+                        let name = said[1].isEmpty ? host : said[1]
+                        Core.later("vault_save", [
+                            "url": url, "name": name, "user": said[2], "pass": said[3], "totp": said[4], "notes": said[5],
+                        ], { $0 }) { r in
+                            if r["ok"] as? Bool == true { self.say(Core.word("Saved to your vault"), sheet); sheet?.refresh() }
+                            else { self.say((r["error"] as? String) ?? "Could not save", sheet) }
+                        }
+                    }
+                })
+                topRows.append(Row(Look.shield, Core.word("Check breaches (HIBP)"), note: Core.word("Uses k-anonymity (only a 5-char SHA-1 prefix is sent)")) { [weak sheet] in
+                    self.say(Core.word("Thinking…"), sheet)
+                    Core.later("vault_hibp_check", [:], { $0 }) { r in
+                        if let err = r["error"] as? String {
+                            self.say(err, sheet)
+                            return
+                        }
+                        self.app.vault.breaches.removeAll()
+                        if let map = r["results"] as? [String: Int] {
+                            self.app.vault.breaches = map
+                        }
+                        let checked = r["checked"] as? Int ?? 0
+                        let found = r["breached"] as? Int ?? 0
+                        self.say(found > 0 ? "Checked \(checked) logins: \(found) breached" : "Checked \(checked) logins: no breaches found", sheet)
+                        sheet?.refresh()
+                    }
+                })
             }
-            let rows: [UIView] = items.map { one in
+            topRows.append(Row(Look.key, Core.word("Generate")) {
+                if let pw = Core.ask("vault_generate", ["length": 20])["password"] as? String { self.app.vault.copySecret(pw) }
+            })
+            if !locked && keeper == "bitwarden" {
+                topRows.append(Row(Look.reload, Core.word("Sync")) { [weak sheet] in
+                    Core.later("bw_sync", [:], { $0 }) { r in
+                        if r["ok"] as? Bool == true {
+                            self.say(Core.fill("Synced {n} logins from Bitwarden", ["n": "\(r["count"] as? Int ?? 0)"]), sheet)
+                        } else {
+                            self.say("Bitwarden: \(r["error"] as? String ?? "")", sheet)
+                        }
+                        sheet?.refresh()
+                    }
+                })
+            }
+            topRows.append(Row(Look.lock, Core.word("Lock")) { [weak sheet] in
+                self.app.vault.breaches.removeAll()
+                _ = Core.ask("vault_lock")
+                self.say(Core.word("Vault locked"), sheet)
+                sheet?.refresh()
+            })
+
+            if locked {
+                return [Sheet.card(topRows), Sheet.card([
+                    Row(Look.lock, Core.word("Vault is locked"), note: Core.word("Unlock in Settings › Passwords")) { [weak sheet] in
+                        let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Master password"); $0.isSecureTextEntry = true; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
+                        sheet?.ask(Core.word("Unlock vault"), nil, fields: [passField], yes: Core.word("Unlock")) { said in
+                            Core.later("vault_unlock", ["keeper": keeper, "password": said[0]], { $0 }) { r in
+                                if r["ok"] as? Bool == true { sheet?.refresh() }
+                                else { self.say((r["error"] as? String) ?? "Failed", sheet) }
+                            }
+                        }
+                    }
+                ])]
+            }
+
+            let filterCard = Sheet.card([
+                Row(Look.find, Core.word("Search"), note: searchQuery.isEmpty ? Core.word("Search passwords") : searchQuery) { [weak sheet] in
+                    sheet?.ask(Core.word("Search passwords"), nil, fields: [Self.plain(Core.word("Search passwords"), searchQuery)], yes: Core.word("Search")) { said in
+                        searchQuery = said[0]
+                        sheet?.refresh()
+                    }
+                },
+                Sheet.block(Core.word("Filter"), nil, Sheet.choices([
+                    ("all", Core.word("All")),
+                    ("weak", Core.word("Weak")),
+                    ("reused", Core.word("Reused")),
+                    ("totp", "2FA"),
+                    ("breached", Core.word("Breached")),
+                ], filter) { [weak sheet] v in
+                    filter = v
+                    sheet?.refresh()
+                }),
+            ])
+
+            let rows: [UIView] = items.compactMap { one in
                 let id = one["id"] as? String ?? ""
                 let host = (one["host"] as? String ?? "").replacingOccurrences(of: "www.", with: "")
+                let url = one["url"] as? String ?? ""
+                let title = host.isEmpty ? (one["name"] as? String ?? "") : host
                 let user = one["user"] as? String ?? ""
-                return Row(Look.lock, host.isEmpty ? (one["name"] as? String ?? "") : host, note: user.isEmpty ? nil : user) {
-                    let sec = Core.ask("vault_get", ["id": id])
-                    if let pw = sec["pass"] as? String { self.app.vault.copySecret(pw) }
+                let hasTotp = one["has_totp"] as? Bool ?? false
+                let isWeak = one["is_weak"] as? Bool ?? false
+                let isReused = one["is_reused"] as? Bool ?? false
+                let breachCount = app.vault.breaches[id] ?? 0
+                switch filter {
+                case "weak": if !isWeak { return nil }
+                case "reused": if !isReused { return nil }
+                case "totp": if !hasTotp { return nil }
+                case "breached": if breachCount == 0 { return nil }
+                default: break
+                }
+                var badges: [String] = []
+                if !user.isEmpty { badges.append(user) }
+                if hasTotp { badges.append("2FA") }
+                if isWeak { badges.append(Core.word("Weak")) }
+                if isReused { badges.append(Core.word("Reused")) }
+                if breachCount > 0 { badges.append("Breached (\(breachCount))") }
+                let icon = breachCount > 0 ? Look.shield : Look.lock
+                return Row(icon, title, note: badges.isEmpty ? nil : badges.joined(separator: " · "), .chevron) { [weak sheet] in
+                    self.go(self.vaultDetail(id: id, title: title, initialUrl: url, initialUser: user, hasTotp: hasTotp, parent: sheet))()
                 }
             }
-            return [Sheet.card(rows)]
+            if rows.isEmpty {
+                return [Sheet.card(topRows), filterCard, Sheet.card([Sheet.block(Core.word("No saved passwords yet"), Core.word("Sign in to a site or add logins in your vault"))])]
+            }
+            return [Sheet.card(topRows), filterCard, Sheet.card(rows)]
+        }
+    }
+
+    private func vaultDetail(id: String, title: String, initialUrl: String, initialUser: String, hasTotp: Bool, parent: Sheet?) -> Sheet {
+        var revealed = false
+        return Sheet({ title }, behind: { Core.word("Passwords") }) { [self] detail in
+            let sec = Core.ask("vault_entry", ["id": id])
+            let url = (sec["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? initialUrl
+            let name = (sec["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? title
+            let user = (sec["user"] as? String) ?? initialUser
+            let pass = (sec["pass"] as? String) ?? ""
+            let totp = (sec["totp"] as? String) ?? ""
+            let notes = (sec["notes"] as? String) ?? ""
+            let shownPass = revealed ? pass : String(repeating: "•", count: max(8, min(16, pass.count)))
+
+            var info: [UIView] = []
+            if !url.isEmpty { info.append(Sheet.block(Core.word("Site"), url)) }
+            if !user.isEmpty { info.append(Sheet.block(Core.word("Username"), user)) }
+            info.append(Sheet.block(Core.word("Password"), shownPass))
+            if let bc = app.vault.breaches[id] {
+                info.append(Sheet.block("HIBP", bc > 0 ? "Breached (\(bc))" : "Not found in known breaches"))
+            }
+            if !notes.isEmpty { info.append(Sheet.block(Core.word("Notes"), notes)) }
+
+            var actions: [UIView] = [
+                Row(Look.lock, Core.word(revealed ? "Hide password" : "Reveal password")) { [weak detail] in
+                    revealed.toggle()
+                    detail?.refresh()
+                },
+            ]
+            if !user.isEmpty {
+                actions.append(Row(Look.globe, Core.word("Copy Username")) { [weak detail] in
+                    UIPasteboard.general.string = user
+                    self.say(Core.word("Copied"), detail)
+                })
+            }
+            actions.append(Row(Look.key, Core.word("Copy Password")) {
+                if !pass.isEmpty { self.app.vault.copySecret(pass) }
+            })
+            if hasTotp {
+                actions.append(Row(Look.shield, Core.word("Copy TOTP")) {
+                    let live = Core.ask("vault_get", ["id": id])
+                    if let code = live["totp"] as? String, !code.isEmpty { self.app.vault.copySecret(code) }
+                })
+            }
+            actions.append(Row(Look.brush, Core.word("Edit login")) { [weak detail] in
+                detail?.ask(Core.word("Edit login"), nil, fields: [
+                    Self.plain("Site URL", url),
+                    Self.plain("Name", name),
+                    Self.plain("Username", user),
+                    Self.plain("Password", pass),
+                    Self.plain("TOTP secret (optional)", totp),
+                    Self.plain("Notes", notes),
+                ], yes: Core.word("Save")) { said in
+                    Core.later("vault_save", [
+                        "id": id, "url": said[0], "name": said[1], "user": said[2], "pass": said[3], "totp": said[4], "notes": said[5],
+                    ], { $0 }) { r in
+                        if r["ok"] as? Bool == true {
+                            self.say(Core.word("Saved to your vault"), detail)
+                            detail?.refresh()
+                            parent?.refresh()
+                        } else {
+                            self.say((r["error"] as? String) ?? "Could not save", detail)
+                        }
+                    }
+                }
+            })
+            actions.append(Row(Look.shield, Core.word("Check breaches (HIBP)")) { [weak detail] in
+                guard !pass.isEmpty else { return }
+                self.say(Core.word("Thinking…"), detail)
+                Core.later("vault_hibp_check", ["password": pass], { $0 }) { r in
+                    if let err = r["error"] as? String { self.say(err, detail); return }
+                    let c = r["count"] as? Int ?? 0
+                    self.app.vault.breaches[id] = c
+                    self.say(c > 0 ? "Breached (\(c) times)" : "Not found in known breaches", detail)
+                    detail?.refresh()
+                    parent?.refresh()
+                }
+            })
+            actions.append(Row(Look.close, Core.word("Delete")) { [weak detail] in
+                detail?.ask(title, nil, fields: [], yes: Core.word("Delete"), destructive: true) { _ in
+                    Core.later("vault_delete", ["id": id], { $0 }) { _ in
+                        self.app.vault.breaches.removeValue(forKey: id)
+                        self.book?.popViewController(animated: true)
+                        parent?.refresh()
+                    }
+                }
+            })
+            return [Sheet.card(info), Sheet.card(actions)]
         }
     }
 
@@ -805,6 +1032,11 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                 rows.append(Row(nil, Core.word("Include encrypted vault"), note: Core.word("Sync vault.enc alongside bookmarks. It stays encrypted with your master password"), .on(inc), setting: true) { [weak sheet] in
                     self.set("sync_include_vault", !inc, sheet)
                 })
+                let interval = "\(app.prefs["sync_interval_minutes"] as? Int ?? 0)"
+                rows.append(Sheet.block(Core.word("Auto-sync"), Core.word("Automatically sync on a schedule while the browser is open"),
+                                        Sheet.choices([("0", Core.word("Off")), ("5", "5m"), ("15", "15m"), ("30", "30m"), ("60", "60m")], interval) { [weak sheet] v in
+                                            self.set("sync_interval_minutes", Int(v) ?? 0, sheet)
+                                        }))
                 rows.append(Row(Look.lock, Core.word("Setup"), note: (st["configured"] as? Bool == true) ? (st["device_name"] as? String) : Core.word("Use any synced folder (Syncthing, Nextcloud, Drive) or a self-hosted WebDAV server.")) { [weak sheet] in
                     let defaultIcloud = (mode == "icloud") ? (FileManager.default.url(forUbiquityContainerIdentifier: nil)?.appendingPathComponent("Documents/AntarjalaSync").path ?? "") : ""
                     let fields: [(UITextField) -> Void]
@@ -883,6 +1115,9 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                                 Sheet.choices([("ollama", Core.word("Ollama (Local)")), ("gemini", "Gemini"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter")], prov) { [weak sheet] v in
                                     self.set("ai_provider", v, sheet)
                                 }),
+                    Row(Look.spark, Core.word("Open AI Chat"), note: Core.word("Multi-turn chat across sites"), .chevron) {
+                        self.go(AiChat(self.app))()
+                    },
                     Row(Look.lock, Core.word("Connection"), note: app.prefs["ai_model"] as? String) { [weak sheet] in
                         sheet?.ask(Core.word("AI Assistant"), fields: [
                             Self.plain("http://127.0.0.1:11434", self.app.prefs["ai_endpoint"] as? String ?? ""),
@@ -897,27 +1132,50 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                         }
                     },
                     Row(Look.spark, Core.word("Summarize page")) { [weak sheet] in
-                        guard let cur = self.app.front, let url = cur.url?.absoluteString, !url.isEmpty else { self.say(Core.word("No open web tabs to tidy"), sheet); return }
-                        let title = cur.title
+                        guard self.app.front.url != nil else { self.say(Core.word("No open web tabs to tidy"), sheet); return }
                         self.say(Core.word("Thinking…"), sheet)
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            let r = Core.ask("ai_summarize", ["title": title, "url": url, "text": "\(title)\n\(url)"])
-                            let msg = (r["answer"] as? String) ?? (r["error"] as? String) ?? ""
-                            DispatchQueue.main.async { self.say(msg, sheet) }
+                        self.app.pageText { title, url, text in
+                            Core.later("ai_summarize", ["title": title, "url": url, "text": text], { $0 }) { r in
+                                let msg = (r["answer"] as? String) ?? (r["error"] as? String) ?? ""
+                                self.say(msg, sheet)
+                            }
                         }
                     },
                     Row(Look.spark, Core.word("Ask")) { [weak sheet] in
                         sheet?.ask(Core.word("AI Assistant"), fields: [Self.plain(Core.word("Ask about this page…"), "")], yes: Core.word("Ask")) { said in
                             let q = said[0].trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !q.isEmpty else { return }
-                            let cur: Tab? = self.app.front
-                            let url = cur?.url?.absoluteString ?? "", title = cur?.title ?? ""
                             self.say(Core.word("Thinking…"), sheet)
-                            DispatchQueue.global(qos: .userInitiated).async {
-                                let pages: [[String: String]] = url.isEmpty ? [] : [["title": title, "url": url, "text": "\(title)\n\(url)"]]
-                                let r = Core.ask("ai_ask", ["question": q, "pages": pages])
-                                let msg = (r["answer"] as? String) ?? (r["error"] as? String) ?? ""
-                                DispatchQueue.main.async { self.say(msg, sheet) }
+                            self.app.pageText { title, url, text in
+                                let pages: [[String: String]] = url.isEmpty ? [] : [["title": title, "url": url, "text": text]]
+                                Core.later("ai_ask", ["question": q, "pages": pages], { $0 }) { r in
+                                    let msg = (r["answer"] as? String) ?? (r["error"] as? String) ?? ""
+                                    self.say(msg, sheet)
+                                }
+                            }
+                        }
+                    },
+                    Row(Look.halves, Core.word("Compare tabs")) { [weak sheet] in
+                        let webTabs = self.app.tabs.filter { !$0.secret && ($0.url?.scheme == "http" || $0.url?.scheme == "https") }
+                        guard !webTabs.isEmpty else { self.say(Core.word("No open web tabs to tidy"), sheet); return }
+                        self.say(Core.word("Thinking…"), sheet)
+                        let pages = webTabs.map { ["title": $0.title, "url": $0.url?.absoluteString ?? "", "text": "\($0.title)\n\($0.url?.absoluteString ?? "")"] }
+                        Core.later("ai_compare", ["pages": pages], { $0 }) { r in
+                            let msg = (r["answer"] as? String) ?? (r["error"] as? String) ?? ""
+                            self.say(msg, sheet)
+                        }
+                    },
+                    Row(Look.squares, Core.word("Tidy tabs")) { [weak sheet] in
+                        let webTabs = self.app.tabs.filter { !$0.secret && ($0.url?.scheme == "http" || $0.url?.scheme == "https") }
+                        guard !webTabs.isEmpty else { self.say(Core.word("No open web tabs to tidy"), sheet); return }
+                        self.say(Core.word("Thinking…"), sheet)
+                        let tabList = webTabs.enumerated().map { idx, t in ["id": idx + 1, "title": t.title, "url": t.url?.absoluteString ?? ""] as [String: Any] }
+                        Core.later("ai_tidy_tabs", ["tabs": tabList], { $0 }) { r in
+                            if let sugs = r["suggestions"] as? [[String: Any]] {
+                                let lines = sugs.map { "• \($0["group"] as? String ?? ""): \($0["clean_title"] as? String ?? "")" }
+                                self.say(lines.isEmpty ? Core.word("No open web tabs to tidy") : lines.joined(separator: "\n"), sheet)
+                            } else {
+                                self.say((r["error"] as? String) ?? "Error", sheet)
                             }
                         }
                     },
@@ -972,4 +1230,259 @@ enum Note {
     }
 
     static var said: String { last?.accessibilityIdentifier ?? "" }
+}
+
+/// Dedicated multi-turn AI chat page for iOS: persists conversation across sites,
+/// extracts real page text from the active tab, and supports Summarize, Compare tabs, and Tidy tabs.
+final class AiChat: Page, UITextFieldDelegate {
+    private let app: Screen
+    private let scopeControl = UISegmentedControl(items: [Core.word("This tab"), Core.word("All open tabs")])
+    private let feed = UIScrollView(), thread = UIStackView()
+    private let input = UITextField(), sendButton = UIButton(type: .system)
+    private var busy = false
+
+    init(_ app: Screen) {
+        self.app = app
+        super.init({ Core.word("AI Assistant") }, behind: { Core.word("Back") })
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let enabled = app.prefs["ai_enabled"] as? Bool ?? false
+        if !enabled {
+            let emptyCard = Sheet.card([
+                Sheet.block(Core.word("AI Assistant"), Core.word("Enable AI assistant in Settings › AI & Agent to summarize pages or ask questions.")),
+                Row(Look.settings, Core.word("Open AI settings")) { [weak self] in
+                    guard let self else { return }
+                    self.dismiss(animated: true) { self.app.showSettings() }
+                },
+            ])
+            let stack = UIStackView(arrangedSubviews: [heading, emptyCard])
+            stack.axis = .vertical; stack.spacing = 16; stack.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(stack)
+            let safe = view.safeAreaLayoutGuide
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: back.bottomAnchor, constant: 8),
+                stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+                stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            ])
+            return
+        }
+
+        Look.fit(scopeControl)
+        scopeControl.selectedSegmentIndex = 0
+        let quick = UIStackView(arrangedSubviews: [
+            quickButton(Core.word("Summarize")) { [weak self] in self?.runSummarize() },
+            quickButton(Core.word("Compare tabs")) { [weak self] in self?.runCompare() },
+            quickButton(Core.word("Tidy tabs")) { [weak self] in self?.runTidy() },
+            quickButton(Core.word("Clear")) { [weak self] in self?.app.aiTurns.removeAll(); self?.renderThread() },
+        ])
+        quick.spacing = 8; quick.distribution = .fillEqually
+
+        let header = UIStackView(arrangedSubviews: [heading, scopeControl, quick])
+        header.axis = .vertical; header.spacing = 10; header.translatesAutoresizingMaskIntoConstraints = false
+
+        thread.axis = .vertical; thread.spacing = 10; thread.translatesAutoresizingMaskIntoConstraints = false
+        feed.addSubview(thread); feed.translatesAutoresizingMaskIntoConstraints = false
+
+        input.placeholder = Core.word("Ask about this page…")
+        input.backgroundColor = Look.wash; input.layer.cornerRadius = 16; input.textColor = Look.ink
+        input.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1)); input.leftViewMode = .always
+        input.returnKeyType = .send; input.delegate = self
+        sendButton.setTitle(Core.word("Send"), for: .normal)
+        sendButton.titleLabel?.font = Look.font(15, .semibold, .subheadline)
+        sendButton.backgroundColor = Look.ink; sendButton.setTitleColor(Look.ground, for: .normal)
+        sendButton.layer.cornerRadius = 14
+        sendButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+        sendButton.addAction(UIAction { [weak self] _ in self?.sendQuestion() }, for: .touchUpInside)
+
+        let composer = UIStackView(arrangedSubviews: [input, sendButton])
+        composer.spacing = 8; composer.alignment = .center; composer.translatesAutoresizingMaskIntoConstraints = false
+        input.heightAnchor.constraint(greaterThanOrEqualToConstant: Look.touch).isActive = true
+
+        view.addSubview(header); view.addSubview(feed); view.addSubview(composer)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: back.bottomAnchor, constant: 4),
+            header.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            header.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            feed.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
+            feed.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            feed.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            feed.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -8),
+            thread.topAnchor.constraint(equalTo: feed.contentLayoutGuide.topAnchor),
+            thread.bottomAnchor.constraint(equalTo: feed.contentLayoutGuide.bottomAnchor),
+            thread.leadingAnchor.constraint(equalTo: feed.frameLayoutGuide.leadingAnchor),
+            thread.trailingAnchor.constraint(equalTo: feed.frameLayoutGuide.trailingAnchor),
+            composer.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+            composer.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            composer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
+        ])
+        renderThread()
+    }
+
+    private func quickButton(_ title: String, _ act: @escaping () -> Void) -> UIButton {
+        let b = UIButton(type: .system)
+        b.setTitle(title, for: .normal)
+        b.setTitleColor(Look.ink, for: .normal)
+        b.titleLabel?.font = Look.font(.caption1)
+        b.titleLabel?.adjustsFontSizeToFitWidth = true
+        b.backgroundColor = Look.wash
+        b.layer.cornerRadius = 12
+        b.heightAnchor.constraint(greaterThanOrEqualToConstant: Look.touch).isActive = true
+        b.addAction(UIAction { _ in act() }, for: .touchUpInside)
+        return b
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        sendQuestion()
+        return true
+    }
+
+    private var siteLabel: String {
+        guard let url = app.front.url?.absoluteString, !url.isEmpty else { return Core.word("New tab") }
+        let host = Core.ask("host", ["url": url])["text"] as? String ?? ""
+        return host.replacingOccurrences(of: "www.", with: "")
+    }
+
+    private func setBusy(_ on: Bool) {
+        busy = on
+        sendButton.isEnabled = !on
+        sendButton.alpha = on ? 0.45 : 1
+    }
+
+    private func renderThread() {
+        thread.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if app.aiTurns.isEmpty {
+            let empty = UILabel()
+            empty.text = Core.word("Ask about this page…")
+            empty.textColor = Look.quiet
+            empty.textAlignment = .center
+            thread.addArrangedSubview(empty)
+            return
+        }
+        for turn in app.aiTurns {
+            let isUser = turn.role == "user"
+            let box = UIStackView()
+            box.axis = .vertical; box.spacing = 4
+            box.isLayoutMarginsRelativeArrangement = true
+            box.directionalLayoutMargins = .init(top: 10, leading: 14, bottom: 10, trailing: 14)
+            box.backgroundColor = isUser ? Look.wash : Look.card
+            box.layer.cornerRadius = 14
+            if !turn.site.isEmpty {
+                let s = UILabel(); s.text = turn.site; s.font = Look.font(.caption2); s.textColor = Look.quiet
+                box.addArrangedSubview(s)
+            }
+            let body = UILabel(); body.text = turn.content; body.font = Look.font(.body); body.textColor = Look.ink; body.numberOfLines = 0
+            box.addArrangedSubview(body)
+            if !isUser {
+                box.isUserInteractionEnabled = true
+                box.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(copyTapped(_:))))
+                box.accessibilityValue = turn.content
+            }
+            thread.addArrangedSubview(box)
+        }
+        DispatchQueue.main.async {
+            let y = max(0, self.feed.contentSize.height - self.feed.bounds.height)
+            self.feed.setContentOffset(CGPoint(x: 0, y: y), animated: true)
+        }
+    }
+
+    @objc private func copyTapped(_ g: UITapGestureRecognizer) {
+        if let text = g.view?.accessibilityValue {
+            UIPasteboard.general.string = text
+            Note.show(Core.word("Copied"), in: view, above: view.safeAreaLayoutGuide.bottomAnchor)
+        }
+    }
+
+    private func pagesPayload(title: String, url: String, text: String, forceAll: Bool = false) -> [[String: String]] {
+        if forceAll || scopeControl.selectedSegmentIndex == 1 {
+            return app.tabs.filter { !$0.secret && ($0.url?.scheme == "http" || $0.url?.scheme == "https") }.map { t in
+                let isFront = t === app.front || t.url?.absoluteString == url
+                return ["title": isFront ? title : t.title, "url": isFront ? url : (t.url?.absoluteString ?? ""), "text": isFront ? text : "\(t.title)\n\(t.url?.absoluteString ?? "")"]
+            }
+        }
+        return url.isEmpty ? [] : [["title": title, "url": url, "text": text]]
+    }
+
+    private func sendQuestion() {
+        guard !busy, let q = input.text?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty else { return }
+        input.text = ""
+        let site = siteLabel
+        let hist = app.aiTurns.suffix(12).map { ["role": $0.role, "content": $0.content, "site": $0.site] }
+        app.aiTurns.append(.init(role: "user", content: q, site: site))
+        renderThread(); setBusy(true)
+        app.pageText { [weak self] title, url, text in
+            guard let self else { return }
+            let pages = self.pagesPayload(title: title, url: url, text: text)
+            Core.later("ai_ask", ["question": q, "history": hist, "pages": pages], { $0 }) { r in
+                let reply = (r["answer"] as? String) ?? (r["error"] as? String) ?? "Error"
+                self.app.aiTurns.append(.init(role: "assistant", content: reply, site: site))
+                self.setBusy(false); self.renderThread()
+            }
+        }
+    }
+
+    private func runSummarize() {
+        guard !busy, app.front.url != nil else {
+            Note.show(Core.word("No open web tabs to tidy"), in: view, above: view.safeAreaLayoutGuide.bottomAnchor)
+            return
+        }
+        let site = siteLabel
+        app.aiTurns.append(.init(role: "user", content: Core.word("Summarize page"), site: site))
+        renderThread(); setBusy(true)
+        app.pageText { [weak self] title, url, text in
+            guard let self else { return }
+            Core.later("ai_summarize", ["title": title, "url": url, "text": text], { $0 }) { r in
+                let reply = (r["answer"] as? String) ?? (r["error"] as? String) ?? "Error"
+                self.app.aiTurns.append(.init(role: "assistant", content: reply, site: site))
+                self.setBusy(false); self.renderThread()
+            }
+        }
+    }
+
+    private func runCompare() {
+        guard !busy else { return }
+        let site = Core.word("All open tabs")
+        app.aiTurns.append(.init(role: "user", content: Core.word("Compare tabs"), site: site))
+        renderThread(); setBusy(true)
+        app.pageText { [weak self] title, url, text in
+            guard let self else { return }
+            let pages = self.pagesPayload(title: title, url: url, text: text, forceAll: true)
+            guard !pages.isEmpty else {
+                self.app.aiTurns.append(.init(role: "assistant", content: Core.word("No open web tabs to tidy"), site: site))
+                self.setBusy(false); self.renderThread(); return
+            }
+            Core.later("ai_compare", ["pages": pages], { $0 }) { r in
+                let reply = (r["answer"] as? String) ?? (r["error"] as? String) ?? "Error"
+                self.app.aiTurns.append(.init(role: "assistant", content: reply, site: site))
+                self.setBusy(false); self.renderThread()
+            }
+        }
+    }
+
+    private func runTidy() {
+        guard !busy else { return }
+        let webTabs = app.tabs.filter { !$0.secret && ($0.url?.scheme == "http" || $0.url?.scheme == "https") }
+        guard !webTabs.isEmpty else {
+            Note.show(Core.word("No open web tabs to tidy"), in: view, above: view.safeAreaLayoutGuide.bottomAnchor)
+            return
+        }
+        let site = Core.word("All open tabs")
+        app.aiTurns.append(.init(role: "user", content: Core.word("Tidy tabs"), site: site))
+        renderThread(); setBusy(true)
+        let list = webTabs.enumerated().map { idx, t in ["id": idx + 1, "title": t.title, "url": t.url?.absoluteString ?? ""] as [String: Any] }
+        Core.later("ai_tidy_tabs", ["tabs": list], { $0 }) { r in
+            let msg: String
+            if let sugs = r["suggestions"] as? [[String: Any]] {
+                let lines = sugs.map { "• \($0["group"] as? String ?? ""): \($0["clean_title"] as? String ?? "")" }
+                msg = lines.isEmpty ? Core.word("No open web tabs to tidy") : lines.joined(separator: "\n")
+            } else {
+                msg = (r["error"] as? String) ?? "Error"
+            }
+            self.app.aiTurns.append(.init(role: "assistant", content: msg, site: site))
+            self.setBusy(false); self.renderThread()
+        }
+    }
 }

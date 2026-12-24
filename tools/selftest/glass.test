@@ -1,0 +1,11 @@
+# Glass: all of a maximised window is blurred behind, up to the screen's edges (Linux).
+set glass true
+wait 1000
+expect glass inset
+zoom
+wait 1500
+expect glass whole
+wait 4000
+zoom
+wait 1500
+expect glass inset

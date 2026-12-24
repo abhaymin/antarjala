@@ -79,6 +79,8 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     private(set) lazy var grid = Grid()   // both are made once the core has the language and the bookmarks
     private(set) lazy var newTab = NewTab()
     private(set) lazy var vault = Vault(self)
+    struct AiTurn { let role: String; let content: String; let site: String }
+    var aiTurns: [AiTurn] = []
     let menu = UIButton(type: .system), over = UIButton(type: .custom), strip = UIButton(type: .custom)
     let offers = Offers()
     let bar = UIView()
@@ -1026,6 +1028,34 @@ final class Screen: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScri
     }
 
     func showSettings() { Settings(self).open(over: self) }
+
+    func showPasswords() { Settings(self).openVault(over: self) }
+
+    func showAiChat() {
+        let book = Book(rootViewController: AiChat(self))
+        present(book, animated: true)
+    }
+
+    func pageText(_ then: @escaping (String, String, String) -> Void) {
+        let fallbackTitle = front.title
+        let fallbackUrl = front.url?.absoluteString ?? ""
+        guard let view = page, !fallbackUrl.isEmpty else {
+            return then(fallbackTitle, fallbackUrl, "")
+        }
+        let js = "JSON.stringify({title:document.title,url:location.href,text:(document.body&&document.body.innerText||'').slice(0,24000)})"
+        view.evaluateJavaScript(js) { res, _ in
+            if let str = res as? String,
+               let data = str.data(using: .utf8),
+               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                let title = (obj["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackTitle
+                let url = (obj["url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackUrl
+                let text = obj["text"] as? String ?? ""
+                then(title, url, text)
+            } else {
+                then(fallbackTitle, fallbackUrl, "")
+            }
+        }
+    }
 
     func note(_ text: String) {
         let top = presentedViewController.map { ($0 as? UINavigationController)?.topViewController ?? $0 }

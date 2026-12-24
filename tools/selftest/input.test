@@ -84,10 +84,10 @@ expect url example.com
 click door
 expect active settings
 click section tabs
-click switch set-reading
-expect setting shows_reading false
-click switch set-reading
-expect setting shows_reading true
+click switch set-addrbar
+expect setting show_address_bar true
+click switch set-addrbar
+expect setting show_address_bar false
 click picture page Edge to edge
 expect setting page_card false
 mark edge

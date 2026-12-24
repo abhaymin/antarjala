@@ -6,6 +6,7 @@ pub mod bitwarden;
 pub mod crypto;
 pub mod hibp;
 pub mod lang;
+pub mod passkey;
 pub mod phone;
 pub mod rules;
 pub mod store;

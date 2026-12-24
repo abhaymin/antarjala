@@ -8,10 +8,11 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use pbkdf2::pbkdf2_hmac;
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::OsRng, Rng, RngCore};
 use rsa::{pkcs8::DecodePrivateKey, Oaep, RsaPrivateKey};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
+pub use zeroize::Zeroizing as Secret;
 use zeroize::Zeroizing;
 
 type Aes256CbcEnc = cbc::Encryptor<aes::Aes256>;
@@ -270,6 +271,15 @@ pub fn totp_now(secret_or_otpauth: &str, unix_secs: u64) -> Result<(String, u64)
     Ok((code, remaining))
 }
 
+/// The EFF's long list of 7,776 words (CC BY 3.0 US), chosen to be easy to type and tell apart.
+const WORDS: &str = include_str!("words.txt");
+
+/// Generates a passphrase of random words, each worth 12.9 bits: six make 77.
+pub fn generate_passphrase(words: usize) -> String {
+    let all: Vec<&str> = WORDS.lines().collect();
+    (0..words.clamp(4, 20)).map(|_| all[OsRng.gen_range(0..all.len())]).collect::<Vec<_>>().join("-")
+}
+
 /// Generates a strong random password with at least one character from each enabled class.
 pub fn generate_password(length: usize, upper: bool, lower: bool, digits: bool, symbols: bool) -> String {
     const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -514,6 +524,16 @@ mod tests {
         assert!(same_site("https://example.com/b", "https://example.com/a", 1, true));
         // Never mode.
         assert!(!same_site("https://example.com/", "https://example.com/", 5, true));
+    }
+
+    #[test]
+    fn a_passphrase_is_words_from_the_whole_list() {
+        let all: std::collections::HashSet<&str> = WORDS.lines().collect();
+        assert_eq!(all.len(), 7776);
+        // Four listed words hold a hyphen of their own, so count at least.
+        assert!(generate_passphrase(6).split('-').count() >= 6);
+        assert!(generate_passphrase(1).split('-').count() >= 4, "never fewer than four");
+        assert_ne!(generate_passphrase(6), generate_passphrase(6));
     }
 
     #[test]

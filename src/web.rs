@@ -19,6 +19,7 @@ pub const SHIELD: &str = include_str!("../shared/shield.json");
 pub const READER: &str = include_str!("../shared/reader.js");
 pub const VEIL: &str = include_str!("../shared/veil.js");
 pub const FORMS: &str = include_str!("../shared/forms.js");
+pub const PASSKEYS: &str = include_str!("../shared/passkeys.js");
 pub const EASE: &str = include_str!("../shared/ease.js");
 pub const PAGE: &str = include_str!("../shared/page.js");
 pub const BRIDGE: &str = include_str!("../shared/bridge.js");
@@ -285,11 +286,28 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
     if forms && native::NATIVE_FORMS {
         native::forms(b, id, wv.raw(), FORMS);
     }
+    if passkeys_here(b) {
+        native::passkeys(wv.raw(), PASSKEYS);
+    }
     if native::NATIVE_CONTENT_SCRIPTS {
         let shim = crate::ext::page_script(b, private, false);
         native::content_scripts(b, id, wv.raw(), &shim, &crate::ext::injected(b, private));
     }
     Some(cx.new(|_| wv))
+}
+
+/// Whether pages get the browser's own passkeys: kept in Bitwarden, where the web view has none.
+fn passkeys_here(b: &Browser) -> bool {
+    !native::NATIVE_PASSKEYS && crate::vault::keeper(&b.settings) == crate::vault::Keeper::Bitwarden
+}
+
+/// Bitwarden chosen while pages are open: they have passkeys from their next load.
+pub fn passkeys_all(b: &Browser) {
+    if passkeys_here(b) {
+        for h in b.tabs_all().filter_map(|t| t.handle.as_ref()) {
+            native::passkeys(h.raw(), PASSKEYS);
+        }
+    }
 }
 
 fn unique(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
@@ -308,7 +326,10 @@ fn unique(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
 fn loaded(b: &mut Browser, id: u64, ev: wry::PageLoadEvent, url: String, cx: &mut Context<Browser>) {
     if let Some(t) = b.tab_mut(id) {
         match ev {
-            wry::PageLoadEvent::Started => t.read = 0.,
+            wry::PageLoadEvent::Started => {
+                t.read = 0.;
+                t.loaded = url.clone();
+            }
             wry::PageLoadEvent::Finished => t.loads += 1,
         }
         if !url.is_empty() && url != "about:blank" {
@@ -326,6 +347,7 @@ fn loaded(b: &mut Browser, id: u64, ev: wry::PageLoadEvent, url: String, cx: &mu
                 t.bg = None;
             }
             native::tune(b, id, &address::host(&url));
+            crate::vault::passkey_gone(b, id, cx);
             crate::vault::moved_on(b, id, cx);
         }
         wry::PageLoadEvent::Finished => {
@@ -369,14 +391,18 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
         }
         // Where the sign-in script has its own world, the page's bridge never speaks for it.
         "searchForms" if !native::NATIVE_FORMS => crate::vault::message(b, id, &m, cx),
+        "searchPasskey" if !native::NATIVE_PASSKEYS => crate::vault::passkey_message(b, id, &m, w, cx),
         "searchExt" => crate::ext::message(b, crate::ext::Ctx::Tab(id), &m, w, cx),
         "searchDown" => {
             b.stop_editing(cx);
             // A press in another page of the split puts the keyboard there.
             if id != b.active() && b.shown().contains(&id) {
                 b.cur_mut().active = id;
+                b.close_field(cx);
                 b.save_soon(cx);
                 cx.notify();
+            } else if id == b.active() && b.field_open {
+                b.close_field(cx);
             }
             crate::ext::close_popup(b, cx)
         }
@@ -405,7 +431,8 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
                 if let Some(r) = p["read"].as_f64() {
                     t.read = r as f32;
                 }
-                if let Some(url) = p["url"].as_str() {
+                // Moved without loading: within the site it was loaded from, and nowhere else.
+                if let Some(url) = p["url"].as_str().filter(|u| address::same_place(u, &t.loaded)) {
                     t.url = url.to_string();
                 }
                 if let Some(c) = p["bg"].as_str() {
