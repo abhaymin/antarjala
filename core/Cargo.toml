@@ -7,13 +7,13 @@ license = "MIT"
 
 [features]
 hybrid-tls = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
-sync-crypto = ["dep:ring"]
+sync-crypto = []
 sync-network = ["sync-crypto", "dep:url", "dep:roxmltree", "ureq/platform-verifier"]
 sync-ffi = ["sync-keyring"]
 sync-keyring = ["sync-crypto", "dep:keyring"]
 
 [dependencies]
-ring = { version = "0.17.14", optional = true }
+ring = "0.17.14"
 url = { version = "2.5", optional = true }
 roxmltree = { version = "0.21.2", optional = true }
 keyring = { version = "4", optional = true }

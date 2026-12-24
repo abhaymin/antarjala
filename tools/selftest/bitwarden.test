@@ -1,0 +1,88 @@
+# Signed in to your own Vaultwarden from Settings: lists, fills, saves, locks and unlocks.
+# Needs a throwaway server seeded by ../../../jnanadvara/tools/selftest/bitwarden.py, and login/ served on 127.0.0.1:8791.
+set passwords "bitwarden"
+set vault_require_https false
+set password_saving "ask"
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1500
+expect nopart button Lock
+# Your own server is a choice of its own, and what is typed moves the choice.
+click choice bw-preset Custom
+wait 800
+expect setting bitwarden_server ""
+click bw-server
+type http://localhost:8231
+expect setting bitwarden_server "http://localhost:8231"
+click bw-email
+type al@example.local
+expect setting bitwarden_email "al@example.local"
+mark form
+# A wrong password signs nobody in, and is gone from its box.
+click bw-password
+type wrong
+click button Sign in
+wait 5000
+expect part button Sign in
+expect part bw-say
+mark refused
+expect nopart button Lock
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 6000
+expect part button Lock
+expect nopart button Sign in
+expect setting vault_require_https false
+mark signed
+key Close
+wait 800
+
+go http://127.0.0.1:8791/login.html
+wait 1500
+# The list under the field needs a real click in the page: ../jnanadvara's bitwarden.test has it (the same forms.js).
+vault {"kind":"fill","user":"carol"}
+wait 1500
+js document.getElementById('u').value + '/' + document.getElementById('p').value => carol/pw-carol
+# A new sign-in is offered and kept there, and a changed password is an update.
+vault {"kind":"sent","user":"dave","pass":"pw-dave-1"}
+go http://127.0.0.1:8791/done.html
+wait 2500
+expect offer Save the password for dave on 127.0.0.1 to Bitwarden
+accept
+wait 3000
+go http://127.0.0.1:8791/login.html
+wait 1500
+vault {"kind":"sent","user":"dave","pass":"pw-dave-2"}
+go http://127.0.0.1:8791/done.html
+wait 2500
+expect offer Update the password for dave on 127.0.0.1 in Bitwarden
+accept
+wait 3000
+go http://127.0.0.1:8791/login.html
+wait 1500
+vault {"kind":"focus"}
+wait 1500
+vault {"kind":"fill","user":"dave"}
+wait 1500
+js document.getElementById('p').value => pw-dave-2
+
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1000
+click button Lock
+wait 1500
+expect part button Unlock
+expect nopart button Lock
+click bw-password
+type Correct-Horse-7
+press enter
+wait 5000
+expect part button Lock
+quit

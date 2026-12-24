@@ -437,6 +437,20 @@ servers only:
 Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
 - `browser` (default): Built-in encrypted self-vault (`vault.enc`, Argon2id + CipherString Type 2 AES-256-CBC + HMAC-SHA256 Encrypt-then-MAC) in `antarjala-core`, shared across Desktop, Android, iOS, and Jñānadvāra (via `libantarjala_core.so`). Supports device-key wrapping in OS keyring / Android Keystore / iOS Keychain, optional master password, auto-lock (`vault_lock_minutes`), clipboard auto-clear (`vault_clipboard_seconds`), HTTPS-only autofill (`vault_require_https`), password generator, health check, TOTP (RFC 6238), and Bitwarden JSON / CSV import & export.
 - `bitwarden`: Direct zero-plugin Bitwarden / Vaultwarden integration in `antarjala-core` (US `vault.bitwarden.com`, EU `vault.bitwarden.eu`, or any self-hosted Vaultwarden URL + optional custom CA PEM via `bitwarden_ca_pem`). Supports PBKDF2-SHA256 & Argon2id, HKDF-Expand-only stretch, 2FA/TOTP, RSA-OAEP org keys, encrypted offline cache (`bitwarden_cache.enc`), and full cipher create/update (`encryptedFor`)/delete for Undo. Zero extensions and zero external `rbw` CLI required.
+  **Passkeys** (`shared/passkeys.js`, `core/src/passkey.rs`; Linux and Android, where the web view has none of its own): with
+  `bitwarden` chosen, pages get `navigator.credentials` and `PublicKeyCredential`, and passkeys are made, kept and used
+  from the vault in Bitwarden's own form (`login.fido2Credentials`). Each time the browser's own card asks: Save or
+  Replace, Sign in, or one button per account; Not now, Close, Escape, the page giving up or being left all say no. A
+  locked vault, a site that requires verification, or a login marked "master password re-prompt" (unless it was given in
+  the last 5 minutes) puts the master password's box in the card. A new one replaces the same site and account's, else
+  goes into your login for that account, else a new login; never an organization's. Whose page it is comes from the
+  address the engine loaded, never from the page, and a request counts only once the top frame has said back a code
+  frames can't hear. ES256, no attestation, https (or localhost) only, not from a frame, no list under the field.
+  With `passkey_password` off (Settings › "Ask for the master password for passkeys", on by default) the yes on the card
+  is enough: also where a site requires verification, which is then told it was done, and while the vault is locked. Its
+  key is then kept in the system's keyring (Android: wrapped by the Keystore), opens the vault for that one passkey and
+  nothing else, and is removed when the setting goes back on, on signing out, or when another keeper is chosen. A login
+  marked "master password re-prompt" still asks.
 - `system` (mobile): Hands autofill off to the OS password manager service.
 - `app`: a password manager's app, through an adapter (setting `password_app`): `rbw` (Bitwarden, any
   server, Vaultwarden included, through [rbw](https://github.com/doy/rbw)), `pass` (browserpass's layout,
@@ -449,6 +463,10 @@ The sign-in script runs in the top frame only, in a script world of its own wher
 (Linux: `search-forms`), so the page can't post for it or call it; its handler is registered only in that
 world and the page's bridge is refused for it. It fills only on a real click (`isTrusted`), and draws
 the accounts in a closed shadow root.
+Whatever is said back to a page (accounts, a password, a passkey) runs only if `location.origin` is the site it is
+for: the engine can give the address of a page still on its way while the one before is there.
+The list stays inside the window and scrolls; each name shows once, the one the page asks for (typed, or
+written on the page) first. Generated passphrases are six words of the EFF's long list (CC BY 3.0 US), 77 bits.
 
 An adapter is a program run with arguments (never through a shell), the browser waiting at most 20 s
 (5 minutes for `unlock`):
@@ -497,7 +515,7 @@ User-owned encrypted storage must support Google Drive, OneDrive, iCloud Drive, 
 - [x] The page as a card, the top band's back / forward / reload, the drawn icon set
 
 - [x] Zero-server E2E encrypted Sync (Folder, Google Drive `appDataFolder`, OneDrive `approot`, iCloud+ Drive, Dropbox, WebDAV, SSH/SFTP, FTP/FTPS, SMB, and NFS; Argon2id + CipherString Type 2, tombstones, open-tab handoff, optional `vault.enc` sync, periodic auto-sync interval, secrets exclusively in `0o600` `sync.key`)
-- [x] Built-in MCP server (`antarjala --mcp` stdio bridge + live `mcp.sock` on Unix / authenticated `mcp.port` loopback TCP on Windows, 15 tools including background-first `browser_tab_open`/`navigate`, `browser_name_session`, `browser_snapshot`, `browser_read`, `browser_grep`, `browser_wait`, `browser_act` batch+diff, `browser_run`, `browser_download`, `browser_screenshot`, idle agent tab auto-cleanup, dedicated session tab group + Stop banner, secret firewall)
+- [x] Built-in MCP server (`antarjala --mcp` stdio bridge + live `mcp.sock` on Unix / authenticated `mcp.port` loopback TCP on Windows, 15 tools including background-first `browser_tab_open`/`navigate`, `browser_name_session`, `browser_snapshot`, `browser_read`, `browser_grep`, `browser_wait`, `browser_act` batch+diff, `browser_run`, `browser_download`, `browser_screenshot` (the page alone, also of a background tab), idle agent tab auto-cleanup, dedicated session tab group + Stop banner, secret firewall)
 - [x] Calm BYOK / local-first AI Assistant (`Ctrl+Shift+A` / `Cmd+Shift+A`, Ollama / Gemini / OpenAI / Anthropic / OpenRouter, `0o600` `ai.key`, `<untrusted_page_content>` framing, Summarize / Multi-turn Ask / Compare tabs / Tidy Tabs)
 - [x] Single-instance URL handoff IPC (Unix socket / Windows authenticated loopback TCP)
 - [x] Per-Space cookie containers (`space_containers`), optional always-visible sidebar URL bar (`show_address_bar`), and address-bar command palette (`>cmd` and exact aliases)
@@ -516,4 +534,4 @@ Page scripts reach the browser through `shared/bridge.js` (wry's IPC) in antarja
 WebKit's message handlers in jnanadvara; veil.js and forms.js use whichever is there.
 
 Not replicated: Sync with iCloud, Handoff, AppleScript, Apple's
-Passwords app and passkeys, Office Commun's signed self-update, and the grain over the glass.
+Passwords app, Office Commun's signed self-update, and the grain over the glass.

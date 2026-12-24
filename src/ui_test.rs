@@ -230,4 +230,50 @@ fn tabs_are_dragged_onto_rows_pins_and_group_headings(cx: &mut TestAppContext) {
         });
     })
     .unwrap();
+
+    // New tab URL loading dialog stays present in every split combination, panel toggle, and Esc.
+    cx.update_window(window, |_, w, cx| {
+        b.update(cx, |b, cx| {
+            use crate::browser::Mode;
+            use crate::keys::Cmd;
+            // Clear any loaded tab active state: [New tab] | [New tab]
+            let n1 = b.new_tab("", false, None);
+            let n2 = b.new_tab("", false, None);
+            b.merge(n2, n1, w, cx);
+            assert_eq!(b.shown().len(), 2);
+            assert!(b.blank_in_front(), "active blank tab in split is blank_in_front");
+            assert!(b.field_open && b.mode == Mode::Address, "splitting two blank tabs opens URL dialog");
+            b.close_field(cx);
+            assert!(b.field_open, "close_field leaves blank split pane URL dialog open");
+            b.split_focus(true, w, cx);
+            assert_eq!(b.active(), n1);
+            assert!(b.field_open && b.mode == Mode::Address, "switching to sibling blank tab keeps URL dialog open");
+
+            // Escape from Mode::Tabs on a blank tab returns to Mode::Address.
+            b.open_field(Mode::Tabs, w, cx);
+            assert_eq!(b.mode, Mode::Tabs);
+            b.run(Cmd::Escape, w, cx);
+            assert!(b.field_open && b.mode == Mode::Address, "Escape from tab switcher restores URL dialog on blank tab");
+
+            // Opening and closing a floating panel on a blank tab restores URL dialog.
+            b.open_panel("bookmarks", w, cx);
+            assert!(b.panel.is_some());
+            b.run(Cmd::Escape, w, cx);
+            assert!(b.panel.is_none());
+            assert!(b.field_open && b.mode == Mode::Address, "closing floating panel restores URL dialog on blank tab");
+
+            // Mixed split: [Loaded] | [New tab] | [New tab]
+            let loaded = b.cur().tabs.iter().find(|t| t.title == "A").unwrap().id;
+            b.merge(loaded, n1, w, cx);
+            assert_eq!(b.shown().len(), 3);
+            assert!(!b.field_open, "loaded tab in 3-pane split hides floating URL dialog");
+            b.select(n2, w, cx);
+            assert!(b.field_open && b.mode == Mode::Address, "selecting blank tab in 3-pane split opens URL dialog");
+            b.close_field(cx);
+            assert!(b.field_open, "close_field preserves URL dialog on blank tab in 3-pane split");
+            b.separate(cx);
+        });
+        w.render_frame(cx);
+    })
+    .unwrap();
 }

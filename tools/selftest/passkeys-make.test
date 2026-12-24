@@ -1,0 +1,58 @@
+# Passkeys kept in Bitwarden: made, replaced, refused, and used.
+set passwords "bitwarden"
+set vault_require_https false
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1000
+click choice bw-preset Custom
+wait 500
+click bw-server
+type http://localhost:8231
+click bw-email
+type pk8792@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 8000
+expect part button Lock
+key Close
+wait 800
+go http://localhost:8792/
+wait 1500
+# An account it has no login for gets one.
+js void go('create', {user: 'zoe'}) => undefined
+wait 1500
+click button Save
+wait 3000
+js r => made uv=1
+js vault('zoe/0/passkeys/len') => 1
+js void go('create', {user: 'cat'}) => undefined
+wait 1500
+click button Save
+wait 3000
+js vault('cat/0/passkeys/0/credentialId').then(function(v){ return (window.was = v).length }) => 36
+# Asked again: the site can say it has one; otherwise the old is replaced, not doubled.
+js void go('create', {user: 'cat', exclude: true}) => undefined
+wait 1500
+expect passkey Bitwarden already has a passkey for this account on localhost.
+click button Close
+wait 700
+js r => InvalidStateError
+js void go('create', {user: 'cat'}) => undefined
+wait 1500
+expect passkey Replace the passkey for cat on localhost in Bitwarden?
+click button Replace
+wait 3000
+js r => made
+js vault('cat/0/passkeys/len') => 1
+js vault('cat/0/passkeys/0/credentialId').then(function(v){ return v.length + ' ' + (v === was) }) => 36 false
+# What was made signs in.
+js void go('get') => undefined
+wait 1500
+click button zoe
+wait 1500
+js r => in as zoe uv=1 count=0
+quit

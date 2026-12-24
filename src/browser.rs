@@ -29,6 +29,9 @@ pub struct Tab {
     pub group: u64,
     /// Before Translate Page: the address Show Original goes back to.
     pub original: Option<String>,
+    /// The address its page was loaded from, as the engine said when it did. `url` may be ahead of it (a
+    /// page still on its way) and follows what the page says of itself; whose page it is, is told by this.
+    pub loaded: String,
     /// The page's own ground, as it reported it: what shows at the card's corners.
     pub bg: Option<Rgba>,
     /// How far down its page you are, nought to one (the live row fills with it).
@@ -56,6 +59,7 @@ impl Tab {
             used: store::now(),
             group: 0,
             original: None,
+            loaded: String::new(),
             bg: None,
             read: 0.,
             loads: 0,
@@ -363,6 +367,10 @@ pub struct Browser {
     pub offer: Option<Offer>,
     /// Who kept passwords when the offer was made; a switch drops it, so Save never goes to the old one.
     pub offer_keeper: (String, String),
+    /// A page waiting for a passkey, and the card that asks about it.
+    pub passkey: Option<crate::vault::PasskeyAsk>,
+    /// The tab whose page may ask next, and the code only its top frame was told.
+    pub passkey_code: (u64, String, String),
     pub stamp: u64,
 
     pub web: Web,
@@ -376,6 +384,11 @@ pub struct Browser {
     pub vault_items: std::collections::HashMap<u64, Vec<crate::vault::Item>>,
     /// Bitwarden 2FA providers requested during direct sign-in.
     pub bw_two_factor: Vec<antarjala_core::bitwarden::TwoFactorProvider>,
+    /// The master password while the server waits for a two-factor code; forgotten once signed in or refused.
+    pub bw_held: String,
+    pub bw_busy: bool,
+    /// How signing in or unlocking stands, said under its boxes.
+    pub bw_say: String,
     /// IDs of vault entries whose passwords are temporarily revealed in the Passwords panel.
     pub vault_reveal: std::collections::HashSet<String>,
     /// Have I Been Pwned (k-anonymity) vault breach audit state.
@@ -566,6 +579,8 @@ impl Browser {
             find_open: false,
             find_count: String::new(),
             offer: None,
+            passkey: None,
+            passkey_code: Default::default(),
             offer_keeper: Default::default(),
             stamp: 0,
             web: Web::new(),
@@ -577,6 +592,9 @@ impl Browser {
             vault_pending: None,
             vault_items: Default::default(),
             bw_two_factor: vec![],
+            bw_held: String::new(),
+            bw_busy: false,
+            bw_say: String::new(),
             vault_reveal: Default::default(),
             vault_hibp_busy: false,
             vault_hibp_checked: false,
@@ -882,6 +900,9 @@ impl Browser {
     pub fn select(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_editing(cx);
         let Some(space) = self.spaces.iter().position(|s| s.tabs.iter().any(|t| t.id == id)) else { return };
+        let prev = self.active();
+        let was_blank = self.tab(prev).map_or(false, |t| t.url.is_empty());
+        let changed = prev != id;
         if self.peek.as_ref().map_or(false, |p| p.from != id) {
             self.close_peek(cx);
         }
@@ -910,9 +931,9 @@ impl Browser {
         if !self.field_open {
             self.focus_page(cx);
         }
-        if self.blank_in_front() && !self.field_open {
+        if self.blank_in_front() && (!self.field_open || changed || self.mode != Mode::Address) {
             self.open_field(Mode::Address, window, cx);
-        } else if !self.blank_in_front() && self.field_open && self.mode == Mode::Address && self.typed.is_empty() {
+        } else if !self.blank_in_front() && self.field_open && self.mode == Mode::Address && (self.typed.is_empty() || was_blank) {
             // The field a blank tab was showing doesn't follow to a tab with a page.
             self.field_open = false;
             self.overlay();
@@ -1247,12 +1268,22 @@ impl Browser {
         cx.notify();
     }
 
-    /// The tab in front has no page yet (not Settings, which is a page of its own).
+    /// The active tab has no page yet — whether alone or inside a split view.
     pub fn blank_in_front(&self) -> bool {
-        self.cur().split().is_none() && self.tab(self.active()).map_or(false, |t| t.url.is_empty())
+        self.tab(self.active()).map_or(false, |t| t.url.is_empty())
     }
 
     /// Whether something of the browser's is open over the page, so Esc in the page is the browser's.
+    /// A passkey card shows only over the page that asked.
+    pub fn passkey_card_open(&self) -> bool {
+        self.passkey.as_ref().is_some_and(|a| !a.text.is_empty() && self.in_front(a.tab))
+    }
+
+    /// Whether a tab's page can be seen: chosen, beside the chosen one, or in the peek.
+    pub fn in_front(&self, id: u64) -> bool {
+        self.peek.as_ref().map_or_else(|| self.shown().contains(&id), |p| p.tab.id == id)
+    }
+
     pub fn overlay(&mut self) {
         let open = self.field_open
             || self.panel.is_some()
@@ -1260,7 +1291,8 @@ impl Browser {
             || self.peek.is_some()
             || self.renaming.is_some()
             || self.editing.is_some()
-            || self.exts.popup.is_some();
+            || self.exts.popup.is_some()
+            || self.passkey_card_open();
         self.web.overlay.set(open);
     }
 
@@ -1423,6 +1455,8 @@ impl Browser {
                 self.field_open = false;
                 self.refocus = false;
                 self.ai_input.update(cx, |s, cx| s.focus(window, cx));
+            } else if self.blank_in_front() {
+                self.open_field(Mode::Address, window, cx);
             }
             cx.notify();
             return;
@@ -1432,6 +1466,9 @@ impl Browser {
         }
         if self.panel.as_deref() == Some(which) {
             self.close_panel(cx);
+            if self.blank_in_front() {
+                self.open_field(Mode::Address, window, cx);
+            }
             return;
         }
         self.field_open = false;
@@ -1533,9 +1570,16 @@ impl Browser {
                     if masked { s.masked(true) } else { s }
                 });
                 let k = key.to_string();
-                let sub = cx.subscribe_in(&input, window, move |b, s, ev: &InputEvent, _, cx| {
+                let sub = cx.subscribe_in(&input, window, move |b, s, ev: &InputEvent, w, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) && matches!(k.as_str(), "bw_password" | "bw_2fa") {
+                        crate::vault::bw_submit(b, w, cx);
+                    }
                     if matches!(ev, InputEvent::Change) {
                         let v = s.read(cx).value().to_string();
+                        // Another server or account starts over: the password and the code were for the last one.
+                        if matches!(k.as_str(), "bw_server" | "bw_email") && !b.bw_busy {
+                            crate::vault::bw_reset(b);
+                        }
                         match k.as_str() {
                             "custom_engine" => b.settings.custom_engine = v,
                             "wall_value" => b.settings.wall_value = v,
@@ -2320,7 +2364,13 @@ impl Browser {
             return;
         }
         let last = crate::mcp::last_agent_activity();
-        if last == 0 || store::now().saturating_sub(last) < 1800 {
+        let quiet = store::now().saturating_sub(last);
+        // An agent that closed its tabs and said nothing for a minute is done: its bar goes.
+        if quiet >= 60 && self.agent_active.is_some() && !self.tabs_all().any(|t| t.agent_owned && !t.private) {
+            self.agent_active = None;
+            cx.notify();
+        }
+        if last == 0 || quiet < 1800 {
             return;
         }
         let stale: Vec<u64> = self
@@ -2562,6 +2612,9 @@ impl Browser {
         if keeper != self.offer_keeper {
             self.offer = None;
             self.offer_keeper = keeper;
+            crate::vault::passkey_decline(self, cx);
+            crate::vault::passkey_keep_key(self);
+            crate::web::passkeys_all(self);
         }
         if crate::lang::speak(&self.settings.language) {
             for (input, hint) in [
@@ -2714,9 +2767,16 @@ impl Browser {
         match cmd {
             Escape => {
                 if self.field_open {
-                    self.close_field(cx)
+                    if self.blank_in_front() && self.mode == Mode::Tabs {
+                        self.open_field(Mode::Address, window, cx);
+                    } else {
+                        self.close_field(cx)
+                    }
                 } else if self.panel.is_some() {
-                    self.close_panel(cx)
+                    self.close_panel(cx);
+                    if self.blank_in_front() {
+                        self.open_field(Mode::Address, window, cx);
+                    }
                 } else if self.find_open {
                     self.close_find(cx)
                 } else if self.editing.is_some() {
@@ -2726,6 +2786,8 @@ impl Browser {
                     self.finish_rename(cx)
                 } else if self.exts.popup.is_some() {
                     crate::ext::close_popup(self, cx)
+                } else if self.passkey_card_open() {
+                    crate::vault::passkey_decline(self, cx);
                 } else if self.peek.is_some() {
                     self.close_peek(cx)
                 } else if self.offer.is_some() {

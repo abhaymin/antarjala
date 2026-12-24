@@ -95,6 +95,7 @@ class MainActivity : Activity() {
     val layers = ArrayList<View>()            // over the screen: the menu, a list, a question
     val downloads by lazy { Downloads(this) }
     val vault by lazy { Vault(this) }
+    val passkeys by lazy { Passkeys(this) }
     var small = false                         // the bar is a strip, while one reads
         private set
     private var seen = 0
@@ -224,6 +225,7 @@ class MainActivity : Activity() {
             if (tab === front && p.has("y")) moved(p.optInt("y"), p.optInt("max"))
         }
         content.addMessageHandler("searchForms") { vault.onFormMessage(tab, it) }
+        content.addMessageHandler("searchPasskey") { passkeys.hear(tab, it) }
         content.addScript(scripts.getString("bridge"), true, false)
         content.addScript(scripts.getString("page"), true, true)
         content.addScript(scripts.optString("ease", ease), true, false)
@@ -231,6 +233,7 @@ class MainActivity : Activity() {
         if (pwKeeper == "browser" || pwKeeper == "bitwarden") {
             content.addScript(scripts.optString("forms", ""), true, true)
         }
+        if (pwKeeper == "bitwarden") content.addScript(scripts.getString("passkeys"), true, true)
         if (settled) content.setFilter(filter)
         tab.view = view
         tab.content = content
@@ -238,7 +241,7 @@ class MainActivity : Activity() {
         eased(tab)
         view.webViewClient = object : WebViewClient() {
             var before = ""   // where it was, for a link that turns out to be a file
-            override fun onPageStarted(view: WebView, to: String) { before = tab.url; tab.reading = false; tab.dusky = false
+            override fun onPageStarted(view: WebView, to: String) { before = tab.url; tab.leaving = true; tab.reading = false; tab.dusky = false
                 if (tab === front && finder.visibility == View.VISIBLE) endFind()   // what was found was on the page before
                 at(tab, to)
             }
@@ -246,7 +249,11 @@ class MainActivity : Activity() {
                 if (before.isNotEmpty()) at(tab, before)
                 downloads.start(download, tab.secret)
             }
-            override fun doUpdateVisitedHistory(view: WebView, to: String, isReload: Boolean) = at(tab, to)
+            override fun doUpdateVisitedHistory(view: WebView, to: String, isReload: Boolean) {
+                if (tab.leaving) { tab.leaving = false; if (passkeys.of(tab)) passkeys.decline() }   // another page, not a step within the one
+                tab.loaded = to
+                at(tab, to)
+            }
             override fun onPageFinished(view: WebView, to: String) { tab.shown = true; visited(tab); dusk(tab); eased(tab); vault.movedOn(tab); if (tab === front) render() }
 
             // A page that stops is opened again by itself, twice; the third time in a row it is said.
@@ -292,7 +299,12 @@ class MainActivity : Activity() {
         return view
     }
 
+    /** Whether the person has this tab's page before them, with nothing over it. */
+    fun reads(tab: Tab) = tab === front && tab in tabs && layers.isEmpty() && grid.visibility != View.VISIBLE
+
     private fun drop(tab: Tab) {
+        passkeys.gone(tab)
+        tab.loaded = ""
         tab.view?.let { it.stopLoading(); middle.removeView(it); it.destroy() }
         tab.view = null
         tab.content = null
@@ -310,9 +322,18 @@ class MainActivity : Activity() {
         if (way == null || !view.restoreState(way)) view.loadUrl(tab.url)
     }
 
+    /** The scripts a page has are given to it once: the pages are opened again, where they were. */
+    private fun anew() {
+        for (tab in tabs) if (tab.view != null) {
+            if (tab.shown && !tab.died && tab.lost == null) tab.way = tab.view?.saveState()
+            drop(tab)
+        }
+        if (front.lost == null) start(front)
+    }
+
     /** Puts a tab in front. */
     fun bring(tab: Tab) {
-        if (::front.isInitialized && tab !== front) { stopEditing(); pose(front) }
+        if (::front.isInitialized && tab !== front) { stopEditing(); passkeys.decline(); pose(front) }
         front = tab
         touch(tab)
         if (tab.view == null && tab.url.isNotEmpty() && tab.lost == null) { tab.died = false; start(tab) }
@@ -683,7 +704,7 @@ class MainActivity : Activity() {
             grid.setPadding(edge.left, edge.top, edge.right, edge.bottom)
             top = edge.top
             navigation = edge.bottom
-            for (layer in layers) (layer as? Sheet)?.inset()
+            for (layer in layers) if (layer is Sheet) layer.inset() else if (layer !is Menu) layer.setPadding(0, edge.top, 0, maxOf(edge.bottom, keyboard(insets)))   // a question stays above the keyboard
             if (!moving) lift(insets)
             WindowInsets.CONSUMED
         }
@@ -834,6 +855,7 @@ class MainActivity : Activity() {
         stopEditing()
         screen.addView(layer, MATCH_PARENT, MATCH_PARENT)
         layers += layer
+        screen.requestApplyInsets()
         layer.requestFocus()
         backward()
     }
@@ -951,6 +973,8 @@ class MainActivity : Activity() {
             "dusk", "wall", "wall_value", "wall_strength", "wall_behind", "private_look" -> { grid.dress(); tabs.forEach(::dusk) }
             "page_card", "bar" -> { shrink(false); place() }
             "shield" -> shield()
+            "passkey_password" -> vault.keepPasskeyKey()
+            "passwords" -> { vault.keepPasskeyKey(); anew() }
         }
         render()
     }

@@ -213,24 +213,35 @@ class Ask(
     note: String? = null, fields: List<Pair<String, String>> = emptyList(), then: (List<String>) -> Unit,
 ) : FrameLayout(app), Layer {
     /** What is typed in it, one for each field, for the test. */
-    val boxes = fields.map { (hint, text) ->
-        EditText(app).apply {
+    val boxes = fields.map { (hint, text) -> field(app, hint, text, secret(hint)) }
+
+    companion object {
+        /** What is typed here is not shown: by its English name, or that name in the language in use. */
+        private fun secret(hint: String) = listOf("password", "passphrase", "api key", "token", "secret").any { hint.contains(it, ignoreCase = true) } ||
+            listOf("Master password", "New master password", "Password", "API key").any { hint == Core.word(it) }
+
+        fun field(app: MainActivity, hint: String, text: String, secret: Boolean) = EditText(app).apply {
             this.hint = hint
             setText(text)
             setSingleLine()
             textSize = 16f
             setTextColor(Look.ink)
             setHintTextColor(Look.quiet)
-            val isSecret = hint.contains("password", ignoreCase = true) || hint.contains("passphrase", ignoreCase = true)
-            inputType = if (isSecret) {
-                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            } else {
-                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-            }
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                if (secret) android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_TEXT_VARIATION_URI
+            if (secret) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO   // not for another password manager to offer to keep
             textDirection = View.TEXT_DIRECTION_LTR
             background = Look.round(app, Look.wash, 12)
             setPadding(app.dp(12), 0, app.dp(12), 0)
             minHeight = app.dp(48)
+        }
+
+        fun answer(app: MainActivity, word: String, colour: Int, act: () -> Unit) = Look.text(app, word, 17f, colour, 600).apply {
+            gravity = Gravity.CENTER
+            minHeight = app.dp(48)
+            setPadding(app.dp(16), 0, app.dp(16), 0)
+            background = Look.pressable(app, 0, 16)
+            setOnClickListener { act() }
         }
     }
 
@@ -238,13 +249,6 @@ class Ask(
         setBackgroundColor(0x66000000)
         isClickable = true
         setOnClickListener { leave() }
-        fun answer(word: String, colour: Int, act: () -> Unit) = Look.text(app, word, 17f, colour, 600).apply {
-            gravity = Gravity.CENTER
-            minHeight = app.dp(48)
-            setPadding(app.dp(16), 0, app.dp(16), 0)
-            background = Look.pressable(app, 0, 16)
-            setOnClickListener { leave(); act() }
-        }
         val box = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             background = Look.round(app, Look.ground, 24)
@@ -255,8 +259,8 @@ class Ask(
             for (box in boxes) addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(12); marginEnd = app.dp(8) })
             addView(LinearLayout(app).apply {
                 gravity = Gravity.END
-                addView(answer(Core.word("Cancel"), Look.ink) {})
-                addView(answer(yes, if (destructive) Look.alarm else Look.ink) { then(boxes.map { it.text.toString().trim() }) })
+                addView(answer(app, Core.word("Cancel"), Look.ink) { leave() })
+                addView(answer(app, yes, if (destructive) Look.alarm else Look.ink) { leave(); then(boxes.map { box -> box.text.toString().let { if (box.hint in listOf("Master password", "New master password").map(Core::word)) it else it.trim() } }) })
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(16) })
         }
         addView(box, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER).apply { marginStart = app.dp(32); marginEnd = app.dp(32) })

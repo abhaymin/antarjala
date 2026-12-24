@@ -13,6 +13,7 @@ final class Vault {
     private let keychainService = "antarjala.vault"
     private var pending: (tab: Tab, url: String, user: String, pass: String)?
     private var clearWork: DispatchWorkItem?
+    var breaches: [String: Int] = [:]
     static let world = WKContentWorld.world(name: "searchForms")
 
     init(_ app: Screen) { self.app = app }

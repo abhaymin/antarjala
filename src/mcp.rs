@@ -5,6 +5,7 @@
 // user's foreground tab and focus stay 100% uninterrupted. Private tabs, Settings, extensions,
 // password fields, and payment fields are strictly firewalled at the engine boundary.
 
+use crate::lang::{fill, tr};
 use crate::store;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -33,6 +34,8 @@ pub struct AgentBanner {
 #[derive(Clone, Debug)]
 struct AgentSession {
     client: String,
+    /// Who the last call came from, by its own program's name; `client` can be a name it asked for.
+    from: String,
     session_name: String,
     summary: String,
     group_id: Option<u64>,
@@ -42,6 +45,7 @@ impl Default for AgentSession {
     fn default() -> Self {
         Self {
             client: "MCP Agent".into(),
+            from: String::new(),
             session_name: String::new(),
             summary: String::new(),
             group_id: None,
@@ -69,6 +73,16 @@ static SESSION: OnceLock<Mutex<AgentSession>> = OnceLock::new();
 
 fn session_cell() -> &'static Mutex<AgentSession> {
     SESSION.get_or_init(|| Mutex::new(AgentSession::default()))
+}
+
+/// Every call says which program it is from: a name that program gave its session stays until another calls.
+fn called_by(from: String) {
+    update_session(|s| {
+        if s.from != from {
+            s.client = from.clone();
+            s.from = from;
+        }
+    });
 }
 
 fn current_session() -> AgentSession {
@@ -286,7 +300,7 @@ pub fn tools_list() -> Value {
             },
             {
                 "name": "browser_screenshot",
-                "description": "Capture a PNG screenshot of the browser window (refuses private/protected tabs) and return its saved file path.",
+                "description": "Capture a PNG of what a tab's page shows, without the browser around it (works in background tabs; refuses private/protected tabs), and return its saved file path.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "tab_id": { "type": "integer" } }
@@ -340,6 +354,13 @@ fn ensure_agent_group(b: &mut crate::browser::Browser, tid: u64, sess: &AgentSes
             made
         }
     }
+}
+
+/// What an agent did, by the site's name: a whole address would run off the bar.
+fn on_site(did: &str, url: &str) -> String {
+    let full = if url.contains("://") { url.to_string() } else { format!("https://{url}") };
+    let host = crate::address::host(&full);
+    fill(did, &[("site", if host.is_empty() { url } else { host.trim_start_matches("www.") })])
 }
 
 fn set_banner(b: &mut crate::browser::Browser, action: impl Into<String>) {
@@ -498,7 +519,7 @@ fn run_single_tool(name: &str, args: &Value) -> Result<Value, String> {
 
     if name == "browser_screenshot" {
         let want_tid = args["tab_id"].as_u64();
-        let (tx, rx) = mpsc::channel::<Result<(String, String), String>>();
+        let (tx, rx) = mpsc::channel::<Result<_, String>>();
         crate::ipc::post_ui(move |b, _, cx| {
             if !b.settings.mcp_enabled {
                 let _ = tx.send(Err("MCP server is turned off in Settings › AI & Agent.".into()));
@@ -513,40 +534,17 @@ fn run_single_tool(name: &str, args: &Value) -> Result<Value, String> {
                 let _ = tx.send(Err("Refused: protected or private tab.".into()));
                 return;
             }
-            let info = (t.url.clone(), t.title.clone());
+            let (url, title) = (t.url.clone(), t.title.clone());
             set_banner(b, "Captured screenshot");
             cx.notify();
-            let _ = tx.send(Ok(info));
+            crate::native::picture(b, tid, move |drawn| drop(tx.send(drawn.map(|d| (d, url, title)))));
         });
-        let (url, title) = rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "Timed out waiting for browser response".to_string())??;
-        #[cfg(target_os = "linux")]
-        {
-            let dir = store::home().join("agent-shots");
-            std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create agent-shots dir: {e}"))?;
-            let path = dir.join(format!("shot-{}.png", store::now()));
-            let pid = std::process::id().to_string();
-            let wid_out = std::process::Command::new("xdotool")
-                .args(["search", "--onlyvisible", "--pid", &pid])
-                .output()
-                .map_err(|e| format!("xdotool unavailable for screenshot: {e}"))?;
-            let wid = String::from_utf8_lossy(&wid_out.stdout).lines().next().unwrap_or("").trim().to_string();
-            if wid.is_empty() {
-                return Err("Could not locate visible browser window for X11 screenshot.".into());
-            }
-            let ok = std::process::Command::new("import")
-                .args(["-window", &wid, &path.to_string_lossy()])
-                .status()
-                .map_err(|e| format!("ImageMagick `import` unavailable: {e}"))?;
-            if !ok.success() {
-                return Err("Screenshot command failed.".into());
-            }
-            return Ok(json!({ "path": path.to_string_lossy(), "url": url, "title": title }));
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (url, title);
-            return Err("browser_screenshot is currently supported on Linux X11 sessions.".into());
-        }
+        let ((w, h, rgba), url, title) = rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "Timed out waiting for the page's picture".to_string())??;
+        let dir = store::home().join("agent-shots");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create agent-shots dir: {e}"))?;
+        let path = dir.join(format!("shot-{}.png", store::now()));
+        image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| format!("Cannot save the screenshot: {e}"))?;
+        return Ok(json!({ "path": path.to_string_lossy(), "url": url, "title": title, "width": w, "height": h }));
     }
 
     if name == "browser_run" {
@@ -711,7 +709,7 @@ fn run_single_tool(name: &str, args: &Value) -> Result<Value, String> {
                 } else {
                     b.load(tid, &url, w, cx);
                 }
-                set_banner(b, if background { format!("Bg open {url}") } else { format!("Opened {url}") });
+                set_banner(b, on_site("Opened {site}", &url));
                 cx.notify();
                 let _ = tx.send(Ok(json!({
                     "tab_id": tid,
@@ -763,7 +761,7 @@ fn run_single_tool(name: &str, args: &Value) -> Result<Value, String> {
                     return;
                 }
                 b.close(tid, w, cx);
-                set_banner(b, format!("Closed tab {tid}"));
+                set_banner(b, tr("Closed a tab"));
                 cx.notify();
                 let _ = tx.send(Ok(json!({ "ok": true })));
             }
@@ -842,7 +840,13 @@ fn run_single_tool(name: &str, args: &Value) -> Result<Value, String> {
                 let expr = format!(
                     "window.__searchAgentAct ? window.__searchAgentAct({op_j},{ref_j},{val_j},{extra_j}) : JSON.stringify({{ok:false,error:'agent helper unavailable'}})"
                 );
-                set_banner(b, format!("Action: {op} {rref}"));
+                let did = match op {
+                    "click" | "select" => "Clicked on {site}",
+                    "scroll" => "Scrolled {site}",
+                    _ => "Typed on {site}",
+                };
+                let at = b.tab(tid).map(|t| t.url.clone()).unwrap_or_default();
+                set_banner(b, on_site(did, &at));
                 cx.notify();
                 let tx2 = tx.clone();
                 crate::web::eval_json(b, tid, &expr, cx, move |res| {
@@ -902,8 +906,7 @@ pub fn handle_rpc(req: &Value, live: bool) -> Option<Value> {
             let name = req["params"]["name"].as_str().unwrap_or("");
             let args = &req["params"]["arguments"];
             if let Some(cname) = req["params"]["_client"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                let cname = cname.chars().take(32).collect::<String>();
-                update_session(|s| s.client = cname);
+                called_by(cname.chars().take(32).collect());
             }
             if !live {
                 return Some(mcp_ok(id_v, tool_text("Antarjāla desktop window is not running.".into(), true)));
@@ -1150,6 +1153,12 @@ mod tests {
             s.session_name = "Research".into();
         });
         assert_eq!(sess.group_label(), "antigravity/Research");
+        called_by("some-host".into());
+        update_session(|s| s.client = "claude".into());
+        called_by("some-host".into());
+        assert_eq!(current_session().group_label(), "claude/Research", "the name it asked for stays");
+        called_by("cursor".into());
+        assert_eq!(current_session().group_label(), "cursor/Research");
 
         assert!(is_url_allowed("https://example.com"));
         assert!(!is_url_allowed("file:///etc/passwd"));

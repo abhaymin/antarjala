@@ -178,6 +178,14 @@ mod imp {
         ucm.add_script(&UserScript::for_world(js, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::End, FORMS_WORLD, &[], &[]));
     }
 
+    pub const NATIVE_PASSKEYS: bool = false;
+
+    /// WebKitGTK has no passkeys: the page gets ours, before its own scripts.
+    pub fn passkeys(wv: &wry::WebView, js: &str) {
+        let Some(ucm) = wv.webview().user_content_manager() else { return };
+        ucm.add_script(&UserScript::new(js, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, &[], &[]));
+    }
+
     pub fn run_in_forms(b: &Browser, id: u64, js: &str) {
         if let Some(p) = page(b, id) {
             p.evaluate_javascript(js, Some(FORMS_WORLD), None, None::<&gio::Cancellable>, |_| {});
@@ -381,6 +389,36 @@ mod imp {
 
     pub fn playing(h: &gpui_webview::WebViewHandle) -> bool {
         h.raw().webview().is_playing_audio()
+    }
+
+    /// A picture of what a tab's page shows, and of nothing else, drawn by the engine: (width, height, RGBA).
+    pub fn picture(b: &Browser, id: u64, done: impl FnOnce(Result<(u32, u32, Vec<u8>), String>) + 'static) {
+        use gtk::cairo::{Context, Format, ImageSurface};
+        let Some(p) = page(b, id) else { return done(Err("no page is loaded in this tab".into())) };
+        let none: Option<&gio::Cancellable> = None;
+        p.snapshot(webkit2gtk::SnapshotRegion::Visible, webkit2gtk::SnapshotOptions::NONE, none, move |got| {
+            let drawn = got.map_err(|e| e.to_string()).and_then(|from| {
+                let from = ImageSurface::try_from(from).map_err(|_| "The page gave no picture.".to_string())?;
+                let (w, h) = (from.width(), from.height());
+                // Onto white: a page that sets no ground of its own is clear.
+                let mut to = ImageSurface::create(Format::Rgb24, w, h).map_err(|e| e.to_string())?;
+                (|| {
+                    let c = Context::new(&to)?;
+                    c.set_source_rgb(1., 1., 1.);
+                    c.paint()?;
+                    let (sx, sy) = from.device_scale();
+                    c.scale(sx, sy);
+                    c.set_source_surface(&from, 0., 0.)?;
+                    c.paint()
+                })()
+                .map_err(|e: gtk::cairo::Error| e.to_string())?;
+                let row = to.stride() as usize;
+                let data = to.data().map_err(|e| e.to_string())?;
+                let rgba = data.chunks(row).flat_map(|r| r[..w as usize * 4].chunks(4)).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+                Ok((w as u32, h as u32, rgba))
+            });
+            done(drawn)
+        });
     }
 
     pub fn reload_origin(b: &Browser, id: u64) -> bool {
@@ -621,6 +659,9 @@ mod imp {
     pub const NATIVE_CONTENT_SCRIPTS: bool = false;
     pub const NATIVE_FORMS: bool = false;
     pub fn forms(_: &Browser, _: u64, _: &wry::WebView, _: &str) {}
+    // The system's web view has passkeys of its own.
+    pub const NATIVE_PASSKEYS: bool = true;
+    pub fn passkeys(_: &wry::WebView, _: &str) {}
     pub fn ext_page(_: &wry::WebView, _: &[String]) {}
     pub fn run_in_forms(_: &Browser, _: u64, _: &str) {}
     pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
@@ -629,6 +670,9 @@ mod imp {
     pub fn stored_icons(_: &mut Browser) {}
     pub fn playing(_: &gpui_webview::WebViewHandle) -> bool {
         false
+    }
+    pub fn picture(_: &Browser, _: u64, done: impl FnOnce(Result<(u32, u32, Vec<u8>), String>) + 'static) {
+        done(Err("browser_screenshot works on Linux only, for now.".into()))
     }
     pub fn reload_origin(_: &Browser, _: u64) -> bool {
         false
@@ -710,6 +754,9 @@ mod imp {
     pub const NATIVE_CONTENT_SCRIPTS: bool = false;
     pub const NATIVE_FORMS: bool = false;
     pub fn forms(_: &Browser, _: u64, _: &wry::WebView, _: &str) {}
+    // The system's web view has passkeys of its own.
+    pub const NATIVE_PASSKEYS: bool = true;
+    pub fn passkeys(_: &wry::WebView, _: &str) {}
     pub fn ext_page(_: &wry::WebView, _: &[String]) {}
     pub fn run_in_forms(_: &Browser, _: u64, _: &str) {}
     pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
@@ -755,6 +802,9 @@ mod imp {
     pub fn stored_icons(_: &mut Browser) {}
     pub fn playing(_: &gpui_webview::WebViewHandle) -> bool {
         false
+    }
+    pub fn picture(_: &Browser, _: u64, done: impl FnOnce(Result<(u32, u32, Vec<u8>), String>) + 'static) {
+        done(Err("browser_screenshot works on Linux only, for now.".into()))
     }
     pub fn reload_origin(_: &Browser, _: u64) -> bool {
         false

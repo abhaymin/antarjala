@@ -1,7 +1,7 @@
 // The phones' one way in: a JSON request, a JSON answer. Kotlin and Swift draw the screens; what
 // an address means, and every word on screen, is decided here as on the desktop.
 
-use crate::{address, ai, bitwarden, crypto, hibp, lang, store, sync, vault};
+use crate::{address, ai, bitwarden, crypto, hibp, lang, passkey, store, sync, vault};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 
@@ -14,6 +14,11 @@ pub fn call(request: &str) -> String {
 fn answer(request: &str) -> Result<Value, String> {
     let r: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
     let arg = |name: &str| r[name].as_str().ok_or_else(|| format!("no {name}"));
+    // Where `passkey_password` is off: `free`, and the vault's key as "bw_key" gave it, if one is kept.
+    let trust = || {
+        let free = r["free"] == true;
+        passkey::Trust { free, key: r["key"].as_str().filter(|_| free).and_then(|k| B64.decode(k).ok()).map(crypto::Secret::new) }
+    };
     Ok(match arg("op")? {
         "open" => {
             store::set_home(arg("dir")?.into());
@@ -68,7 +73,15 @@ fn answer(request: &str) -> Result<Value, String> {
                 "side_compact" => s.side_compact = yes()?,
                 "space_containers" => s.space_containers = yes()?,
                 "show_address_bar" => s.show_address_bar = yes()?,
-                "sync_mode" => s.sync_mode = one_of(&["off", "folder", "webdav"])?,
+                "sync_mode" => s.sync_mode = one_of(&["off", "folder", "gdrive", "onedrive", "icloud", "dropbox", "webdav", "sftp", "ftp", "smb", "nfs"])?,
+                "sync_interval_minutes" => {
+                    let v = r["value"].as_u64().ok_or("not a number")? as u32;
+                    if ![0, 5, 15, 30, 60].contains(&v) {
+                        return Err(format!("sync_interval_minutes can't be {v}"));
+                    }
+                    s.sync_interval_minutes = v;
+                }
+                "sync_ftp_tls" => s.sync_ftp_tls = yes()?,
                 "sync_folder" => s.sync_folder = arg("value")?.trim().to_string(),
                 "sync_webdav_url" => {
                     let url = arg("value")?.trim().trim_end_matches('/').to_string();
@@ -108,6 +121,7 @@ fn answer(request: &str) -> Result<Value, String> {
                     }
                     s.vault_clipboard_seconds = v;
                 }
+                "passkey_password" => s.passkey_password = yes()?,
                 "vault_require_https" => s.vault_require_https = yes()?,
                 "bitwarden_server" => {
                     let url = arg("value")?.trim().trim_end_matches('/').to_string();
@@ -330,6 +344,8 @@ fn answer(request: &str) -> Result<Value, String> {
             "page": include_str!("../../shared/page.js"),
             "ease": include_str!("../../shared/ease.js"),
             "forms": include_str!("../../shared/forms.js"),
+            // Top frame only, and only where Bitwarden keeps the passwords; it posts to "searchPasskey".
+            "passkeys": include_str!("../../shared/passkeys.js"),
             "shield": shield(&settings()),
         }),
         // ---- Unified Self Password Manager & Direct Bitwarden / Vaultwarden RPCs ----
@@ -414,8 +430,9 @@ fn answer(request: &str) -> Result<Value, String> {
                 Ok(items) => json!({
                     "locked": false,
                     "items": items.iter().map(|i| json!({
-                        "id": i.id, "name": i.name, "host": i.host, "user": i.user,
-                        "has_totp": i.has_totp, "favorite": i.favorite, "source": i.source
+                        "id": i.id, "name": i.name, "host": i.host, "url": i.url, "user": i.user,
+                        "has_totp": i.has_totp, "favorite": i.favorite, "source": i.source,
+                        "is_weak": i.is_weak, "is_reused": i.is_reused
                     })).collect::<Vec<_>>()
                 }),
                 Err(e) if e == "locked" => json!({ "locked": true, "items": [] }),
@@ -434,8 +451,9 @@ fn answer(request: &str) -> Result<Value, String> {
                 Ok(items) => json!({
                     "locked": false,
                     "items": items.iter().map(|i| json!({
-                        "id": i.id, "name": i.name, "host": i.host, "user": i.user,
-                        "has_totp": i.has_totp, "favorite": i.favorite, "source": i.source
+                        "id": i.id, "name": i.name, "host": i.host, "url": i.url, "user": i.user,
+                        "has_totp": i.has_totp, "favorite": i.favorite, "source": i.source,
+                        "is_weak": i.is_weak, "is_reused": i.is_reused
                     })).collect::<Vec<_>>()
                 }),
                 Err(e) if e == "locked" => json!({ "locked": true, "items": [] }),
@@ -460,6 +478,43 @@ fn answer(request: &str) -> Result<Value, String> {
                 }),
                 Err(e) if e == "locked" => json!({ "locked": true }),
                 Err(e) => json!({ "error": e }),
+            }
+        }
+        "vault_entry" => {
+            let s = settings();
+            let id = arg("id")?;
+            if s.passwords == "bitwarden" {
+                let sec = match bitwarden::get_secret(id, None, false) {
+                    Ok(sec) => sec,
+                    Err(e) if e == "locked" => return Ok(json!({ "locked": true })),
+                    Err(e) => return Ok(json!({ "error": e })),
+                };
+                let summary = bitwarden::search("").ok().and_then(|list| list.into_iter().find(|i| i.id == id));
+                json!({
+                    "id": id,
+                    "name": summary.as_ref().map(|i| i.name.as_str()).unwrap_or(""),
+                    "url": summary.as_ref().map(|i| i.url.as_str()).unwrap_or(""),
+                    "user": sec.user.as_str(),
+                    "pass": sec.pass.as_str(),
+                    "totp": sec.totp_code.unwrap_or_default(),
+                    "notes": "",
+                    "favorite": summary.as_ref().map(|i| i.favorite).unwrap_or(false),
+                })
+            } else {
+                match vault::get_entry(id) {
+                    Ok(e) => json!({
+                        "id": e.id,
+                        "name": e.name,
+                        "url": e.uris.first().map(|u| u.uri.as_str()).unwrap_or(""),
+                        "user": e.user,
+                        "pass": e.pass,
+                        "totp": e.totp,
+                        "notes": e.notes,
+                        "favorite": e.favorite,
+                    }),
+                    Err(e) if e == "locked" => json!({ "locked": true }),
+                    Err(e) => json!({ "error": e }),
+                }
             }
         }
         "vault_save" => {
@@ -511,6 +566,15 @@ fn answer(request: &str) -> Result<Value, String> {
                 Err(e) => json!({ "error": e }),
             }
         }
+        // A page's navigator.credentials: what to put to the person, then their yes. `url` is what the engine
+        // says is loaded, never what the page says.
+        // A script for the page at `url` and no other (what fills a password, what answers for a passkey).
+        "only_at" => json!({ "text": address::only_at(arg("url")?, arg("js")?) }),
+        "passkey_ask" => passkey::ask(arg("kind")?, arg("url")?, &r["options"], &trust()),
+        "passkey_answer" => passkey::answer(arg("kind")?, arg("url")?, &r["options"], arg("choice")?, &trust()),
+        // For the system's keyring or keystore, where `passkey_password` is off; handed back as `key`.
+        "bw_key" => json!({ "key": bitwarden::vault_key().map(|k| B64.encode(&*k)) }),
+        "vault_generate" if r["words"].is_u64() => json!({ "password": crypto::generate_passphrase(r["words"].as_u64().unwrap_or(6) as usize) }),
         "vault_generate" => {
             let len = r["length"].as_u64().unwrap_or(20) as usize;
             let upper = r["upper"].as_bool().unwrap_or(true);
@@ -1029,6 +1093,16 @@ mod tests {
         ask(json!({"op":"download","path":"d.bin","url":"https://a.org/d.bin","done":false}));
         ask(json!({"op":"downloads_tidy"}));
         assert_eq!(ask(json!({"op":"downloads"}))["files"].as_array().unwrap().iter().map(|f| f["path"].clone()).collect::<Vec<_>>(), vec![json!("d.bin")]);
+        for mode in ["gdrive", "sftp", "nfs", "smb", "ftp", "icloud", "onedrive", "dropbox", "webdav", "folder", "off"] {
+            let r = ask(json!({"op":"set","name":"sync_mode","value":mode}));
+            assert!(r["error"].is_null(), "sync_mode {mode} failed: {r}");
+        }
+        let r = ask(json!({"op":"set","name":"sync_interval_minutes","value":15}));
+        assert!(r["error"].is_null(), "sync_interval_minutes failed: {r}");
+        let r = ask(json!({"op":"set","name":"sync_ftp_tls","value":false}));
+        assert!(r["error"].is_null(), "sync_ftp_tls failed: {r}");
+        let bad = ask(json!({"op":"set","name":"sync_interval_minutes","value":7}));
+        assert!(bad["error"].is_string());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -13,6 +13,8 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
     private let app: Screen, kind: Kind
     let list = UITableView(frame: .zero, style: .plain), field = UITextField(), empty = UILabel()
     private let clear = UIButton(type: .system), top = UIStackView(), sum = UILabel(), told = UIStackView()
+    private let dlFilters = UISegmentedControl(items: [Core.word("All"), Core.word("Active"), Core.word("Completed")])
+    private var dlFilter = 0
     private var days: [Day] = [], asked = 0, looking: URL?
     private let locale = Locale(identifier: Speech.now)
 
@@ -56,6 +58,13 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
         top.directionalLayoutMargins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
         for part in [heading, field] { top.addArrangedSubview(part) }
         if kind == .downloads {
+            dlFilters.selectedSegmentIndex = dlFilter
+            dlFilters.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                self.dlFilter = self.dlFilters.selectedSegmentIndex
+                self.fill()
+            }, for: .valueChanged)
+            top.addArrangedSubview(dlFilters)
             // All that is coming, together: how many, how fast.
             sum.font = Look.font(.footnote)
             sum.adjustsFontForContentSizeCategory = true
@@ -163,8 +172,12 @@ final class Shelf: Page, UITableViewDataSource, UITableViewDelegate, UITextField
             let name = f["path"] as? String ?? "", url = f["url"] as? String ?? ""
             guard text.isEmpty || name.localizedCaseInsensitiveContains(text) else { return nil }
             let state = Downloads.shared.state(name, done: f["done"] as? Bool ?? false, url: url, size: (f["size"] as? NSNumber)?.int64Value ?? 0, paused: f["paused"] as? Bool ?? false)
+            let isDone: Bool = { if case .done = state { return true }; return false }()
+            let isActive: Bool = { if case .going = state { return true }; return false }()
+            if dlFilter == 1 && !isActive { return nil }
+            if dlFilter == 2 && !isDone { return nil }
             let host = Core.ask("host", ["url": url])["text"] as? String ?? ""
-            return Entry(url: url, title: name, note: host, file: name, done: { if case .done = state { return true }; return false }(), state: state)
+            return Entry(url: url, title: name, note: host, file: name, done: isDone, state: state)
         }
         // A link pasted in the field: the first thing on the list is to keep it.
         if let link = URL(string: text.trimmingCharacters(in: .whitespaces)), ["http", "https"].contains(link.scheme?.lowercased() ?? ""), link.host != nil {

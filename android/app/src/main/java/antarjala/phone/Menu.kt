@@ -62,6 +62,13 @@ class Menu(private val app: MainActivity) : FrameLayout(app), Layer {
             Triple(R.drawable.clock, "History", Shelf.Kind.History), Triple(R.drawable.download, "Downloads", Shelf.Kind.Downloads))) {
             all.addView(Row(app, icon, Core.word(word), act = then { app.lay(Shelf(app, kind)) }))
         }
+        val keeper = app.prefs.optString("passwords", "browser")
+        if (keeper == "browser" || keeper == "bitwarden") {
+            all.addView(Row(app, R.drawable.key, Core.word("Passwords"), act = then { app.lay(app.vault.listPage()) }))
+        }
+        if (app.prefs.optBoolean("ai_enabled")) {
+            all.addView(Row(app, R.drawable.sparkles, Core.word("AI Assistant"), act = then { app.lay(AiChat(app)) }))
+        }
         all.addView(Row(app, R.drawable.gear, Core.word("Settings"), act = then { app.showSettings() }))
     }
 

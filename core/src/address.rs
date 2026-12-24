@@ -27,6 +27,24 @@ pub fn template(engine: &str, custom: &str) -> String {
     ENGINES.iter().find(|e| e.0 == engine).unwrap_or(&ENGINES[0]).2.to_string()
 }
 
+/// Two addresses with the same scheme, host and port: all that a page may change its own address within.
+pub fn same_place(a: &str, b: &str) -> bool {
+    place(a).is_some() && place(a) == place(b)
+}
+
+/// An address's scheme, host and port, as a page's own `location.origin` has them.
+pub fn place(u: &str) -> Option<String> {
+    let (scheme, rest) = u.split_once("://")?;
+    let place = rest.split(['/', '?', '#', '\\']).next()?.rsplit('@').next()?;
+    Some(format!("{scheme}://{place}").to_ascii_lowercase())
+}
+
+/// A script that does nothing unless the page is really at `url`: the engine can say the address of a page
+/// that is still on its way, and what is said here is for that site alone. No page can change its `location`.
+pub fn only_at(url: &str, js: &str) -> String {
+    format!("if (location.origin === {}) {{ {js} }}", serde_json::json!(place(url).unwrap_or_default()))
+}
+
 pub fn engine_name(engine: &str, custom: &str) -> String {
     if engine == "custom" {
         let t = template(engine, custom);
