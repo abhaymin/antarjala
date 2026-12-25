@@ -115,6 +115,7 @@ pub struct VaultSummary {
     pub url: String,
     pub user: String,
     pub has_totp: bool,
+    pub has_passkey: bool,
     pub favorite: bool,
     pub is_weak: bool,
     pub is_reused: bool,
@@ -453,6 +454,7 @@ fn summary(e: &VaultEntry, counts: &HashMap<&str, usize>) -> VaultSummary {
         url: e.uris.first().map(|u| u.uri.clone()).unwrap_or_default(),
         user: e.user.clone(),
         has_totp: !e.totp.trim().is_empty(),
+        has_passkey: !e.passkeys.is_empty(),
         favorite: e.favorite,
         is_weak,
         is_reused,
@@ -548,7 +550,11 @@ pub fn save_entry(mut entry: VaultEntry) -> Result<(String, Option<VaultEntry>),
         // Match existing entry on same host + username if updating from autofill save.
         let h = entry.host();
         if let Some(idx) = st.entries.iter().position(|e| e.host() == h && e.user == entry.user && !h.is_empty()) {
+            // Only the password is new: the name, the other sites and the mark its owner gave it stay.
             entry.id = st.entries[idx].id.clone();
+            entry.name = st.entries[idx].name.clone();
+            entry.uris = st.entries[idx].uris.clone();
+            entry.favorite = st.entries[idx].favorite;
             entry.created = st.entries[idx].created;
             entry.updated = now;
             if entry.totp.is_empty() {
@@ -570,6 +576,25 @@ pub fn save_entry(mut entry: VaultEntry) -> Result<(String, Option<VaultEntry>),
     let saved_id = entry.id.clone();
     persist(&st)?;
     Ok((saved_id, previous))
+}
+
+/// `new` as a form gives it (one site, the names, the secrets), over the entry it was opened from: what the
+/// form doesn't show stays, and so does a site that only lacked its `https://`.
+pub(crate) fn edited(was: &VaultEntry, new: VaultEntry) -> VaultEntry {
+    let mut uris = was.uris.clone();
+    match (uris.first_mut(), new.uris.into_iter().next()) {
+        (Some(old), Some(u)) if u.uri != old.uri && u.uri != format!("https://{}", old.uri) => old.uri = u.uri,
+        (Some(_), None) => { uris.remove(0); }
+        (None, Some(u)) => uris.push(u),
+        _ => {}
+    }
+    VaultEntry { name: new.name, uris, user: new.user, pass: new.pass, totp: new.totp, notes: new.notes, ..was.clone() }
+}
+
+/// Saves what a form changed in the entry it names.
+pub fn edit_entry(new: VaultEntry) -> Result<(String, Option<VaultEntry>), String> {
+    let was = get_entry(&new.id)?;
+    save_entry(edited(&was, new))
 }
 
 pub fn delete_entry(id: &str) -> Result<Option<VaultEntry>, String> {
@@ -760,13 +785,7 @@ mod tests {
 
     #[test]
     fn self_vault_lifecycle_save_undo_lock_import_export() {
-        let dir = std::env::temp_dir().join(format!("antarjala-vault-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // Use a dedicated test state check by exercising encrypt/decrypt & health directly if global HOME is already locked.
-        if store::home() != dir {
-            store::set_home(dir.clone());
-        }
+        let (_one, dir) = store::test_home();
         let key = crypto::random_sym_key();
         unlock_device_key(&*key).unwrap();
         assert!(is_unlocked());
@@ -819,6 +838,22 @@ mod tests {
         assert!(exp.contains("NewPass!123456"));
         let hr = health_report();
         assert_eq!(hr.total, 1);
+
+        // A form changes what it shows and nothing else.
+        let mut two = get_entry(&id).unwrap();
+        two.favorite = true;
+        two.uris = vec![VaultUri { uri: "example.com".into(), match_mode: 3 }, VaultUri { uri: "https://b.example".into(), match_mode: 0 }];
+        save_entry(two.clone()).unwrap();
+        let form = |uri: &str| VaultEntry { id: id.clone(), name: "Mine".into(), uris: vec![VaultUri { uri: uri.into(), match_mode: 0 }], user: "al".into(), pass: "NewPass!123456".into(), ..Default::default() };
+        edit_entry(form("https://example.com")).unwrap();
+        let now = get_entry(&id).unwrap();
+        assert!(now.favorite && now.uris == two.uris && now.name == "Mine" && now.totp.is_empty());
+        // Nor does a password a page sent, saved with no more than its site.
+        save_entry(VaultEntry { name: "example.com".into(), uris: vec![VaultUri { uri: "https://example.com/".into(), match_mode: 0 }], user: "al".into(), pass: "Sent!1234567".into(), ..Default::default() }).unwrap();
+        let now = get_entry(&id).unwrap();
+        assert!(now.pass == "Sent!1234567" && now.favorite && now.uris == two.uris && now.name == "Mine");
+        edit_entry(form("https://c.example")).unwrap();
+        assert_eq!(get_entry(&id).unwrap().uris[0], VaultUri { uri: "https://c.example".into(), match_mode: 3 });
 
         // Lock wipes in-memory state.
         lock();

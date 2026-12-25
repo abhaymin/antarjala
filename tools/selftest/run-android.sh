@@ -5,8 +5,8 @@
 set -u
 APK=$1; R=$2; D=$(cd "$(dirname "$0")" && pwd)
 A=${ADB:-$HOME/Android/Sdk/platform-tools/adb}; [ -n "${3:-}" ] && A="$A -s $3"
-P=antarjala.phone; rm -rf "$R"; mkdir -p "$R"
-python3 -m http.server 8765 --bind 127.0.0.1 --directory "$D/phone" >/dev/null 2>&1 & WEB=$!
+P=$(sed -n "s/^APPLICATION_ID = //p" "$D/../../os/android.properties"); rm -rf "$R"; mkdir -p "$R"
+python3 -I "$D/serve.py" 8765 "$D/phone" >/dev/null 2>&1 & WEB=$!
 trap 'kill $WEB 2>/dev/null' EXIT
 $A root >/dev/null 2>&1; $A wait-for-device
 if [ -n "${KEEP:-}" ]; then $A shell am force-stop $P; else $A uninstall $P >/dev/null 2>&1; $A install -r "$APK" >/dev/null || exit 1; fi
@@ -16,7 +16,7 @@ for p in 8765 ${PORTS:-}; do $A reverse tcp:$p tcp:$p >/dev/null; done
 [ "$($A shell getprop ro.boot.qemu)" = 1 ] && $A shell settings put secure show_ime_with_hard_keyboard 1
 $A shell input keyevent HOME; sleep 2   # another app's open keyboard would shift the first layout
 $A logcat -c
-$A shell "am start -W -n $P/.MainActivity --es script '$(sed "s/'/'\\\\''/g" "$D/${TEST:-phone.test}")'" </dev/null >/dev/null
+$A shell "am start -W -n $P/antarjala.phone.MainActivity --es script '$(sed "s/'/'\\\\''/g" "$D/${TEST:-phone.test}")'" </dev/null >/dev/null
 while IFS= read -r line; do
   case "$line" in
     PASS*|FAIL*|DONE*) echo "$line" | tee -a "$R/report.txt";;
@@ -39,14 +39,14 @@ done < <(exec timeout "${LIMIT:-300}" $A logcat -s AntarjalaTest:I AndroidRuntim
 kill $! 2>/dev/null
 if [ -z "${TEST:-}" ]; then
 # A name too long for the bar shows its end, which says whose site it is.
-$A shell "am start -n $P/.MainActivity -a android.intent.action.VIEW -d http://a-very-long-name-that-cannot-fit.in-the-bar.of-a-phone.fieldnotes.invalid/ --es script 'expect ends .fieldnotes.invalid'" >/dev/null 2>&1
+$A shell "am start -n $P/antarjala.phone.MainActivity -a android.intent.action.VIEW -d http://a-very-long-name-that-cannot-fit.in-the-bar.of-a-phone.fieldnotes.invalid/ --es script 'expect ends .fieldnotes.invalid'" >/dev/null 2>&1
 for i in $(seq 35); do sleep 2; n=$($A logcat -d -s AntarjalaTest:I -v raw | grep -c ^DONE); [ "$n" -ge 2 ] && break; done
 $A logcat -d -s AntarjalaTest:I -v raw | grep -q "^DONE 1 passed, 0 failed" && echo "PASS a long name shows its end" | tee -a "$R/report.txt" || echo "FAIL a long name hides its end" | tee -a "$R/report.txt"
 $A shell input keyevent BACK; sleep 2
 # The loading line: there while a page is on its way (an address that never answers), gone once it is in.
 # (The number of the run is counted from the start; the lines below each add one.)
 once() {   # <address> <script> <run number> <said if it holds> <said if not>
-  $A shell "am start -n $P/.MainActivity -a android.intent.action.VIEW -d $1 --es script '$2'" >/dev/null 2>&1
+  $A shell "am start -n $P/antarjala.phone.MainActivity -a android.intent.action.VIEW -d $1 --es script '$2'" >/dev/null 2>&1
   for i in $(seq 35); do sleep 2; [ "$($A logcat -d -s AntarjalaTest:I -v raw | grep -c ^DONE)" -ge $3 ] && break; done
   $A logcat -d -s AntarjalaTest:I -v raw | grep ^DONE | sed -n ${3}p | grep -q "1 passed, 0 failed" && echo "PASS $4" || echo "FAIL $5"
 }
@@ -56,7 +56,7 @@ once() {   # <address> <script> <run number> <said if it holds> <said if not>
 # A change of the app's language makes its screen again, and the page has to be there still. (Android 13 and later.)
 if [ "$($A shell getprop ro.build.version.sdk)" -ge 33 ]; then
   $A shell cmd locale set-app-locales $P --locales ur; sleep 3
-  $A shell "am start -n $P/.MainActivity --es script 'expect url 127.0.0.1:8765/phone.html'" >/dev/null 2>&1
+  $A shell "am start -n $P/antarjala.phone.MainActivity --es script 'expect url 127.0.0.1:8765/phone.html'" >/dev/null 2>&1
   for i in $(seq 35); do sleep 2; n=$($A logcat -d -s AntarjalaTest:I -v raw | grep -c ^DONE); [ "$n" -ge 5 ] && break; done
   $A logcat -d -s AntarjalaTest:I -v raw | grep ^DONE | sed -n 5p | grep -q "1 passed, 0 failed" && echo "PASS the page stays when the language changes" || echo "FAIL the page is lost when the language changes"
   $A shell cmd locale set-app-locales $P --locales "''"

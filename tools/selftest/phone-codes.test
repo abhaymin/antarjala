@@ -1,0 +1,24 @@
+# A login's two-factor code with the time it has left, and an edit that keeps what it doesn't touch.
+expect shield ready
+tap menu
+choose Settings
+choose Passwords
+choose Show
+choose Add login
+fill https://example.org | Example | someone | not-a-real-one | GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ | a note
+choose Save
+wait 1000
+expect pressable example.org
+choose example.org
+wait 1500
+mark code
+choose Copy TOTP
+mark copied
+choose Edit login
+fill https://example.org | Example | someone-else
+choose Save
+wait 1000
+mark edited
+choose Back
+wait 500
+mark list

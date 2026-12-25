@@ -68,7 +68,7 @@ GTK widget tree and CSS names (jnanadvara; antarjala draws the same in GPUI):
             stack.pages                  one child per loaded tab (its view, or paned.split), "blank" = box.wall
             box.card.field               the one field: entry, box.site (switches), listbox.hits
             box.card.switcher            Ctrl+K
-            box.card.panel               history / bookmarks / passwords (settings and downloads are tabs of their own)
+            box.card.panel               history / bookmarks (settings, passwords and downloads are tabs of their own)
             box.find                     Ctrl+F
             box.offer                    "Save password?" and other one-line offers
 
@@ -490,6 +490,13 @@ page's host (the same host, or one under the other), and checks again before fil
 - "Find a setting" searches every section's titles and lines; matches are grouped by section.
 - Tabs and The page are chosen by pictures of the window they give. About names Search as the idea this browser began from.
 
+## Passwords and Downloads in Jñānadvāra (managers.v)
+
+Tabs of the app's own, as Settings is and under the same rule, at `search://passwords` and `search://downloads`; those two addresses also open them when typed whole in the app's own field. Passwords can do what Antarjāla's can with Bitwarden, laid out another way; Downloads can stop a file on its way but not pause it. Both are the same shape: a list, and the card of the one chosen in it. Up and Down move through the list, Return goes into the card, Esc back out. With under 680 px for the page, one of the two is shown at a time, with Back.
+
+- Passwords. Left: search, the filters that would leave something with their counts (Bitwarden only), a line per login with small marks. Right: a line each for site, username, password, 2FA code and notes, with Copy and Reveal. What is revealed hides after two minutes, or as the page or the login is left; a 2FA code shows the seconds it has left, red for the last five, and is asked for again only as it runs out. Edit turns the same lines into boxes. A keyring login has a site, a username and a password only: an edit keeps the new one first and lets the old one go only then, and never writes over another login.
+- Downloads. What is on its way, each on a card with how far it is and Cancel; under it a timeline by day. The chosen file's card has what can be done with it.
+
 ## Synchronization (planned)
 
 User-owned encrypted storage must support Google Drive, OneDrive, iCloud Drive, Dropbox, NAS via SSH/SFTP, FTP/FTPS, SMB, NFS and WebDAV, and local folders. The shared contract and release gates are in `SYNC.md`; no adapter is claimed implemented yet.
@@ -535,3 +542,7 @@ WebKit's message handlers in jnanadvara; veil.js and forms.js use whichever is t
 
 Not replicated: Sync with iCloud, Handoff, AppleScript, Apple's
 Passwords app, Office Commun's signed self-update, and the grain over the glass.
+
+## The address agents connect to
+
+With the MCP switch on, both browsers also answer at `http://127.0.0.1:<port>/mcp` (MCP's streamable HTTP, one JSON answer per POST), shown in Settings › AI & Agent with buttons that copy it, and the settings with its key. The port and key are kept in `mcp.http` (0600), so a program's settings go on working. Refused: no or a wrong key (401), any `Origin` or another `Host` (403), the switch off (503). What a refused request still sends is read before the connection closes, or the program would never see the answer.

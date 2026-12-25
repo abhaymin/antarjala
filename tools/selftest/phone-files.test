@@ -1,0 +1,17 @@
+# Downloads on Android: a file from a page comes in, is listed with its size, and goes when it is removed.
+# (phone-downloads.test is the iPhone's, which can also pause and go on.) slow.bin: 3 MB, about 12 seconds.
+expect shield ready
+tap field
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+js (location.href = '/slow.bin', 1) => 1
+wait 2000
+tap menu
+choose Downloads
+expect entries slow.bin
+mark files-going
+expect note Done: slow.bin
+mark files-done
+remove 1
+expect entries 

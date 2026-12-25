@@ -3,8 +3,8 @@
 // Zero browser extensions, zero external `rbw` CLI, zero project-operated servers.
 
 use crate::vault::{HealthReport, Passkey, VaultEntry, VaultSecret, VaultSummary, VaultUri};
-use crate::{crypto, passkey, store};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
+use crate::{crypto, passkey, store, vault};
+use base64::{engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL}, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -571,6 +571,44 @@ fn with_password(now: &Value, entry: &VaultEntry, key: &[u8; 64], when: &str) ->
     Ok(out)
 }
 
+/// The same, with everything a form shows. Only what differs from `was`, which the form was filled with,
+/// is sent: a newer password or note on the server isn't undone by an edit of something else.
+fn with_details(now: &Value, was: &VaultEntry, entry: &VaultEntry, key: &[u8; 64], when: &str) -> Result<Value, String> {
+    let (enc, mac) = crypto::split_sym_key(key);
+    let new = |a: &str, b: &str| if a == b { String::new() } else { b.to_string() };
+    let changed = VaultEntry { user: new(&was.user, &entry.user), pass: new(&was.pass, &entry.pass), ..Default::default() };
+    let mut out = with_password(now, &changed, key, when)?;
+    if was.user != entry.user {
+        out["login"]["username"] = encrypt_opt(&enc, &mac, &entry.user)?;
+    }
+    if was.totp != entry.totp {
+        out["login"]["totp"] = encrypt_opt(&enc, &mac, &entry.totp)?;
+    }
+    if was.notes != entry.notes {
+        out["notes"] = encrypt_opt(&enc, &mac, &entry.notes)?;
+    }
+    if was.name != entry.name && !entry.name.trim().is_empty() {
+        out["name"] = encrypt_opt(&enc, &mac, &entry.name)?;
+    }
+    if was.uris != entry.uris {
+        let mut uris = out["login"]["uris"].as_array().cloned().unwrap_or_default();
+        // The one the form showed: found by what it says, as the server may have others before it now.
+        let at = was.uris.first().and_then(|w| uris.iter().position(|u| decrypt_opt(&enc, &mac, &u["uri"]) == w.uri));
+        if entry.uris.len() < was.uris.len() {
+            if let Some(i) = at { uris.remove(i); }
+        } else if let Some(u) = entry.uris.first() {
+            use sha2::Digest;
+            let mut one = at.map_or_else(|| json!({ "match": null }), |i| uris[i].clone());
+            one["uri"] = json!(crypto::encrypt_type2(&enc, &mac, u.uri.as_bytes())?);
+            // Bitwarden's apps leave out a site whose checksum isn't its own.
+            one["uriChecksum"] = json!(crypto::encrypt_type2(&enc, &mac, B64.encode(sha2::Sha256::digest(u.uri.as_bytes())).as_bytes())?);
+            match at { Some(i) => uris[i] = one, None => uris.insert(0, one) }
+        }
+        out["login"]["uris"] = json!(uris);
+    }
+    Ok(out)
+}
+
 /// A login's passkeys, opened. Bitwarden's own apps make P-256 keys; one of another kind is left out.
 fn read_passkeys(enc: &[u8; 32], mac: &[u8; 32], login: &Value) -> Vec<Passkey> {
     let all = small_names(login.clone())["fido2Credentials"].take();
@@ -938,6 +976,7 @@ pub fn list_for_url(page_url: &str, require_https: bool) -> Result<Vec<VaultSumm
             url: e.uris.first().map(|u| u.uri.clone()).unwrap_or_default(),
             user: e.user.clone(),
             has_totp: !e.totp.trim().is_empty(),
+            has_passkey: !e.passkeys.is_empty(),
             favorite: e.favorite,
             is_weak: !e.pass.is_empty() && e.pass.len() < 12,
             is_reused: !e.pass.is_empty() && counts.get(e.pass.as_str()).copied().unwrap_or(0) > 1,
@@ -979,6 +1018,7 @@ pub fn search(query: &str) -> Result<Vec<VaultSummary>, String> {
             url: e.uris.first().map(|u| u.uri.clone()).unwrap_or_default(),
             user: e.user.clone(),
             has_totp: !e.totp.trim().is_empty(),
+            has_passkey: !e.passkeys.is_empty(),
             favorite: e.favorite,
             is_weak: !e.pass.is_empty() && e.pass.len() < 12,
             is_reused: !e.pass.is_empty() && counts.get(e.pass.as_str()).copied().unwrap_or(0) > 1,
@@ -987,6 +1027,19 @@ pub fn search(query: &str) -> Result<Vec<VaultSummary>, String> {
         .collect();
     out.sort_by(|a, b| b.favorite.cmp(&a.favorite).then_with(|| a.host.cmp(&b.host)).then_with(|| a.user.cmp(&b.user)));
     Ok(out)
+}
+
+/// The whole login, to fill a form with.
+pub fn get_entry(id: &str) -> Result<VaultEntry, String> {
+    let s = store::load_settings();
+    let mut st = state().lock().unwrap();
+    st.sync_home();
+    st.check_auto_lock(s.vault_lock_minutes);
+    if !st.unlocked {
+        return Err("locked".into());
+    }
+    st.touch();
+    st.entries.iter().find(|e| e.id == id).cloned().ok_or_else(|| "entry not found".into())
 }
 
 pub fn get_secret(id: &str, verify_url: Option<&str>, require_https: bool) -> Result<VaultSecret, String> {
@@ -1032,15 +1085,21 @@ fn encrypt_opt(enc: &[u8; 32], mac: &[u8; 32], s: &str) -> Result<Value, String>
 /// and password, leaving the rest of it as it is.
 /// Returns `(cipher_id, previous_entry)` for full Undo support.
 pub fn save_cipher(entry: VaultEntry) -> Result<(String, Option<VaultEntry>), String> {
-    save_login(entry, None)
+    save_login(entry, None, false)
+}
+
+/// Saves what a form changed in the login it names: its name, site, two-factor secret and notes too.
+pub fn edit_cipher(new: VaultEntry) -> Result<(String, Option<VaultEntry>), String> {
+    let was = get_entry(&new.id)?;
+    save_login(vault::edited(&was, new), None, true)
 }
 
 /// Puts a passkey in the login `entry` names, or in a new one made of `entry` if it names none.
 pub(crate) fn save_passkey(entry: VaultEntry, p: &Passkey) -> Result<(), String> {
-    save_login(entry, Some(p)).map(|_| ())
+    save_login(entry, Some(p), false).map(|_| ())
 }
 
-fn save_login(entry: VaultEntry, passkey: Option<&Passkey>) -> Result<(String, Option<VaultEntry>), String> {
+fn save_login(entry: VaultEntry, passkey: Option<&Passkey>, edit: bool) -> Result<(String, Option<VaultEntry>), String> {
     let (meta, token) = ensure_token()?;
     let (sym_key, org_keys, existing) = {
         let mut st = state().lock().unwrap();
@@ -1115,7 +1174,10 @@ fn save_login(entry: VaultEntry, passkey: Option<&Passkey>) -> Result<(String, O
     });
     if let Some(now) = &on_server {
         let k = key_for(&sym_key, &org_keys, now["organizationId"].as_str().filter(|s| !s.is_empty()), now["key"].as_str()).ok_or(NO_KEY)?;
-        payload = with_password(now, &entry, &k, &iso(store::now()))?;
+        payload = match &existing {
+            Some(was) if edit => with_details(now, was, &entry, &k, &iso(store::now()))?,
+            _ => with_password(now, &entry, &k, &iso(store::now()))?,
+        };
         payload["encryptedFor"] = json!(meta.user_id);
         if let Some(p) = passkey {
             let (enc, mac) = crypto::split_sym_key(&k);
@@ -1151,6 +1213,7 @@ fn save_login(entry: VaultEntry, passkey: Option<&Passkey>) -> Result<(String, O
         .ok_or("missing cipher id in response")?
         .to_string();
     let mut stored = match &existing {
+        Some(_) if edit => entry,
         Some(prev) => VaultEntry {
             user: if entry.user.is_empty() { prev.user.clone() } else { entry.user },
             pass: if entry.pass.is_empty() { prev.pass.clone() } else { entry.pass },
@@ -1274,6 +1337,23 @@ mod tests {
         // Saved again with the password it has: nothing new, no history.
         let same = with_password(&now, &VaultEntry { pass: "Old#1".into(), ..entry }, &key, "w").unwrap();
         assert_eq!((&same["login"], &same["passwordHistory"]), (&now["login"], &json!([])));
+        // A form: only what it changed, and one site among several.
+        let site = |u: &str, m: u8| VaultUri { uri: u.into(), match_mode: m };
+        let was = VaultEntry { name: "My shop".into(), user: "alice".into(), pass: "stale".into(), totp: "GEZD".into(), notes: "codes".into(), uris: vec![site("https://a.example/", 3), site("https://b.example/", 0)], ..Default::default() };
+        let mut form = was.clone();
+        form.notes = "new note".into();
+        form.uris[0].uri = "https://c.example/".into();
+        let sent = with_details(&now, &was, &form, &key, "w").unwrap();
+        assert_eq!(sent["name"], now["name"]);
+        assert_eq!(decrypt_opt(&enc, &mac, &sent["notes"]), "new note");
+        for k in ["username", "password", "totp", "fido2Credentials"] {
+            assert_eq!(sent["login"][k], now["login"][k], "login.{k} is kept by an edit");
+        }
+        let uris = &sent["login"]["uris"];
+        assert_eq!((decrypt_opt(&enc, &mac, &uris[0]["uri"]).as_str(), &uris[0]["match"], &uris[1]), ("https://c.example/", &json!(3), &now["login"]["uris"][1]));
+        assert_eq!(decrypt_opt(&enc, &mac, &uris[0]["uriChecksum"]).len(), 44);
+        form.totp.clear();
+        assert!(with_details(&now, &was, &form, &key, "w").unwrap()["login"]["totp"].is_null());
         assert_eq!(iso(1_797_876_309), "2026-12-21T18:05:09.000Z");
         assert_eq!(iso(951_782_400), "2000-02-29T00:00:00.000Z");
     }

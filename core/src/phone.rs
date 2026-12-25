@@ -433,7 +433,7 @@ fn answer(request: &str) -> Result<Value, String> {
                     "locked": false,
                     "items": items.iter().map(|i| json!({
                         "id": i.id, "name": i.name, "host": i.host, "url": i.url, "user": i.user,
-                        "has_totp": i.has_totp, "favorite": i.favorite, "source": i.source,
+                        "has_totp": i.has_totp, "has_passkey": i.has_passkey, "favorite": i.favorite, "source": i.source,
                         "is_weak": i.is_weak, "is_reused": i.is_reused
                     })).collect::<Vec<_>>()
                 }),
@@ -454,7 +454,7 @@ fn answer(request: &str) -> Result<Value, String> {
                     "locked": false,
                     "items": items.iter().map(|i| json!({
                         "id": i.id, "name": i.name, "host": i.host, "url": i.url, "user": i.user,
-                        "has_totp": i.has_totp, "favorite": i.favorite, "source": i.source,
+                        "has_totp": i.has_totp, "has_passkey": i.has_passkey, "favorite": i.favorite, "source": i.source,
                         "is_weak": i.is_weak, "is_reused": i.is_reused
                     })).collect::<Vec<_>>()
                 }),
@@ -485,25 +485,9 @@ fn answer(request: &str) -> Result<Value, String> {
         "vault_entry" => {
             let s = settings();
             let id = arg("id")?;
-            if s.passwords == "bitwarden" {
-                let sec = match bitwarden::get_secret(id, None, false) {
-                    Ok(sec) => sec,
-                    Err(e) if e == "locked" => return Ok(json!({ "locked": true })),
-                    Err(e) => return Ok(json!({ "error": e })),
-                };
-                let summary = bitwarden::search("").ok().and_then(|list| list.into_iter().find(|i| i.id == id));
-                json!({
-                    "id": id,
-                    "name": summary.as_ref().map(|i| i.name.as_str()).unwrap_or(""),
-                    "url": summary.as_ref().map(|i| i.url.as_str()).unwrap_or(""),
-                    "user": sec.user.as_str(),
-                    "pass": sec.pass.as_str(),
-                    "totp": sec.totp_code.unwrap_or_default(),
-                    "notes": "",
-                    "favorite": summary.as_ref().map(|i| i.favorite).unwrap_or(false),
-                })
-            } else {
-                match vault::get_entry(id) {
+            let one = if s.passwords == "bitwarden" { bitwarden::get_entry(id) } else { vault::get_entry(id) };
+            {
+                match one {
                     Ok(e) => json!({
                         "id": e.id,
                         "name": e.name,
@@ -521,26 +505,35 @@ fn answer(request: &str) -> Result<Value, String> {
         }
         "vault_save" => {
             let s = settings();
-            let url = r["url"].as_str().unwrap_or("").to_string();
+            let bw = s.passwords == "bitwarden";
+            let id = r["id"].as_str().unwrap_or("").to_string();
+            // What isn't said about a login that is there stays as it is.
+            let was = if id.is_empty() { None } else if bw { bitwarden::get_entry(&id).ok() } else { vault::get_entry(&id).ok() };
+            let known = was.is_some();
+            let was = was.unwrap_or_default();
+            let said = |k: &str, was: &str| r[k].as_str().unwrap_or(was).to_string();
+            let url = said("url", was.uris.first().map_or("", |u| &u.uri));
             let entry = vault::VaultEntry {
-                id: r["id"].as_str().unwrap_or("").to_string(),
-                name: r["name"].as_str().unwrap_or("").to_string(),
+                name: said("name", &was.name),
                 uris: if url.is_empty() {
                     vec![]
                 } else {
                     vec![vault::VaultUri { uri: url, match_mode: r["match_mode"].as_u64().unwrap_or(0) as u8 }]
                 },
-                user: r["user"].as_str().unwrap_or("").to_string(),
-                pass: r["pass"].as_str().unwrap_or("").to_string(),
-                totp: r["totp"].as_str().unwrap_or("").to_string(),
-                notes: r["notes"].as_str().unwrap_or("").to_string(),
+                user: said("user", &was.user),
+                pass: said("pass", &was.pass),
+                totp: said("totp", &was.totp),
+                notes: said("notes", &was.notes),
                 favorite: r["favorite"].as_bool().unwrap_or(false),
+                id,
                 ..Default::default()
             };
-            let res = if s.passwords == "bitwarden" {
-                bitwarden::save_cipher(entry)
-            } else {
-                vault::save_entry(entry)
+            // "edit": a form that shows all of a login. Bitwarden's, without it, gets a new user name and password only.
+            let res = match (bw, known) {
+                (true, true) if r["edit"].as_bool() == Some(true) => bitwarden::edit_cipher(entry),
+                (true, _) => bitwarden::save_cipher(entry),
+                (false, true) => vault::edit_entry(entry),
+                (false, false) => vault::save_entry(entry),
             };
             match res {
                 Ok((id, prev)) => json!({
@@ -937,7 +930,7 @@ mod tests {
 
     #[test]
     fn a_phone_asks_and_is_answered() {
-        let dir = std::env::temp_dir().join(format!("antarjala-phone-{}", std::process::id()));
+        let (_one, dir) = store::test_home();
         assert_eq!(ask(json!({"op":"open","dir":dir,"lang":"hi"})), json!({"ok":true}));
         assert_eq!(store::home(), dir);
         assert_eq!(ask(json!({"op":"go","text":"example.com"}))["url"], "https://example.com");
@@ -1095,6 +1088,19 @@ mod tests {
         ask(json!({"op":"download","path":"d.bin","url":"https://a.org/d.bin","done":false}));
         ask(json!({"op":"downloads_tidy"}));
         assert_eq!(ask(json!({"op":"downloads"}))["files"].as_array().unwrap().iter().map(|f| f["path"].clone()).collect::<Vec<_>>(), vec![json!("d.bin")]);
+        // A login's change says only what changed; the rest of it, shown by no phone, stays.
+        assert!(ask(json!({"op":"set","name":"passwords","value":"app"}))["error"].is_null());
+        vault::unlock_device_key(&*crate::crypto::random_sym_key()).unwrap();
+        let uri = |u: &str, m| vault::VaultUri { uri: u.into(), match_mode: m };
+        let (id, _) = vault::save_entry(vault::VaultEntry { name: "Mine".into(), uris: vec![uri("https://a.org/in", 3), uri("https://b.org", 1)], user: "al".into(), pass: "Old!1234".into(), totp: "JBSWY3DP".into(), notes: "n".into(), favorite: true, ..Default::default() }).unwrap();
+        assert_eq!(ask(json!({"op":"vault_save","id":id,"user":"bo"}))["ok"], true);
+        let now = vault::get_entry(&id).unwrap();
+        assert_eq!((now.user.as_str(), now.pass.as_str(), now.name.as_str(), now.totp.as_str(), now.notes.as_str(), now.favorite), ("bo", "Old!1234", "Mine", "JBSWY3DP", "n", true));
+        assert_eq!(now.uris, vec![uri("https://a.org/in", 3), uri("https://b.org", 1)]);
+        assert_eq!(ask(json!({"op":"vault_save","id":id,"url":"https://c.org","edit":true}))["ok"], true);
+        let now = vault::get_entry(&id).unwrap();
+        assert_eq!((now.uris, now.user.as_str(), now.favorite), (vec![uri("https://c.org", 3), uri("https://b.org", 1)], "bo", true));
+        vault::lock();
         for mode in ["gdrive", "sftp", "nfs", "smb", "ftp", "icloud", "onedrive", "dropbox", "webdav", "folder", "off"] {
             let r = ask(json!({"op":"set","name":"sync_mode","value":mode}));
             assert!(r["error"].is_null(), "sync_mode {mode} failed: {r}");

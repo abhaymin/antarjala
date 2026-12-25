@@ -16,6 +16,18 @@ pub fn set_home(dir: PathBuf) {
     let _ = HOME.set(dir);
 }
 
+/// The tests' own folder, empty, for one test at a time: they share a process, and it has one folder.
+#[cfg(test)]
+pub fn test_home() -> (std::sync::MutexGuard<'static, ()>, PathBuf) {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("antarjala-core-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    set_home(dir.clone());
+    (one, dir)
+}
+
 /// Where the files live: the folder given, else `$SEARCH_HOME`, else the OS's place for an app's data.
 pub fn home() -> PathBuf {
     if let Some(dir) = HOME.get() {

@@ -2432,7 +2432,7 @@ impl Browser {
             "passwords" => {
                 let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
                 let bw = antarjala_core::bitwarden::status();
-                let unlocked = if is_bw { bw.unlocked } else { crate::vault::ensure_self_vault_open() };
+                let unlocked = if is_bw { bw.unlocked } else { crate::vault::open_now(cx, |_, _| {}) };
                 let health = if is_bw { bw.health } else { antarjala_core::vault::health_report() };
                 let breached = self.vault_hibp_results.values().filter(|&&c| c > 0).count();
                 let mut bar = div().flex().flex_wrap().items_center().gap(px(6.)).mb(px(4.));
@@ -2993,7 +2993,7 @@ impl Browser {
     fn passwords_page(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
         let bw = antarjala_core::bitwarden::status();
-        let unlocked = if is_bw { bw.unlocked } else { crate::vault::ensure_self_vault_open() };
+        let unlocked = if is_bw { bw.unlocked } else { crate::vault::open_now(cx, |_, _| {}) };
         let q = self.passwords_find.read(cx).value().to_string();
         let all_items = if !unlocked {
             vec![]
@@ -3012,6 +3012,7 @@ impl Browser {
         let breached_n = self.vault_hibp_results.values().filter(|&&c| c > 0).count();
         let fav_n = all_items.iter().filter(|i| i.favorite).count();
         let totp_n = all_items.iter().filter(|i| i.has_totp).count();
+        let passkey_n = all_items.iter().filter(|i| i.has_passkey).count();
         let weak_n = all_items.iter().filter(|i| i.is_weak).count();
         let reused_n = all_items.iter().filter(|i| i.is_reused).count();
         let flt = self.passwords_filter.as_str();
@@ -3020,6 +3021,7 @@ impl Browser {
             .filter(|item| match flt {
                 "favorites" => item.favorite,
                 "totp" => item.has_totp,
+                "passkey" => item.has_passkey,
                 "weak" => item.is_weak,
                 "reused" => item.is_reused,
                 "breached" => self.vault_hibp_results.get(&item.id).copied().unwrap_or(0) > 0,
@@ -3031,6 +3033,7 @@ impl Browser {
             ("all", "All logins", "key", all_items.len()),
             ("favorites", "Favorites", "bookmark", fav_n),
             ("totp", "With 2FA", "shield", totp_n),
+            ("passkey", "With a passkey", "passkey", passkey_n),
             ("weak", "Weak", "alert", weak_n),
             ("reused", "Reused", "copy", reused_n),
             ("breached", "Breached", "shield-alert", breached_n),
@@ -3116,9 +3119,9 @@ impl Browser {
                     })),
             );
 
-        let field_box = |inp: &Entity<gpui_kit::component::input::InputState>| {
-            div()
-                .flex_1()
+        // The name stays over the box: once it is filled, nothing else says what it is.
+        let field_box = |name: &str, inp: &Entity<gpui_kit::component::input::InputState>| {
+            let field = div()
                 .h(px(34.))
                 .px(px(10.))
                 .rounded(px(8.))
@@ -3127,7 +3130,8 @@ impl Browser {
                 .border_color(p.faint)
                 .flex()
                 .items_center()
-                .child(Input::new(inp).appearance(false).small())
+                .child(Input::new(inp).appearance(false).small());
+            div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(4.)).child(div().text_size(px(12.)).text_color(p.muted).child(tr(name).to_string())).child(field)
         };
 
         let mut content = div()
@@ -3168,10 +3172,14 @@ impl Browser {
                     }),
             );
 
-        if !unlocked {
+        let refused = !is_bw && crate::vault::refused();
+        if !is_bw && crate::vault::asking() {
+            content = content.child(div().py(px(56.)).text_center().text_size(px(13.)).text_color(p.muted).child(tr("Checking…")));
+        } else if !unlocked {
             content = content.child(
                 div()
                     .py(px(56.))
+                    .px(px(20.))
                     .border_1()
                     .border_color(p.hairline)
                     .rounded(px(12.))
@@ -3182,7 +3190,8 @@ impl Browser {
                     .text_center()
                     .child(div().text_color(p.muted).child(icon("lock", 28.)))
                     .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(tr("Vault is locked")))
-                    .child(div().text_size(px(13.)).text_color(p.muted).child(tr("Unlock your vault to view, add, or audit saved logins.")))
+                    .child(div().text_size(px(13.)).text_color(p.muted).child(tr(if refused { antarjala_core::vault::CLOSED } else { "Unlock your vault to view, add, or audit saved logins." })))
+                    .when(refused, |d| d.child(icon_button("pw-page-again", "reload", "Try again", p, cx, |_, _, cx| crate::vault::ask_again(cx))))
                     .child(icon_button("pw-unlock-set", "settings", "Open password settings", p, cx, |b, w, cx| {
                         b.settings_section = "passwords".into();
                         b.open_settings(w, cx);
@@ -3251,20 +3260,21 @@ impl Browser {
                         .flex_col()
                         .gap(px(10.))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(tr(form_title)))
-                        .child(div().flex().gap(px(8.)).child(field_box(&self.pw_name)).child(field_box(&self.pw_url)))
+                        .child(div().flex().gap(px(8.)).child(field_box("Name", &self.pw_name)).child(field_box("Site", &self.pw_url)))
                         .child(
                             div()
                                 .flex()
+                                .items_end()
                                 .gap(px(8.))
-                                .child(field_box(&self.pw_user))
-                                .child(field_box(&self.pw_pass))
+                                .child(field_box("Username", &self.pw_user))
+                                .child(field_box("Password", &self.pw_pass))
                                 .child(icon_button("pw-form-gen", "key", "Generate", p, cx, |b, w, cx| {
                                     let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
                                     b.pw_pass.update(cx, |s, cx| s.set_value(pw, w, cx));
                                     cx.notify();
                                 })),
                         )
-                        .child(div().flex().gap(px(8.)).child(field_box(&self.pw_totp)).child(field_box(&self.pw_notes)))
+                        .child(div().flex().gap(px(8.)).child(field_box("2FA secret (optional)", &self.pw_totp)).child(field_box("Notes", &self.pw_notes)))
                         .child(
                             div()
                                 .flex()
@@ -3333,6 +3343,11 @@ impl Browser {
                     if item.has_totp {
                         badges = badges.child(div().px(px(6.)).py(px(1.)).rounded(px(5.)).bg(p.wash).text_size(px(10.5)).text_color(p.muted).child("2FA"));
                     }
+                    if item.has_passkey {
+                        badges = badges.child(
+                            div().relative().child(probe("pw-passkey")).flex().items_center().gap(px(3.)).px(px(6.)).py(px(1.)).rounded(px(5.)).bg(p.wash).text_size(px(10.5)).text_color(p.muted).child(icon("passkey", 11.)).child(tr("Passkey")),
+                        );
+                    }
                     if item.is_weak {
                         badges = badges.child(div().px(px(6.)).py(px(1.)).rounded(px(5.)).bg(p.wash).text_size(px(10.5)).text_color(rgb(0x9a5b00)).child(tr("Weak")));
                     }
@@ -3369,17 +3384,12 @@ impl Browser {
                                 antarjala_core::vault::get_secret(&id_totp, None, false)
                             };
                             if let Ok(sec) = sec {
-                                if let Some(code) = sec.totp_code {
-                                    crate::vault::copy_secret(b, code, cx);
-                                }
+                                crate::vault::copy_code(b, sec, cx);
                             }
                         }));
                     }
                     row_btns = row_btns.child(icon_button(("pw-eye", i), if revealed { "eye-off" } else { "eye" }, if revealed { "Hide" } else { "Reveal" }, p, cx, move |b, _, cx| {
-                        if !b.vault_reveal.remove(&id_eye) {
-                            b.vault_reveal.insert(id_eye.clone());
-                        }
-                        cx.notify();
+                        b.reveal(&id_eye, cx);
                     }));
                     if !user_copy.is_empty() {
                         row_btns = row_btns.child(icon_button(("pw-user", i), "copy", "Copy username", p, cx, move |b, _, cx| {
@@ -3397,11 +3407,9 @@ impl Browser {
                             crate::vault::copy_secret(b, sec.pass.to_string(), cx);
                         }
                     }));
-                    if !is_bw {
-                        row_btns = row_btns.child(icon_button(("pw-edit", i), "pen", "Edit", p, cx, move |b, w, cx| {
-                            b.pw_start_edit(&id_edit, w, cx);
-                        }));
-                    }
+                    row_btns = row_btns.child(icon_button(("pw-edit", i), "pen", "Edit", p, cx, move |b, w, cx| {
+                        b.pw_start_edit(&id_edit, w, cx);
+                    }));
                     row_btns = row_btns.child(icon_button(("pw-del", i), "trash", "Delete", p, cx, move |_b, _, cx| {
                         if is_bw {
                             let del_id = id_del.clone();
@@ -3462,7 +3470,7 @@ impl Browser {
                                         .text_size(px(12.5))
                                         .text_color(p.ink)
                                         .child(format!("{}: {}", tr("Password"), sec.pass.as_str()))
-                                        .when_some(sec.totp_code, |d, code| d.child(format!("2FA: {code}")))
+                                        .when_some(sec.totp_code.zip(sec.totp_ttl), |d, (code, left)| d.child(code_left(&code, left, p)))
                                         .when(!item.url.is_empty(), |d| d.child(div().text_color(p.muted).child(item.url.clone()))),
                                 )
                             }),
@@ -3811,9 +3819,7 @@ impl Browser {
                         btns.push(
                             icon_button(("totp-p", i), "shield", "Copy TOTP", p, cx, move |b, _, cx| {
                                 if let Ok(sec) = antarjala_core::bitwarden::get_secret(&id4, None, false) {
-                                    if let Some(code) = sec.totp_code {
-                                        crate::vault::copy_secret(b, code, cx);
-                                    }
+                                    crate::vault::copy_code(b, sec, cx);
                                 }
                             })
                             .into_any_element(),
@@ -3821,10 +3827,7 @@ impl Browser {
                     }
                     btns.push(
                         icon_button(("eye-p", i), if revealed { "eye-off" } else { "eye" }, if revealed { "Hide" } else { "Reveal" }, p, cx, move |b, _, cx| {
-                            if !b.vault_reveal.remove(&id3) {
-                                b.vault_reveal.insert(id3.clone());
-                            }
-                            cx.notify();
+                            b.reveal(&id3, cx);
                         })
                         .into_any_element(),
                     );
@@ -3856,7 +3859,10 @@ impl Browser {
                     );
                     let sub = if revealed {
                         antarjala_core::bitwarden::get_secret(&item.id, None, false)
-                            .map(|s| s.pass.to_string())
+                            .map(|s| match s.totp_code.as_ref().zip(s.totp_ttl) {
+                                Some((code, left)) => format!("{} · 2FA: {} · {}", s.pass.as_str(), spaced(code), fill("{n} s", &[("n", &left.to_string())])),
+                                None => s.pass.to_string(),
+                            })
                             .unwrap_or_default()
                     } else {
                         String::new()
@@ -3866,7 +3872,7 @@ impl Browser {
                 })
                 .collect();
         }
-        if !crate::vault::ensure_self_vault_open() {
+        if !crate::vault::open_now(cx, |_, _| {}) {
             return vec![div()
                 .p(px(12.))
                 .flex()
@@ -3917,9 +3923,7 @@ impl Browser {
                         btns.push(
                             icon_button(("totp-p", i), "shield", "Copy TOTP", p, cx, move |b, _, cx| {
                                 if let Ok(sec) = antarjala_core::vault::get_secret(&id4, None, false) {
-                                    if let Some(code) = sec.totp_code {
-                                        crate::vault::copy_secret(b, code, cx);
-                                    }
+                                    crate::vault::copy_code(b, sec, cx);
                                 }
                             })
                             .into_any_element(),
@@ -3927,10 +3931,7 @@ impl Browser {
                     }
                     btns.push(
                         icon_button(("eye-p", i), if revealed { "eye-off" } else { "eye" }, if revealed { "Hide" } else { "Reveal" }, p, cx, move |b, _, cx| {
-                            if !b.vault_reveal.remove(&id3) {
-                                b.vault_reveal.insert(id3.clone());
-                            }
-                            cx.notify();
+                            b.reveal(&id3, cx);
                         })
                         .into_any_element(),
                     );
@@ -3952,7 +3953,10 @@ impl Browser {
                     );
                     let sub = if revealed {
                         antarjala_core::vault::get_secret(&item.id, None, false)
-                            .map(|s| s.pass.to_string())
+                            .map(|s| match s.totp_code.as_ref().zip(s.totp_ttl) {
+                                Some((code, left)) => format!("{} · 2FA: {} · {}", s.pass.as_str(), spaced(code), fill("{n} s", &[("n", &left.to_string())])),
+                                None => s.pass.to_string(),
+                            })
                             .unwrap_or_default()
                     } else {
                         String::new()
@@ -4355,7 +4359,7 @@ impl Browser {
         }
         match keeper_kind {
             crate::vault::Keeper::Browser => {
-                let unlocked = crate::vault::ensure_self_vault_open();
+                let unlocked = crate::vault::open_now(cx, |_, _| {});
                 let has_master = antarjala_core::vault::has_master();
                 let hr = antarjala_core::vault::health_report();
                 let status_line = if unlocked {
@@ -4366,10 +4370,15 @@ impl Browser {
                     }
                 } else if has_master {
                     tr("Locked. Enter your master password to unlock").to_string()
+                } else if crate::vault::asking() {
+                    tr("Checking…").to_string()
                 } else {
                     tr(antarjala_core::vault::CLOSED).to_string()
                 };
                 let mut acts = div().flex().items_center().gap(px(6.));
+                if crate::vault::refused() {
+                    acts = acts.child(icon_button("pw-again", "reload", "Try again", p, cx, |_, _, cx| crate::vault::ask_again(cx)));
+                }
                 if unlocked {
                     acts = acts
                         .child(icon_button("show-pw", "key", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)))
@@ -4809,6 +4818,23 @@ impl Browser {
             }
         }));
         add("ai", "Agent / MCP", "Allow page clicks and typing", "Password fields, private tabs, and Settings are always blocked", false, toggle("set-mcp-act", s.mcp_allow_interact, p, cx, |b, _, _| b.settings.mcp_allow_interact = !b.settings.mcp_allow_interact));
+        // Its description is the address itself, there to be read and copied.
+        if let Some(at) = crate::mcp::http_address().filter(|_| s.mcp_enabled) {
+            let copied = at.clone();
+            let acts = div()
+                .flex()
+                .gap(px(6.))
+                .child(icon_button("mcp-addr", "copy", "Copy address", p, cx, move |b, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                    b.note("Address copied", cx);
+                }))
+                .child(icon_button("mcp-addr-config", "key", "Copy config with key", p, cx, |b, _, cx| {
+                    if let Some(c) = crate::mcp::http_config() {
+                        crate::vault::copy_secret(b, c, cx);
+                    }
+                }));
+            add("ai", "Agent / MCP", "Server address", &at, false, acts.into_any_element());
+        }
         add(
             "ai",
             "Agent / MCP",
@@ -5160,6 +5186,7 @@ pub fn icon(name: &str, size: f32) -> Icon {
         "copy" => r#"<path d="M6.82 5.64L12.72 5.64A1.18 1.18 0 0 1 13.9 6.82L13.9 12.72A1.18 1.18 0 0 1 12.72 13.9L6.82 13.9A1.18 1.18 0 0 1 5.64 12.72L5.64 6.82A1.18 1.18 0 0 1 6.82 5.64ZM3.28 10.36C2.631 10.36 2.1 9.829 2.1 9.18L2.1 3.28C2.1 2.631 2.631 2.1 3.28 2.1L9.18 2.1C9.829 2.1 10.36 2.631 10.36 3.28"/>"#,
         "lock" => r#"<path d="M3.8 7.4L12.2 7.4A1.2 1.2 0 0 1 13.4 8.6L13.4 12.8A1.2 1.2 0 0 1 12.2 14L3.8 14A1.2 1.2 0 0 1 2.6 12.8L2.6 8.6A1.2 1.2 0 0 1 3.8 7.4ZM5 7.4L5 5A3 3 0 0 1 11 5L11 7.4"/>"#,
         "eye" => r#"<path d="M2.236 8.202A0.58 0.58 0 0 1 2.236 7.798A6.235 6.235 0 0 1 13.764 7.798A0.58 0.58 0 0 1 13.764 8.202A6.235 6.235 0 0 1 2.236 8.202ZM9.74 8A1.74 1.74 0 1 1 6.26 8A1.74 1.74 0 1 1 9.74 8Z"/>"#,
+        "passkey" => r#"<path d="M8.4 5A2.4 2.4 0 1 1 3.6 5A2.4 2.4 0 1 1 8.4 5ZM2 13.4A4.1 4.1 0 0 1 8.2 10M13.6 8.6A1.8 1.8 0 1 1 10 8.6A1.8 1.8 0 1 1 13.6 8.6ZM11.8 10.4L11.8 13.8M11.8 12.4L13.2 12.4"/>"#,
         "eye-off" => r#"<path d="M7.265 3.984A6.232 6.232 0 0 1 13.764 7.798A0.58 0.58 0 0 1 13.764 8.201A6.264 6.264 0 0 1 12.927 9.645M9.209 9.252A1.74 1.74 0 0 1 6.748 6.791M11.178 11.189A6.235 6.235 0 0 1 2.236 8.202A0.58 0.58 0 0 1 2.236 7.798A6.235 6.235 0 0 1 4.815 4.815M2.2 2.2L13.8 13.8"/>"#,
         "check" => r#"<path d="M13.12 4.16L6.08 11.2L2.88 8"/>"#,
         "alert" => r#"<path d="M13.643 11.48L9.003 3.36A1.16 1.16 0 0 0 6.985 3.36L2.345 11.48A1.16 1.16 0 0 0 3.36 13.22L12.64 13.22A1.16 1.16 0 0 0 13.643 11.48ZM8 6.26L8 8.58M8 10.9L8.006 10.9"/>"#,
@@ -5523,4 +5550,25 @@ impl SettingEntry {
             None => row.child(text).into_any_element(),
         }
     }
+}
+
+/// A two-factor code as it is read out: in two halves.
+fn spaced(code: &str) -> String {
+    let (a, b) = code.split_at(code.len() / 2);
+    format!("{a} {b}")
+}
+
+/// A two-factor code and the time it has left: the seconds, and a line that runs out. Red for the last five.
+/// ponytail: the line takes 30 seconds for a full one; a rarer 60-second code starts to shrink halfway.
+fn code_left(code: &str, left: u64, p: &Pal) -> impl IntoElement {
+    let ink = if left <= 5 { p.danger } else { p.muted };
+    div()
+        .relative()
+        .child(probe("pw-code"))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(format!("2FA: {}", spaced(code)))
+        .child(div().w(px(48.)).h(px(3.)).rounded(px(2.)).bg(p.hairline).child(div().h_full().rounded(px(2.)).bg(ink).w(relative(left.min(30) as f32 / 30.))))
+        .child(div().min_w(px(28.)).text_color(ink).child(fill("{n} s", &[("n", &left.to_string())])))
 }
