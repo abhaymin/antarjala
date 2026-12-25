@@ -298,7 +298,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
 
 /// Whether pages get the browser's own passkeys: kept in Bitwarden, where the web view has none.
 fn passkeys_here(b: &Browser) -> bool {
-    !native::NATIVE_PASSKEYS && crate::vault::keeper(&b.settings) == crate::vault::Keeper::Bitwarden
+    !native::NATIVE_PASSKEYS && crate::vault::keeper(&b.settings) != crate::vault::Keeper::Extension
 }
 
 /// Bitwarden chosen while pages are open: they have passkeys from their next load.

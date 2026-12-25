@@ -276,27 +276,71 @@ const WORDS: &str = include_str!("words.txt");
 
 /// Generates a passphrase of random words, each worth 12.9 bits: six make 77.
 pub fn generate_passphrase(words: usize) -> String {
-    let all: Vec<&str> = WORDS.lines().collect();
-    (0..words.clamp(4, 20)).map(|_| all[OsRng.gen_range(0..all.len())]).collect::<Vec<_>>().join("-")
+    generate_passphrase_opts(words, "-", false, false)
 }
 
-/// Generates a strong random password with at least one character from each enabled class.
+/// Generates a configurable EFF Diceware passphrase with custom separator, capitalization, and optional digit.
+pub fn generate_passphrase_opts(words: usize, separator: &str, capitalize: bool, include_number: bool) -> String {
+    let all: Vec<&str> = WORDS.lines().collect();
+    let count = words.clamp(4, 20);
+    let sep = if separator.is_empty() { "-" } else { separator };
+    let num_at = if include_number { Some(OsRng.gen_range(0..count)) } else { None };
+    (0..count)
+        .map(|i| {
+            let mut w = all[OsRng.gen_range(0..all.len())].to_string();
+            if capitalize {
+                let mut ch = w.chars();
+                if let Some(first) = ch.next() {
+                    w = first.to_ascii_uppercase().to_string() + ch.as_str();
+                }
+            }
+            if num_at == Some(i) {
+                w.push_str(&OsRng.gen_range(0..10).to_string());
+            }
+            w
+        })
+        .collect::<Vec<_>>()
+        .join(sep)
+}
+
+/// Estimated entropy bits for a Diceware passphrase.
+pub fn entropy_bits_passphrase(words: usize, include_number: bool) -> u32 {
+    let count = words.clamp(4, 20) as f64;
+    let base = count * 7776f64.log2();
+    let extra = if include_number { 10f64.log2() } else { 0.0 };
+    (base + extra).round() as u32
+}
+
+/// Generates a strong random password with at least one character from each enabled class (ambiguous chars omitted).
 pub fn generate_password(length: usize, upper: bool, lower: bool, digits: bool, symbols: bool) -> String {
-    const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
-    const LOWER: &[u8] = b"abcdefghijkmnopqrstuvwxyz";
-    const DIGITS: &[u8] = b"23456789";
+    generate_password_opts(length, upper, lower, digits, symbols, true)
+}
+
+fn password_charsets(upper: bool, lower: bool, digits: bool, symbols: bool, avoid_ambiguous: bool) -> Vec<&'static [u8]> {
+    const UPPER_CLEAR: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const UPPER_ALL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const LOWER_CLEAR: &[u8] = b"abcdefghijkmnopqrstuvwxyz";
+    const LOWER_ALL: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+    const DIGITS_CLEAR: &[u8] = b"23456789";
+    const DIGITS_ALL: &[u8] = b"0123456789";
     const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{}";
 
-    let mut sets: Vec<&[u8]> = vec![];
-    if upper { sets.push(UPPER); }
-    if lower { sets.push(LOWER); }
-    if digits { sets.push(DIGITS); }
+    let mut sets: Vec<&'static [u8]> = vec![];
+    if upper { sets.push(if avoid_ambiguous { UPPER_CLEAR } else { UPPER_ALL }); }
+    if lower { sets.push(if avoid_ambiguous { LOWER_CLEAR } else { LOWER_ALL }); }
+    if digits { sets.push(if avoid_ambiguous { DIGITS_CLEAR } else { DIGITS_ALL }); }
     if symbols { sets.push(SYMBOLS); }
     if sets.is_empty() {
-        sets.push(LOWER);
-        sets.push(UPPER);
-        sets.push(DIGITS);
+        sets.push(if avoid_ambiguous { LOWER_CLEAR } else { LOWER_ALL });
+        sets.push(if avoid_ambiguous { UPPER_CLEAR } else { UPPER_ALL });
+        sets.push(if avoid_ambiguous { DIGITS_CLEAR } else { DIGITS_ALL });
     }
+    sets
+}
+
+/// Generates a strong random password with configurable character classes and ambiguity avoidance.
+pub fn generate_password_opts(length: usize, upper: bool, lower: bool, digits: bool, symbols: bool, avoid_ambiguous: bool) -> String {
+    let sets = password_charsets(upper, lower, digits, symbols, avoid_ambiguous);
     let len = length.clamp(8, 128).max(sets.len());
     let mut pool: Vec<u8> = Vec::new();
     for s in &sets {
@@ -317,6 +361,14 @@ pub fn generate_password(length: usize, upper: bool, lower: bool, digits: bool, 
         out.swap(i, j);
     }
     String::from_utf8(out).unwrap_or_default()
+}
+
+/// Estimated entropy bits for a random password generated with the given options.
+pub fn entropy_bits_password(length: usize, upper: bool, lower: bool, digits: bool, symbols: bool, avoid_ambiguous: bool) -> u32 {
+    let sets = password_charsets(upper, lower, digits, symbols, avoid_ambiguous);
+    let pool_len: usize = sets.iter().map(|s| s.len()).sum();
+    let len = length.clamp(8, 128).max(sets.len()) as f64;
+    (len * (pool_len as f64).log2()).round() as u32
 }
 
 /// Multi-label public suffixes and shared hosting domains so e.g. `a.github.io` never matches `b.github.io`.
@@ -534,5 +586,17 @@ mod tests {
         assert!(p.chars().any(|c| c.is_ascii_lowercase()));
         assert!(p.chars().any(|c| c.is_ascii_digit()));
         assert!(p.chars().any(|c| !c.is_ascii_alphanumeric()));
+        assert!(!p.chars().any(|c| matches!(c, '0' | '1' | 'O' | 'I' | 'l')));
+
+        let digits_only = generate_password_opts(16, false, false, true, false, false);
+        assert_eq!(digits_only.len(), 16);
+        assert!(digits_only.chars().all(|c| c.is_ascii_digit()));
+        assert!(entropy_bits_password(20, true, true, true, true, true) > entropy_bits_password(16, false, false, true, false, false));
+
+        let phrase = generate_passphrase_opts(5, "_", true, true);
+        assert!(phrase.split('_').count() >= 5);
+        assert!(phrase.chars().any(|c| c.is_ascii_uppercase()));
+        assert!(phrase.chars().any(|c| c.is_ascii_digit()));
+        assert!(entropy_bits_passphrase(6, true) > entropy_bits_passphrase(4, false));
     }
 }

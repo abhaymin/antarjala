@@ -6,7 +6,8 @@
 
 use crate::bitwarden;
 use crate::crypto;
-use crate::vault::{Passkey, VaultEntry, VaultUri};
+use crate::store;
+use crate::vault::{self as self_vault, Passkey, VaultEntry, VaultUri};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
@@ -166,11 +167,43 @@ fn target<'a>(a: &Asked, o: &Value, entries: &'a [VaultEntry]) -> Option<(&'a Va
         .map(|e| (e, false))
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Store {
+    Bitwarden,
+    SelfVault,
+}
+
+impl Store {
+    fn current() -> Self {
+        if store::load_settings().passwords == "bitwarden" {
+            Store::Bitwarden
+        } else {
+            Store::SelfVault
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Store::Bitwarden => "Bitwarden",
+            Store::SelfVault => "Vault",
+        }
+    }
+}
+
 /// What to put to the person: {text, with, password, choices: [{id, label}], fail}. With no choices there
 /// is only Close, and the page hears `fail`. Or {error: {name, message}}, for the page at once.
 pub fn ask(kind: &str, url: &str, o: &Value, t: &Trust) -> Value {
+    ask_in(Store::current(), kind, url, o, t)
+}
+
+fn ask_in(which: Store, kind: &str, url: &str, o: &Value, t: &Trust) -> Value {
     let a = asked(kind, url, o).map(|a| Asked { free: t.free, ..a });
-    a.and_then(|a| bitwarden::lend(t.key.as_deref().map(|k| &k[..]), || card(&a, o))).unwrap_or_else(|(name, why)| json!({ "error": { "name": name, "message": why } }))
+    match (a, which) {
+        (Err((name, why)), _) => json!({ "error": { "name": name, "message": why } }),
+        (Ok(a), Store::Bitwarden) => bitwarden::lend(t.key.as_deref().map(|k| &k[..]), || card(which, &a, o))
+            .unwrap_or_else(|(name, why)| json!({ "error": { "name": name, "message": why } })),
+        (Ok(a), Store::SelfVault) => card(which, &a, o).unwrap_or_else(|(name, why)| json!({ "error": { "name": name, "message": why } })),
+    }
 }
 
 /// `who` left out is the site, for an account without a name.
@@ -183,7 +216,11 @@ fn go(label: &str) -> Value {
     json!([{ "id": "", "label": label }])
 }
 
-fn card(a: &Asked, o: &Value) -> Result<Value, No> {
+fn card(which: Store, a: &Asked, o: &Value) -> Result<Value, No> {
+    if which == Store::SelfVault {
+        let seen = self_vault::peek(|all, verified| question_for(which, a, o, all, verified));
+        return Ok(seen.unwrap_or_else(|_| say(a, "Vault is locked. Enter your master password to use a passkey on {site}.", "", true, go("Continue"), "NotAllowedError")));
+    }
     const LOCKED: &str = "Bitwarden is locked. Enter your master password to use a passkey on {site}.";
     if !bitwarden::status().connected {
         return Ok(say(a, "Sign in to Bitwarden in Settings › Passwords to use a passkey on {site}.", "", false, json!([]), "NotAllowedError"));
@@ -195,18 +232,35 @@ fn card(a: &Asked, o: &Value) -> Result<Value, No> {
             let _ = bitwarden::sync();
         }
     }
-    let seen = bitwarden::peek(|all, verified| question(a, o, all, verified));
+    let seen = bitwarden::peek(|all, verified| question_for(which, a, o, all, verified));
     Ok(seen.unwrap_or_else(|_| say(a, LOCKED, "", true, go("Continue"), "NotAllowedError")))
 }
 
 /// With the vault open: what is asked of the person, given its logins and whether they just proved it is them.
+#[cfg(test)]
 fn question(a: &Asked, o: &Value, all: &[VaultEntry], verified: bool) -> Value {
+    question_for(Store::Bitwarden, a, o, all, verified)
+}
+
+fn question_for(which: Store, a: &Asked, o: &Value, all: &[VaultEntry], verified: bool) -> Value {
     let needs = |reprompt: bool| a.wants(reprompt, verified);
-    let check = || say(a, "{site} wants to be sure it's you. Enter your Bitwarden master password.", "", true, go("Continue"), "NotAllowedError");
+    let check = || {
+        let msg = if which == Store::Bitwarden {
+            "{site} wants to be sure it's you. Enter your Bitwarden master password."
+        } else {
+            "{site} wants to be sure it's you. Enter your vault master password."
+        };
+        say(a, msg, "", true, go("Continue"), "NotAllowedError")
+    };
     if !a.create {
         let found = matching(a, all);
         if found.is_empty() {
-            return say(a, "There is no passkey for {site} in Bitwarden.", "", false, json!([]), "NotAllowedError");
+            let msg = if which == Store::Bitwarden {
+                "There is no passkey for {site} in Bitwarden."
+            } else {
+                "There is no passkey for {site} in your vault."
+            };
+            return say(a, msg, "", false, json!([]), "NotAllowedError");
         }
         if needs(found.iter().any(|f| f.2)) {
             return check();
@@ -220,23 +274,39 @@ fn question(a: &Asked, o: &Value, all: &[VaultEntry], verified: bool) -> Value {
     let name = |k: &str| shown(o["user"][k].as_str().unwrap_or(""));
     let who = if name("name").is_empty() { name("displayName") } else { name("name") };
     if all.iter().any(|e| e.passkeys.iter().any(|p| p.rp == a.rp && a.listed.contains(&p.id))) {
-        return say(a, "Bitwarden already has a passkey for this account on {site}.", "", false, json!([]), "InvalidStateError");
+        let msg = if which == Store::Bitwarden {
+            "Bitwarden already has a passkey for this account on {site}."
+        } else {
+            "Your vault already has a passkey for this account on {site}."
+        };
+        return say(a, msg, "", false, json!([]), "InvalidStateError");
     }
     let to = target(a, o, all);
     if needs(to.is_some_and(|t| t.0.reprompt)) {
         return check();
     }
-    match to {
-        Some((_, true)) => say(a, "Replace the passkey for {who} on {site} in Bitwarden?", &who, false, go("Replace"), "NotAllowedError"),
-        _ => say(a, "Save a passkey for {who} on {site} to Bitwarden?", &who, false, go("Save"), "NotAllowedError"),
+    match (which, to) {
+        (Store::Bitwarden, Some((_, true))) => say(a, "Replace the passkey for {who} on {site} in Bitwarden?", &who, false, go("Replace"), "NotAllowedError"),
+        (Store::Bitwarden, _) => say(a, "Save a passkey for {who} on {site} to Bitwarden?", &who, false, go("Save"), "NotAllowedError"),
+        (Store::SelfVault, Some((_, true))) => say(a, "Replace the passkey for {who} on {site} in your vault?", &who, false, go("Replace"), "NotAllowedError"),
+        (Store::SelfVault, _) => say(a, "Save a passkey for {who} on {site} to your vault?", &who, false, go("Save"), "NotAllowedError"),
     }
 }
 
 /// The person said yes: makes and saves the passkey, or signs with the chosen one. Everything is checked
 /// again. {ok: the credential, as its toJSON() writes it} or {error}.
 pub fn answer(kind: &str, url: &str, o: &Value, choice: &str, t: &Trust) -> Value {
+    answer_in(Store::current(), kind, url, o, choice, t)
+}
+
+fn answer_in(which: Store, kind: &str, url: &str, o: &Value, choice: &str, t: &Trust) -> Value {
     let a = asked(kind, url, o).map(|a| Asked { free: t.free, ..a });
-    let said = a.and_then(|a| bitwarden::lend(t.key.as_deref().map(|k| &k[..]), || if a.create { create(&a, o) } else { get(&a, choice) }));
+    let said = match (a, which) {
+        (Err(e), _) => Err(e),
+        (Ok(a), Store::Bitwarden) => bitwarden::lend(t.key.as_deref().map(|k| &k[..]), || if a.create { create(which, &a, o) } else { get(which, &a, choice) }),
+        (Ok(a), Store::SelfVault) => if a.create { create(which, &a, o) } else { get(which, &a, choice) },
+    };
+    let _ = which.label();
     said.map_or_else(|(name, why)| json!({ "error": { "name": name, "message": why } }), |c| json!({ "ok": c }))
 }
 
@@ -283,7 +353,7 @@ fn attestation(auth: &[u8]) -> Vec<u8> {
     o
 }
 
-fn create(a: &Asked, o: &Value) -> Result<Value, No> {
+fn create(which: Store, a: &Asked, o: &Value) -> Result<Value, No> {
     let rng = SystemRandom::new();
     let key = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).map_err(failed)?;
     let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, key.as_ref(), &rng).map_err(failed)?;
@@ -314,7 +384,7 @@ fn create(a: &Asked, o: &Value) -> Result<Value, No> {
         user: p.user.clone(),
         ..Default::default()
     };
-    let verified = bitwarden::peek(|all, verified| {
+    let check = |all: &[VaultEntry], verified: bool| -> Result<bool, No> {
         if all.iter().any(|e| e.passkeys.iter().any(|p| p.rp == a.rp && a.listed.contains(&p.id))) {
             return no("InvalidStateError", "There is a passkey for this account already.");
         }
@@ -329,9 +399,17 @@ fn create(a: &Asked, o: &Value) -> Result<Value, No> {
             }
         }
         Ok(verified)
-    })
-    .map_err(failed)??;
-    bitwarden::save_passkey(entry, &p).map_err(failed)?;
+    };
+    let verified = match which {
+        Store::Bitwarden => bitwarden::peek(check).map_err(failed)??,
+        Store::SelfVault => self_vault::peek(check).map_err(failed)??,
+    };
+    match which {
+        Store::Bitwarden => bitwarden::save_passkey(entry, &p).map_err(failed)?,
+        Store::SelfVault => {
+            self_vault::save_passkey(entry, &p).map_err(failed)?;
+        }
+    };
     let auth = auth_data(&a.rp, a.checked(verified), 0, Some((&p.id, &point)));
     // The public key as SubjectPublicKeyInfo: a fixed start for P-256, then the point.
     let mut spki = vec![0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00];
@@ -358,12 +436,21 @@ fn chosen(a: &Asked, choice: &str, all: &[VaultEntry], verified: bool) -> Result
     Ok((p, item))
 }
 
-fn get(a: &Asked, choice: &str) -> Result<Value, No> {
-    let (mut p, item, verified) = bitwarden::peek(|all, verified| chosen(a, choice, all, verified).map(|(p, e)| (p, e, verified))).map_err(failed)??;
+fn get(which: Store, a: &Asked, choice: &str) -> Result<Value, No> {
+    let pick = |all: &[VaultEntry], verified: bool| chosen(a, choice, all, verified).map(|(p, e)| (p, e, verified));
+    let (mut p, item, verified) = match which {
+        Store::Bitwarden => bitwarden::peek(pick).map_err(failed)??,
+        Store::SelfVault => self_vault::peek(pick).map_err(failed)??,
+    };
     // One that counts its uses (made elsewhere) counts this one, on the server first. Ours don't count.
     if p.counter > 0 {
         p.counter = p.counter.checked_add(1).ok_or_else(|| failed("The passkey can't be used any more."))?;
-        bitwarden::save_passkey(VaultEntry { pass: String::new(), user: String::new(), ..item }, &p).map_err(failed)?;
+        match which {
+            Store::Bitwarden => bitwarden::save_passkey(VaultEntry { pass: String::new(), user: String::new(), ..item }, &p).map_err(failed)?,
+            Store::SelfVault => {
+                self_vault::save_passkey(VaultEntry { pass: String::new(), user: String::new(), ..item }, &p).map_err(failed)?;
+            }
+        };
     }
     let (auth, client) = (auth_data(&a.rp, a.checked(verified), p.counter, None), client_data(a));
     let signature = sign(&p.key, &[&auth[..], &Sha256::digest(&client)[..]].concat()).map_err(failed)?;
@@ -480,5 +567,32 @@ mod tests {
         assert_eq!(stored_bytes("00010203-0405-0607-0809-0a0b0c0d0e0f"), Some((0..16).collect()));
         assert_eq!(stored_bytes("b64.AQID"), Some(vec![1, 2, 3]));
         assert_eq!(stored_bytes("nope"), None);
+    }
+
+    #[test]
+    fn self_vault_passkey_create_and_get_roundtrip() {
+        let (_one, dir) = store::test_home();
+        let key = crypto::random_sym_key();
+        self_vault::unlock_device_key(&*key).unwrap();
+        let create_opts = json!({
+            "challenge": "AQIDBA",
+            "rp": { "id": "example.com", "name": "Example" },
+            "user": { "id": "AQ", "name": "alice@example.com", "displayName": "Alice" },
+            "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+            "authenticatorSelection": { "residentKey": "required" }
+        });
+        let trust = Trust { free: true, key: None };
+        let asked_card = ask_in(Store::SelfVault, "create", "https://example.com/", &create_opts, &trust);
+        assert_eq!(asked_card["password"], false);
+        assert_eq!(asked_card["text"], "Save a passkey for {who} on {site} to your vault?");
+        let made = answer_in(Store::SelfVault, "create", "https://example.com/", &create_opts, "", &trust);
+        let cred_id = made["ok"]["id"].as_str().expect("credential id").to_string();
+
+        let get_opts = json!({ "challenge": "BQYHCA", "rpId": "example.com" });
+        let signed = answer_in(Store::SelfVault, "get", "https://example.com/", &get_opts, &cred_id, &trust);
+        assert!(signed["ok"]["response"]["signature"].as_str().is_some(), "unexpected sign response: {signed}");
+
+        self_vault::lock();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

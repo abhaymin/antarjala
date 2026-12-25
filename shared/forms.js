@@ -27,6 +27,37 @@
     for (var i = 0; i < all.length; i++) if (all[i].offsetParent !== null) return all[i];
     return all[0] || null;
   }
+  function visiblePasswords(scope) {
+    return Array.prototype.slice.call((scope || document).querySelectorAll('input[type=password]')).filter(function (el) {
+      return el.offsetParent !== null && !el.disabled && !el.readOnly;
+    });
+  }
+  function isNewPasswordField(el) {
+    if (!(el instanceof HTMLInputElement) || el.type !== 'password') return false;
+    var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    if (ac.split(/\s+/).indexOf('new-password') >= 0) return true;
+    var list = visiblePasswords(el.form || document);
+    return list.length >= 2 && list.indexOf(el) > 0;
+  }
+  // Prefer autocomplete="new-password", else on change-password forms pick the new (different) value.
+  function newPassword(scope) {
+    var list = visiblePasswords(scope);
+    if (!list.length) return password(scope);
+    for (var i = 0; i < list.length; i++) {
+      var ac = (list[i].getAttribute('autocomplete') || '').toLowerCase();
+      if (ac.split(/\s+/).indexOf('new-password') >= 0 && list[i].value) return list[i];
+    }
+    if (list.length >= 2) {
+      var first = list[0].value;
+      for (var j = list.length - 1; j >= 1; j--) {
+        if (list[j].value && list[j].value !== first) return list[j];
+      }
+      for (var k = list.length - 1; k >= 0; k--) {
+        if (list[k].value) return list[k];
+      }
+    }
+    return list[0];
+  }
   function userFor(p) {
     if (!p) return null;
     var scope = (p && p.form) || document;
@@ -137,13 +168,18 @@
     last = said;
     post({ kind: 'sent', user: u ? u.value : '', pass: p.value });
   }
-  document.addEventListener('submit', function (e) { sent(password(e.target)); }, true);
+  document.addEventListener('submit', function (e) { sent(newPassword(e.target)); }, true);
   document.addEventListener('click', function (e) {
     var b = e.target && e.target.closest && e.target.closest('button,input[type=submit],[role=button]');
-    if (b) sent(password(b.form || document));
+    if (b) sent(newPassword(b.form || document));
   }, true);
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && e.target && e.target.type === 'password') sent(e.target);
+    if (e.key === 'Enter' && e.target && e.target.type === 'password') sent(newPassword(e.target.form || document));
+  }, true);
+  document.addEventListener('change', function (e) {
+    if (e.target && isNewPasswordField(e.target) && e.target.value) {
+      sent(newPassword(e.target.form || document));
+    }
   }, true);
 
   var menu = null, field = null, menuMode = 'pass';
@@ -158,8 +194,13 @@
   function onPress(e) {
     if (!e.isTrusted) return;
     if (menu && e.composedPath()[0] !== menu && !menu.contains(e.target)) close();
-    if (signIn(e.target)) { field = e.target; post({ kind: 'focus', mode: 'pass' }); }
-    else if (isTotpField(e.target)) { field = e.target; post({ kind: 'focus', mode: 'totp' }); }
+    if (signIn(e.target)) {
+      field = e.target;
+      post({ kind: 'focus', mode: isNewPasswordField(e.target) ? 'new_pass' : 'pass' });
+    } else if (isTotpField(e.target)) {
+      field = e.target;
+      post({ kind: 'focus', mode: 'totp' });
+    }
   }
   document.addEventListener('mousedown', onPress, true);
   document.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'mouse') onPress(e); }, true);
@@ -218,16 +259,16 @@
       .sort(function (a, b) { return rank(a) - rank(b); });
   }
   // users: the site's sign-ins by name; locked: the password manager's name when it needs unlocking.
-  // mode: 'pass' (default) or 'totp'; preferUser: optional username just used on step 1.
+  // mode: 'pass' (default), 'new_pass', or 'totp'; preferUser: optional username just used on step 1.
   window.__searchAccounts = function (users, locked, mode, preferUser) {
     close();
-    menuMode = mode === 'totp' ? 'totp' : 'pass';
+    menuMode = mode === 'totp' ? 'totp' : (mode === 'new_pass' ? 'new_pass' : 'pass');
     if (menuMode === 'totp') {
       var tf = (field && isTotpField(field)) ? field : totpField(document);
       if (!tf) return;
       field = tf;
     }
-    if (!field || (!users.length && !locked)) return;
+    if (!field || (menuMode !== 'new_pass' && !users.length && !locked)) return;
     var r = field.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return;
     menu = document.createElement('div');
@@ -265,6 +306,9 @@
     } else if (menuMode === 'totp') {
       note('Authenticator code');
     }
+    if (menuMode === 'new_pass') {
+      row('Generate strong password…', { kind: 'generate' });
+    }
     inOrder(users, preferUser).forEach(function (u) {
       if (menuMode === 'totp') {
         row((u || '(no name)') + ' · 2FA', { kind: 'fill_totp', user: u });
@@ -287,6 +331,29 @@
     if (u && user) set(u, user);
     set(p, pass);
     last = (u ? u.value : '') + '\n' + pass;
+    close();
+  };
+  window.__searchFillGenerated = function (pass) {
+    if (!pass) return;
+    var p = (field && field.type === 'password') ? field : newPassword((field && field.form) || document);
+    if (!p) return;
+    var scope = p.form || document;
+    var list = visiblePasswords(scope);
+    var idx = list.indexOf(p);
+    var u = userFor(list[0] || p);
+    set(p, pass);
+    // Also fill sibling confirm-password input when changing/creating a password.
+    if (idx >= 0) {
+      for (var i = idx + 1; i < list.length; i++) {
+        var ac = (list[i].getAttribute('autocomplete') || '').toLowerCase();
+        var nm = ((list[i].name || '') + ' ' + (list[i].id || '') + ' ' + (list[i].placeholder || '')).toLowerCase();
+        if (ac.indexOf('new-password') >= 0 || /(confirm|repeat|retype|again|verify)/.test(nm) || !list[i].value) {
+          set(list[i], pass);
+        }
+      }
+    }
+    last = (u ? u.value : '') + '\n' + pass;
+    post({ kind: 'sent', user: u ? u.value : '', pass: pass });
     close();
   };
   window.__searchFillTotp = function (code) {

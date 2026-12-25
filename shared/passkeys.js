@@ -83,6 +83,7 @@
     if (said.send) { if (waiting[id]) tell(Object.assign({ code: said.send }, waiting[id].ask)); return; }
     var w = settle(id);
     if (!w) return;
+    if (said.fallback) { was[w.what](w.rawOptions).then(w.yes, w.no); return; }
     if (said.ok) w.yes(credential(said.ok)); else w.no(fault(said.error));
   } });
 
@@ -110,7 +111,7 @@
       var m = { kind: what, id: id, options: asked(what, o) };
       function give(why) { if (settle(id)) { tell({ kind: 'cancel', id: id }); no(why); } }
       var stop = function () { give(signal.reason); };
-      waiting[id] = { ask: m, yes: yes, no: no, signal: signal, stop: stop, timer: setTimeout(function () {
+      waiting[id] = { ask: m, what: what, rawOptions: options, yes: yes, no: no, signal: signal, stop: stop, timer: setTimeout(function () {
         give(new DOMException('The request timed out.', 'NotAllowedError'));
       }, Math.min(600000, Math.max(60000, Number(o.timeout) || 300000))) };
       if (signal) signal.addEventListener('abort', stop);

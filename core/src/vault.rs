@@ -35,26 +35,55 @@ pub struct VaultEntry {
     /// "self" or "bitwarden"
     pub source: String,
     pub org_id: Option<String>,
-    /// Bitwarden's only, in memory only: never written to our own vault or its export.
-    #[serde(skip)]
+    /// Passkeys stored inside either Bitwarden or our encrypted self-vault (`vault.enc`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passkeys: Vec<Passkey>,
     /// Its owner wants the master password again before it is used.
     #[serde(skip)]
     pub reprompt: bool,
 }
 
-/// A passkey, as Bitwarden keeps one in a login.
-#[derive(Clone, Default, PartialEq)]
+mod b64_bytes {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
+    use serde::{Deserialize, Deserializer, Serializer};
+    pub fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&B64.encode(v))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let s = String::deserialize(d)?;
+        B64.decode(s.trim_end_matches('=')).map_err(serde::de::Error::custom)
+    }
+}
+
+mod b64_zeroizing {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
+    use serde::{Deserialize, Deserializer, Serializer};
+    use zeroize::Zeroizing;
+    pub fn serialize<S: Serializer>(v: &Zeroizing<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&B64.encode(&**v))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Zeroizing<Vec<u8>>, D::Error> {
+        let s = String::deserialize(d)?;
+        B64.decode(s.trim_end_matches('=')).map(Zeroizing::new).map_err(serde::de::Error::custom)
+    }
+}
+
+/// A passkey, as Bitwarden and our encrypted self-vault keep one in a login.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(default)]
 pub struct Passkey {
+    #[serde(with = "b64_bytes")]
     pub id: Vec<u8>,
     /// The id as it is stored: a UUID, or "b64." and the bytes.
     pub stored_id: String,
     pub rp: String,
     pub rp_name: String,
+    #[serde(with = "b64_bytes")]
     pub handle: Vec<u8>,
     pub user: String,
     pub display: String,
     /// PKCS#8, P-256.
+    #[serde(with = "b64_zeroizing")]
     pub key: Zeroizing<Vec<u8>>,
     pub counter: u32,
     pub discoverable: bool,
@@ -72,6 +101,9 @@ impl VaultEntry {
         self.pass.zeroize();
         self.totp.zeroize();
         self.notes.zeroize();
+        for pk in &mut self.passkeys {
+            pk.key.zeroize();
+        }
     }
 
     pub fn host(&self) -> String {
@@ -563,6 +595,9 @@ pub fn save_entry(mut entry: VaultEntry) -> Result<(String, Option<VaultEntry>),
             if entry.notes.is_empty() {
                 entry.notes = st.entries[idx].notes.clone();
             }
+            if entry.passkeys.is_empty() {
+                entry.passkeys = st.entries[idx].passkeys.clone();
+            }
             let old = std::mem::replace(&mut st.entries[idx], entry.clone());
             Some(old)
         } else {
@@ -595,6 +630,56 @@ pub(crate) fn edited(was: &VaultEntry, new: VaultEntry) -> VaultEntry {
 pub fn edit_entry(new: VaultEntry) -> Result<(String, Option<VaultEntry>), String> {
     let was = get_entry(&new.id)?;
     save_entry(edited(&was, new))
+}
+
+/// Reads unlocked self-vault entries without copying secrets out unnecessarily.
+pub fn peek<T>(f: impl FnOnce(&[VaultEntry], bool) -> T) -> Result<T, String> {
+    let s = store::load_settings();
+    let mut st = state().lock().unwrap();
+    st.sync_home();
+    st.check_auto_lock(s.vault_lock_minutes);
+    if !st.unlocked {
+        return Err("locked".into());
+    }
+    st.touch();
+    Ok(f(&st.entries, st.has_master))
+}
+
+/// Saves or replaces a passkey on an existing self-vault entry, or creates a new login entry for it.
+pub fn save_passkey(mut entry: VaultEntry, pk: &Passkey) -> Result<String, String> {
+    let s = store::load_settings();
+    let mut st = state().lock().unwrap();
+    st.sync_home();
+    st.check_auto_lock(s.vault_lock_minutes);
+    if !st.unlocked {
+        return Err("locked".into());
+    }
+    st.touch();
+    let now = store::now();
+    entry.source = "self".into();
+    if let Some(idx) = st.entries.iter().position(|e| !entry.id.is_empty() && e.id == entry.id) {
+        let target = &mut st.entries[idx];
+        if let Some(pi) = target.passkeys.iter().position(|x| x.rp == pk.rp && x.handle == pk.handle) {
+            target.passkeys[pi] = pk.clone();
+        } else {
+            target.passkeys.push(pk.clone());
+        }
+        target.updated = now;
+        let saved_id = target.id.clone();
+        persist(&st)?;
+        return Ok(saved_id);
+    }
+    entry.id = new_id();
+    entry.created = now;
+    entry.updated = now;
+    if entry.name.trim().is_empty() {
+        entry.name = pk.rp.clone();
+    }
+    entry.passkeys = vec![pk.clone()];
+    let saved_id = entry.id.clone();
+    st.entries.push(entry);
+    persist(&st)?;
+    Ok(saved_id)
 }
 
 pub fn delete_entry(id: &str) -> Result<Option<VaultEntry>, String> {
@@ -888,6 +973,26 @@ mod tests {
         lock();
         unlock_device_key(&kept).unwrap();
         assert_eq!(count(), 1);
+        // Self-vault passkey persistence roundtrip.
+        let pk = Passkey {
+            id: vec![1, 2, 3, 4],
+            stored_id: "b64.AQIDBA".into(),
+            rp: "example.com".into(),
+            rp_name: "Example".into(),
+            handle: vec![9, 8, 7],
+            user: "al".into(),
+            display: "Al".into(),
+            key: Zeroizing::new(vec![42; 32]),
+            counter: 0,
+            discoverable: true,
+        };
+        save_passkey(get_entry(&id).unwrap(), &pk).unwrap();
+        assert!(list_for_url("https://c.example/", true).unwrap()[0].has_passkey);
+        lock();
+        unlock_device_key(&kept).unwrap();
+        assert_eq!(get_entry(&id).unwrap().passkeys.len(), 1);
+        assert_eq!(&*get_entry(&id).unwrap().passkeys[0].key, &[42; 32]);
+
         delete_entry(&id).unwrap();
         assert_eq!(count(), 0);
         lock();

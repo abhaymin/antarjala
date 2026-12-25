@@ -762,7 +762,8 @@ impl Browser {
                             .tooltip(named("Downloads"))
                             .on_click(cx.listener(|b, _, w, cx| b.open_panel("downloads", w, cx)))
                     })
-                    .child(
+                    .child({
+                        let pw_pending = self.vault_save.is_some();
                         div()
                             .id("pw-door")
                             .relative()
@@ -773,12 +774,15 @@ impl Browser {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .text_color(p.muted)
+                            .text_color(if pw_pending { rgb(LAGOON).into() } else { p.muted })
                             .hover(|st| st.bg(p.hover).text_color(p.ink))
                             .child(icon("key", 15.))
+                            .when(pw_pending, |d| {
+                                d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(rgb(LAGOON)))
+                            })
                             .tooltip(named("Passwords"))
-                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("passwords", w, cx))),
-                    )
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("passwords", w, cx)))
+                    })
                     .when(self.settings.ai_enabled, |d| {
                         d.child(
                             div()
@@ -1133,7 +1137,8 @@ impl Browser {
                             .tooltip(named("Downloads"))
                             .on_click(cx.listener(|b, _, w, cx| b.open_panel("downloads", w, cx)))
                     })
-                    .child(
+                    .child({
+                        let pw_pending = self.vault_save.is_some();
                         div()
                             .id("pw-door")
                             .relative()
@@ -1144,12 +1149,15 @@ impl Browser {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .text_color(p.muted)
+                            .text_color(if pw_pending { rgb(LAGOON).into() } else { p.muted })
                             .hover(|st| st.bg(p.hover).text_color(p.ink))
                             .child(icon("key", 15.))
+                            .when(pw_pending, |d| {
+                                d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(rgb(LAGOON)))
+                            })
                             .tooltip(named("Passwords"))
-                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("passwords", w, cx))),
-                    )
+                            .on_click(cx.listener(|b, _, w, cx| b.open_panel("passwords", w, cx)))
+                    })
                     .when(self.settings.ai_enabled, |d| {
                         d.child(
                             div()
@@ -2097,6 +2105,7 @@ impl Browser {
             row = row.child(button(("passkey-yes", i), label, p, cx, move |b, w, cx| crate::vault::passkey_yes(b, &id, w, cx)).when(a.busy, |d| d.opacity(0.5)));
         }
         let no = if a.choices.is_empty() { "Close" } else { "Not now" };
+        row = row.child(button("passkey-ext", "Use external", p, cx, |b, _, cx| crate::vault::passkey_fallback(b, cx)));
         row = row.child(button("passkey-no", no, p, cx, |b, _, cx| crate::vault::passkey_decline(b, cx)));
         Some(
             div().absolute().bottom(px(if self.offer.is_some() { 64. } else { 12. })).left_0().right_0().flex().justify_center().child(
@@ -3154,8 +3163,11 @@ impl Browser {
                     .when(unlocked, |d| {
                         d.child(icon_button("pw-add", "plus", "Add login", p, cx, |b, w, cx| b.pw_start_add(w, cx)))
                             .child(icon_button("pw-gen", "key", "Generate", p, cx, |b, _, cx| {
-                                let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
-                                crate::vault::copy_secret(b, pw, cx);
+                                b.pw_gen_open = !b.pw_gen_open;
+                                if b.pw_gen_open && b.pw_gen_preview.is_empty() {
+                                    b.pw_gen_refresh();
+                                }
+                                cx.notify();
                             }))
                             .child(icon_button(
                                 "pw-hibp",
@@ -3248,6 +3260,186 @@ impl Browser {
                 content = content.child(div().text_size(px(12.5)).text_color(p.danger).child(self.vault_hibp_error.clone()));
             }
 
+            if let Some(ps) = self.vault_save.clone() {
+                let title_key = if ps.is_update { "Update" } else { "Save" };
+                let who = if ps.user.is_empty() { tr("this sign-in").to_string() } else { ps.user.clone() };
+                let ps_edit = ps.clone();
+                content = content.child(
+                    div()
+                        .p(px(12.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(rgb(LAGOON))
+                        .bg(p.hover)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().text_color(rgb(LAGOON)).child(icon("key", 16.)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(160.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(format!("{} · {}", ps.host.trim_start_matches("www."), who)))
+                                .child(div().text_size(px(11.5)).text_color(p.muted).child(tr("Pending password"))),
+                        )
+                        .child(button("pw-pending-edit", "Edit", p, cx, move |b, w, cx| {
+                            b.pw_edit_id = ps_edit.existing_id.clone();
+                            b.pw_name.update(cx, |s, cx| s.set_value(ps_edit.host.trim_start_matches("www.").to_string(), w, cx));
+                            b.pw_url.update(cx, |s, cx| s.set_value(ps_edit.url.clone(), w, cx));
+                            b.pw_user.update(cx, |s, cx| s.set_value(ps_edit.user.clone(), w, cx));
+                            b.pw_pass.update(cx, |s, cx| s.set_value(ps_edit.pass.clone(), w, cx));
+                            b.pw_totp.update(cx, |s, cx| s.set_value("", w, cx));
+                            b.pw_notes.update(cx, |s, cx| s.set_value("", w, cx));
+                            b.pw_form_open = true;
+                            cx.notify();
+                        }))
+                        .child(button("pw-pending-dismiss", "Close", p, cx, |b, _, cx| {
+                            b.vault_save = None;
+                            cx.notify();
+                        }))
+                        .child(icon_button("pw-pending-save", "check", title_key, p, cx, |b, _, cx| {
+                            crate::vault::commit_pending_save(b, cx);
+                        })),
+                );
+            }
+
+            if self.pw_gen_open {
+                let s = self.settings.clone();
+                let is_phrase = s.gen_mode == "passphrase";
+                let mut gen_card = div()
+                    .p(px(14.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(p.hairline)
+                    .bg(p.hover)
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tr("Generate")))
+                            .child(choices("gen-mode", &[("password".into(), "Password".into()), ("passphrase".into(), "Passphrase".into())], &s.gen_mode, p, cx, |b, v| {
+                                b.settings.gen_mode = v;
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                            }))
+                            .child(div().flex_1())
+                            .child(div().text_size(px(11.5)).text_color(p.muted).child(format!("{} bits", self.pw_gen_bits)))
+                            .child(icon_button("gen-close", "close", "Close", p, cx, |b, _, cx| {
+                                b.pw_gen_open = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .px(px(12.))
+                            .py(px(9.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(p.faint)
+                            .bg(p.ground)
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().flex_1().min_w_0().text_size(px(13.)).child(self.pw_gen_preview.clone()))
+                            .child(icon_button("gen-regen", "reload", "Regenerate", p, cx, |b, _, cx| {
+                                b.pw_gen_refresh();
+                                cx.notify();
+                            }))
+                            .child(icon_button("gen-copy", "copy", "Copy", p, cx, |b, _, cx| {
+                                let v = b.pw_gen_preview.clone();
+                                if !v.is_empty() {
+                                    crate::vault::copy_secret(b, v, cx);
+                                }
+                            }))
+                            .child(icon_button("gen-use", "check", "Use", p, cx, |b, w, cx| {
+                                let v = b.pw_gen_preview.clone();
+                                if !v.is_empty() {
+                                    b.pw_pass.update(cx, |st, cx| st.set_value(v, w, cx));
+                                    if !b.pw_form_open {
+                                        b.pw_form_open = true;
+                                    }
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                if is_phrase {
+                    let word_opts = [("4".into(), "4".into()), ("5".into(), "5".into()), ("6".into(), "6".into()), ("8".into(), "8".into())];
+                    let sep_opts = [("-".into(), "-".into()), (".".into(), ".".into()), ("_".into(), "_".into()), (" ".into(), "Space".into())];
+                    gen_card = gen_card
+                        .child(div().flex().flex_wrap().items_center().gap(px(12.))
+                            .child(choices("gen-words", &word_opts, &s.gen_words.to_string(), p, cx, |b, v| {
+                                b.settings.gen_words = v.parse().unwrap_or(6);
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                            }))
+                            .child(choices("gen-sep", &sep_opts, &s.gen_separator, p, cx, |b, v| {
+                                b.settings.gen_separator = v;
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                            }))
+                            .child(button("gen-cap", if s.gen_capitalize { "A–z ✓" } else { "A–z" }, p, cx, |b, _, cx| {
+                                b.settings.gen_capitalize = !b.settings.gen_capitalize;
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                                cx.notify();
+                            }))
+                            .child(button("gen-num", if s.gen_include_number { "0–9 ✓" } else { "0–9" }, p, cx, |b, _, cx| {
+                                b.settings.gen_include_number = !b.settings.gen_include_number;
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                                cx.notify();
+                            })));
+                } else {
+                    let len_opts = [("12".into(), "12".into()), ("16".into(), "16".into()), ("20".into(), "20".into()), ("24".into(), "24".into()), ("32".into(), "32".into())];
+                    gen_card = gen_card
+                        .child(div().flex().flex_wrap().items_center().gap(px(8.))
+                            .child(choices("gen-len", &len_opts, &s.gen_length.to_string(), p, cx, |b, v| {
+                                b.settings.gen_length = v.parse().unwrap_or(20);
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                            }))
+                            .child(button("gen-upper", if s.gen_upper { "A–Z ✓" } else { "A–Z" }, p, cx, |b, _, cx| {
+                                b.settings.gen_upper = !b.settings.gen_upper;
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                                cx.notify();
+                            }))
+                            .child(button("gen-lower", if s.gen_lower { "a–z ✓" } else { "a–z" }, p, cx, |b, _, cx| {
+                                b.settings.gen_lower = !b.settings.gen_lower;
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                                cx.notify();
+                            }))
+                            .child(button("gen-digits", if s.gen_digits { "0–9 ✓" } else { "0–9" }, p, cx, |b, _, cx| {
+                                b.settings.gen_digits = !b.settings.gen_digits;
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                                cx.notify();
+                            }))
+                            .child(button("gen-sym", if s.gen_symbols { "!@# ✓" } else { "!@#" }, p, cx, |b, _, cx| {
+                                b.settings.gen_symbols = !b.settings.gen_symbols;
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                                cx.notify();
+                            }))
+                            .child(button("gen-amb", if s.gen_avoid_ambiguous { "Clear ✓" } else { "Clear" }, p, cx, |b, _, cx| {
+                                b.settings.gen_avoid_ambiguous = !b.settings.gen_avoid_ambiguous;
+                                b.pw_gen_refresh();
+                                crate::store::save("settings.json", &b.settings);
+                                cx.notify();
+                            })));
+                }
+                content = content.child(gen_card);
+            }
+
             if self.pw_form_open {
                 let form_title = if self.pw_edit_id.is_empty() { "Add login" } else { "Edit login" };
                 content = content.child(
@@ -3269,8 +3461,10 @@ impl Browser {
                                 .child(field_box("Username", &self.pw_user))
                                 .child(field_box("Password", &self.pw_pass))
                                 .child(icon_button("pw-form-gen", "key", "Generate", p, cx, |b, w, cx| {
-                                    let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
+                                    b.pw_gen_refresh();
+                                    let pw = b.pw_gen_preview.clone();
                                     b.pw_pass.update(cx, |s, cx| s.set_value(pw, w, cx));
+                                    b.pw_gen_open = true;
                                     cx.notify();
                                 })),
                         )
@@ -4509,6 +4703,8 @@ impl Browser {
                 apps.push(("own".into(), "Your own adapter".into()));
                 let what = match own.as_str() {
                     "rbw" => "Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window",
+                    "1password" => "Through the 1Password CLI (op). Sign in with op signin first",
+                    "keepassxc" => "Through keepassxc-cli using KEEPASSXC_DB or ~/Passwords.kdbx",
                     "pass" => "The standard Unix password manager, in browserpass's layout: site/user",
                     _ => "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes",
                 };
