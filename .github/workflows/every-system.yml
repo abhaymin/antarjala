@@ -1,5 +1,6 @@
 name: Every system
-# Builds the app for Android, iPhone and Mac; Linux has CI and Release. Nothing here is signed for a store or published.
+# Builds the app for Android and Mac, and the iPhone app's core; Linux has CI and Release. Nothing here is signed for a store or published.
+# The iPhone app itself joins (ios/build.sh) when its branch is in main: what main has in ios/ does not compile.
 # Windows joins when it runs on WebKit.
 on:
   push:
@@ -34,7 +35,7 @@ jobs:
         run: |
           v=$(sed -n 's/^MARKETING_VERSION = //p' os/app.properties)
           echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | ./antarjala --mcp | grep "\"version\":\"$v\""
-  iphone:
+  iphone-core:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -43,10 +44,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { targets: "aarch64-apple-ios,aarch64-apple-ios-sim" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Build the app for the simulator
-        run: ios/build.sh
-      - name: Build the core for a real iPhone
-        run: IPHONEOS_DEPLOYMENT_TARGET=17.0 cargo rustc --locked --release -p antarjala-core --lib --target aarch64-apple-ios --crate-type staticlib
+      - name: Build the core for an iPhone and for the simulator
+        run: |
+          export IPHONEOS_DEPLOYMENT_TARGET=17.0
+          for t in aarch64-apple-ios aarch64-apple-ios-sim; do cargo rustc --locked --release -p antarjala-core --lib --target $t --crate-type staticlib; done
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
