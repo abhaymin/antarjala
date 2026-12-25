@@ -11,17 +11,21 @@ def held = new Properties()
 def uploadFile = new File(System.getenv("ANTARJALA_UPLOAD") ?: "${System.getProperty('user.home')}/.config/antarjala/upload.properties")
 if (uploadFile.exists()) uploadFile.withInputStream { held.load(it) }
 
+// What every system shares, and what only Android changes: os/README.md.
+def os = new Properties()
+["app", "android"].each { file("../../os/${it}.properties").withInputStream { os.load(it) } }
+
 android {
     namespace = "antarjala.phone"
     compileSdk = 36
     ndkVersion = "29.0.14206865"   // strips the libraries
 
     defaultConfig {
-        applicationId = project.findProperty("id") ?: "antarjala.phone"   // ID=<name> for the store, which never lets it change
-        minSdk = 31
-        targetSdk = 36
-        versionCode = (project.findProperty("code") ?: "1") as int   // each upload to the store needs a higher one
-        versionName = "0.3.0"
+        applicationId = os.APPLICATION_ID   // the store never lets it change
+        minSdk = os.MIN_SDK as int
+        targetSdk = os.TARGET_SDK as int
+        versionCode = os.VERSION_CODE as int   // each upload to the store needs a higher one
+        versionName = os.MARKETING_VERSION
         ndk { abiFilters abi }
     }
 

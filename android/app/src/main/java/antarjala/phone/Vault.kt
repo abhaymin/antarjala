@@ -59,7 +59,8 @@ class Vault(private val app: MainActivity) {
         if (raw.size == 64) Base64.encodeToString(raw, Base64.NO_WRAP) else null
     }.getOrNull()
 
-    private fun keep(name: String, b64: String) {
+    /** Whether it is there now, read back: a key that wasn't kept must not be the only way in. */
+    private fun keep(name: String, b64: String): Boolean {
         runCatching {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, keystoreKey())
@@ -67,17 +68,34 @@ class Vault(private val app: MainActivity) {
             prefsStore().edit()
                 .putString("${name}_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
                 .putString("${name}_ct", Base64.encodeToString(ct, Base64.NO_WRAP))
-                .apply()
+                .commit()
         }
+        return kept(name) == b64
     }
 
     /** Retrieves or creates a 64-byte random device key. */
-    fun loadOrCreateDeviceKey(): String? = kept("dk") ?: runCatching {
-        val raw = ByteArray(64).also { SecureRandom().nextBytes(it) }
-        Base64.encodeToString(raw, Base64.NO_WRAP).also(::storeDeviceKey)
-    }.getOrNull()
+    fun loadOrCreateDeviceKey(): String? {
+        kept("dk")?.let { return it }
+        // Passwords are here already: a new key could not open them, and must not take the old one's place.
+        if (Core.ask("vault_status").optBoolean("has_file")) return null
+        return runCatching {
+            val raw = ByteArray(64).also { SecureRandom().nextBytes(it) }
+            Base64.encodeToString(raw, Base64.NO_WRAP).takeIf(::storeDeviceKey)
+        }.getOrNull()
+    }
 
     fun storeDeviceKey(b64: String) = keep("dk", b64)
+
+    /** Changes the master password, or with nothing in `next` takes it away: then the kept key alone opens the vault, so it goes first. */
+    fun setMaster(current: String, next: String): JSONObject {
+        if (next.isEmpty()) {
+            val open = Core.ask("vault_unlock", "password" to current)
+            if (!open.optBoolean("ok")) return open
+            if (!storeDeviceKey(Core.ask("vault_device_key").optString("device_key")))
+                return JSONObject().put("error", Core.word("The keyring didn't keep the key, so your master password stays"))
+        }
+        return Core.ask("vault_set_master", "current" to current, "next" to next)
+    }
 
     /** Bitwarden's key, there only where passkeys work without the master password. */
     fun passkeyKey(): String? = kept("bk")
@@ -214,7 +232,9 @@ class Vault(private val app: MainActivity) {
     /** Copies a secret to the clipboard and clears it after `vault_clipboard_seconds`. */
     fun copySecret(secret: String, noteText: String? = null) {
         val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("password", secret))
+        cm.setPrimaryClip(ClipData.newPlainText("password", secret).apply {
+            description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }   // not shown in Android's own preview
+        })
         val secs = app.prefs.optInt("vault_clipboard_seconds", 30).coerceIn(15, 60)
         app.note(noteText ?: Core.fill("Copied. The clipboard forgets it in {n} seconds.", "n" to secs.toString()))
         clearClipRunnable?.let { main.removeCallbacks(it) }
@@ -392,6 +412,7 @@ class Vault(private val app: MainActivity) {
                 "weak" to Core.word("Weak"),
                 "reused" to Core.word("Reused"),
                 "totp" to "2FA",
+                "passkey" to Core.word("Passkey"),
                 "breached" to Core.word("Breached"),
             ).forEachIndexed { idx, (fid, label) ->
                 val selected = filter == fid
@@ -421,6 +442,7 @@ class Vault(private val app: MainActivity) {
             val title = host.ifEmpty { one.optString("name") }
             val user = one.optString("user")
             val hasTotp = one.optBoolean("has_totp")
+            val hasPasskey = one.optBoolean("has_passkey")
             val isWeak = one.optBoolean("is_weak")
             val isReused = one.optBoolean("is_reused")
             val breachCount = breaches[id] ?: 0
@@ -428,6 +450,7 @@ class Vault(private val app: MainActivity) {
                 "weak" -> isWeak
                 "reused" -> isReused
                 "totp" -> hasTotp
+                "passkey" -> hasPasskey
                 "breached" -> breachCount > 0
                 else -> true
             }
@@ -435,11 +458,12 @@ class Vault(private val app: MainActivity) {
             val badges = buildList {
                 if (user.isNotEmpty()) add(user)
                 if (hasTotp) add("2FA")
+                if (hasPasskey) add(Core.word("Passkey"))
                 if (isWeak) add(Core.word("Weak"))
                 if (isReused) add(Core.word("Reused"))
                 if (breachCount > 0) add("Breached ($breachCount)")
             }.joinToString(" · ")
-            rows += Row(app, if (breachCount > 0) R.drawable.shield else R.drawable.key, title, badges.ifEmpty { null }, Row.End.Chevron) {
+            rows += Row(app, if (breachCount > 0) R.drawable.shield else if (hasPasskey) R.drawable.passkey else R.drawable.key, title, badges.ifEmpty { null }, Row.End.Chevron) {
                 app.lay(detailPage(id, title, url, user, hasTotp, page))
             }
         }
@@ -447,6 +471,31 @@ class Vault(private val app: MainActivity) {
             rows += Page.block(app, Core.word("No saved passwords yet"), Core.word("Sign in to a site or add logins in your vault"))
         }
         listOf(top, searchCard, card(app, rows))
+    }
+
+    /** The two-factor code and the time it has left. Asking for it keeps the vault from locking itself, so it stops after two minutes. */
+    private fun codeLeft(id: String): View = object : android.widget.TextView(app) {
+        private var ticks = 120
+        private val tick = object : Runnable {
+            override fun run() {
+                val live = Core.ask("vault_get", "id" to id)
+                val code = live.optString("totp")
+                if (ticks-- == 0 || live.isNull("totp") || code.isEmpty()) { text = "•••••• "; return }
+                val left = live.optInt("totp_ttl")
+                val time = Core.fill("{n} s", "n" to left.toString())
+                text = android.text.SpannableString("${code.take(code.length / 2)} ${code.drop(code.length / 2)}   $time").apply {
+                    setSpan(android.text.style.ForegroundColorSpan(if (left <= 5) Look.alarm else Look.quiet), length - time.length, length, 0)
+                }
+                postDelayed(this, 1000)
+            }
+        }
+        init {
+            textSize = 20f
+            setTextColor(Look.ink)
+            fontFeatureSettings = "tnum"   // the numbers keep their places
+        }
+        override fun onAttachedToWindow() { super.onAttachedToWindow(); tick.run() }
+        override fun onDetachedFromWindow() { removeCallbacks(tick); super.onDetachedFromWindow() }
     }
 
     private fun detailPage(id: String, title: String, initialUrl: String, initialUser: String, hasTotp: Boolean, parent: Page): Page {
@@ -465,6 +514,7 @@ class Vault(private val app: MainActivity) {
             if (url.isNotEmpty()) info += Page.block(app, Core.word("Site"), url)
             if (user.isNotEmpty()) info += Page.block(app, Core.word("Username"), user)
             info += Page.block(app, Core.word("Password"), shownPass)
+            if (hasTotp) info += Page.block(app, "2FA", null, codeLeft(id))
             if (breachCount != null) {
                 info += Page.block(app, "HIBP", if (breachCount > 0) "Breached ($breachCount)" else "Not found in known breaches")
             }
@@ -489,7 +539,8 @@ class Vault(private val app: MainActivity) {
                 actions += Row(app, R.drawable.shield, Core.word("Copy TOTP")) {
                     val live = Core.ask("vault_get", "id" to id)
                     val code = live.optString("totp")
-                    if (code.isNotEmpty() && code != "null") copySecret(code)
+                    if (code.isNotEmpty() && code != "null")
+                        copySecret(code, Core.fill("Copied. This code works for {n} more seconds.", "n" to live.optInt("totp_ttl").toString()))
                 }
             }
             actions += Row(app, R.drawable.pen, Core.word("Edit login")) {
@@ -505,6 +556,7 @@ class Vault(private val app: MainActivity) {
                         val r = Core.ask(
                             "vault_save",
                             "id" to id,
+                            "edit" to true,
                             "url" to said.getOrNull(0).orEmpty(),
                             "name" to said.getOrNull(1).orEmpty(),
                             "user" to said.getOrNull(2).orEmpty(),

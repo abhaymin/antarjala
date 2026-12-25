@@ -1,0 +1,45 @@
+# A login's two-factor code with the time it has left, its passkey mark, and an edit.
+# Needs jnanadvara/tools/selftest/passkeys.py on 8792 with a two-factor secret in its logins, and its Vaultwarden on 8231.
+set passwords "bitwarden"
+set vault_require_https false
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1000
+click choice bw-preset Custom
+wait 500
+click bw-server
+type http://localhost:8231
+click bw-email
+type pk8792@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 8000
+expect part button Lock
+click pw-door
+wait 2500
+expect part pw-passkey
+expect nopart pw-code
+click button Reveal
+wait 1200
+expect part pw-code
+mark code
+click button Copy TOTP
+wait 400
+expect offer This code works for
+mark copied
+click button Hide
+wait 500
+expect nopart pw-code
+click button Edit
+wait 800
+press mod-a
+type Renamed shop
+mark form
+click button Save
+wait 1500
+expect offer Login saved
+mark saved

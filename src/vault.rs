@@ -15,6 +15,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -30,24 +31,39 @@ fn entry(host: &str, user: &str) -> Option<keyring::Entry> {
     keyring::Entry::new(KEYRING_SERVICE, &format!("{user}@{host}")).ok()
 }
 
+/// The built-in vault's key, from the system's keyring. A new one is made only where the keyring says
+/// there is none: one that is locked, or refuses, may still hold the key every saved password needs.
 fn load_or_create_device_key() -> Option<Vec<u8>> {
-    let e = keyring::Entry::new(KEYRING_SERVICE, DEVICE_KEY_USER).ok()?;
-    if let Ok(b64) = e.get_password() {
-        if let Ok(bytes) = B64.decode(b64.trim()) {
-            if bytes.len() == 64 {
-                return Some(bytes);
-            }
-        }
+    // The unit tests draw Settings, and mustn't reach the keyring of whoever runs them.
+    if cfg!(test) {
+        return Some(vec![7; 64]);
     }
-    let key = crypto::random_sym_key();
-    let b64 = B64.encode(&*key);
-    let _ = e.set_password(&b64);
-    Some(key.to_vec())
+    let e = keyring::Entry::new(KEYRING_SERVICE, DEVICE_KEY_USER).ok()?;
+    device_key(e.get_password(), |b64| e.set_password(b64).is_ok())
+}
+
+fn device_key(kept: keyring::Result<String>, save: impl FnOnce(&str) -> bool) -> Option<Vec<u8>> {
+    match kept {
+        Ok(b64) => B64.decode(b64.trim()).ok().filter(|k| k.len() == 64),
+        Err(keyring::Error::NoEntry) => {
+            let key = crypto::random_sym_key();
+            // A key that wasn't kept would lose what is saved with it.
+            save(&B64.encode(&*key)).then(|| key.to_vec())
+        }
+        Err(_) => None,
+    }
 }
 
 /// Ensures the built-in self-vault is unlocked when no separate master password is set,
 /// and migrates any legacy `passwords.json` keyring entries into `vault.enc` once.
+/// It may wait for the keyring, and for whoever it asks: not for drawing, which has `open_now`.
 pub fn ensure_self_vault_open() -> bool {
+    if core_vault::is_unlocked() {
+        return true;
+    }
+    // One at a time: two that find no key would each make one.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     if core_vault::is_unlocked() {
         return true;
     }
@@ -76,6 +92,51 @@ pub fn ensure_self_vault_open() -> bool {
         }
     }
     true
+}
+
+/// How the last asking of the keyring for the built-in vault's key went.
+static ASKED: AtomicU8 = AtomicU8::new(NOT_ASKED);
+const NOT_ASKED: u8 = 0;
+const ASKING: u8 = 1;
+const REFUSED: u8 = 2;
+
+/// Whether the built-in vault is open, without waiting. If it can be opened with the keyring's key, that is
+/// asked for away from the window, once: `then` runs with the answer, and a refusal stands until `ask_again`.
+pub fn open_now(cx: &mut Context<Browser>, then: impl FnOnce(&mut Browser, &mut Context<Browser>) + 'static) -> bool {
+    if cfg!(test) {
+        return ensure_self_vault_open();
+    }
+    if core_vault::is_unlocked() {
+        ASKED.store(NOT_ASKED, SeqCst);
+        return true;
+    }
+    if !core_vault::has_master() && ASKED.compare_exchange(NOT_ASKED, ASKING, SeqCst, SeqCst).is_ok() {
+        let task = cx.background_executor().spawn(async { ensure_self_vault_open() });
+        cx.spawn(async move |this, cx| {
+            let open = task.await;
+            ASKED.store(if open { NOT_ASKED } else { REFUSED }, SeqCst);
+            let _ = this.update(cx, |b, cx| {
+                then(b, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    false
+}
+
+/// Whether the keyring is being asked right now.
+pub fn asking() -> bool {
+    ASKED.load(SeqCst) == ASKING
+}
+
+pub fn refused() -> bool {
+    ASKED.load(SeqCst) == REFUSED && !core_vault::has_master()
+}
+
+pub fn ask_again(cx: &mut Context<Browser>) {
+    let _ = ASKED.compare_exchange(REFUSED, NOT_ASKED, SeqCst, SeqCst);
+    cx.notify();
 }
 
 pub fn accounts() -> Vec<Account> {
@@ -408,14 +469,15 @@ pub fn self_vault_unlock(_b: &mut Browser, password: String, cx: &mut Context<Br
 }
 
 pub fn self_vault_set_master(_b: &mut Browser, current: Option<String>, next: String, cx: &mut Context<Browser>) {
-    let task = cx.background_executor().spawn(async move { core_vault::set_master_password(current.as_deref(), &next) });
+    let task = cx.background_executor().spawn(async move {
+        core_vault::set_master_password(current.as_deref(), &next, |key| {
+            keyring::Entry::new(KEYRING_SERVICE, DEVICE_KEY_USER).is_ok_and(|e| e.set_password(&B64.encode(key)).is_ok())
+        })
+    });
     cx.spawn(async move |this, cx| {
         let r = task.await;
         let _ = this.update(cx, |b, cx| match r {
-            Ok(sym) => {
-                if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, DEVICE_KEY_USER) {
-                    let _ = e.set_password(&B64.encode(&*sym));
-                }
+            Ok(()) => {
                 b.note("Master password updated", cx);
                 cx.notify();
             }
@@ -769,7 +831,9 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         (_, Keeper::Extension) => {}
         ("sent", _) if !private => b.vault_pending = Some((id, host, get("user"), get("pass"))),
         ("focus", Keeper::Browser) => {
-            if !ensure_self_vault_open() {
+            // Asked again once the keyring has answered, if it is only waiting for that.
+            let again = text.to_string();
+            if !open_now(cx, move |b, cx| if core_vault::is_unlocked() { message(b, id, &again, cx) }) {
                 show_accounts(b, id, &url, &[], Some("Vault"));
                 return;
             }
@@ -1030,6 +1094,13 @@ pub fn copy_secret(b: &mut Browser, secret: String, cx: &mut Context<Browser>) {
     });
 }
 
+/// Copies a two-factor code, and says how long it still works.
+pub fn copy_code(b: &mut Browser, sec: core_vault::VaultSecret, cx: &mut Context<Browser>) {
+    let Some((code, left)) = sec.totp_code.zip(sec.totp_ttl) else { return };
+    copy_secret(b, code, cx);
+    b.note(&fill("Copied. This code works for {n} more seconds.", &[("n", &left.to_string())]), cx);
+}
+
 /// Copies a saved password by host + user; the clipboard forgets it after `vault_clipboard_seconds`.
 pub fn copy(b: &mut Browser, host: &str, user: &str, cx: &mut Context<Browser>) {
     let Some(p) = lookup(host, user) else { return };
@@ -1038,7 +1109,18 @@ pub fn copy(b: &mut Browser, host: &str, user: &str, cx: &mut Context<Browser>) 
 
 #[cfg(test)]
 mod tests {
+    use base64::Engine as _;
     use super::{run, same_site, Fail};
+
+    #[test]
+    fn a_vault_key_is_only_made_where_there_is_none() {
+        let never = |_: &str| -> bool { panic!("the kept key was written over") };
+        assert_eq!(super::device_key(Ok(super::B64.encode([5u8; 64])), never), Some(vec![5; 64]));
+        assert_eq!(super::device_key(Ok("not a key".into()), never), None);
+        assert_eq!(super::device_key(Err(keyring::Error::NoStorageAccess("locked".into())), never), None);
+        assert_eq!(super::device_key(Err(keyring::Error::NoEntry), |_| true).map(|k| k.len()), Some(64));
+        assert_eq!(super::device_key(Err(keyring::Error::NoEntry), |_| false), None);
+    }
 
     #[test]
     fn sign_ins_show_only_on_their_own_site() {
