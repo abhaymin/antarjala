@@ -11,7 +11,7 @@ case $n in
   antarjala) name=Antarjāla; what="Web browser with side tabs, split view and its own password vault"
     needs="libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, libsecret-1-0, libvulkan1, libxkbcommon-x11-0, glib-networking, libc6 (>= 2.39)"; also="mesa-vulkan-drivers, gnome-keyring";;
   jnanadvara) name=Jñānadvāra; what="Small web browser with side tabs and split view"
-    needs="libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, libsecret-1-0, libssl3t64 | libssl3, glib-networking, libc6 (>= 2.39)"; also="gnome-keyring";;
+    needs="libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, libsecret-1-0, glib-networking, libc6 (>= 2.39)"; also="gnome-keyring";;
   *) echo "unknown: $n"; exit 1;;
 esac
 
@@ -69,7 +69,7 @@ flatpak_() {
   # Its windows are X11's; passwords go to the desktop's keyring; Downloads is the only folder it sees.
   flatpak build-finish "$d" --command="$n" --share=network --share=ipc --socket=x11 --socket=pulseaudio --device=dri \
     --filesystem=xdg-download --talk-name=org.freedesktop.secrets
-  flatpak build-export -q "$W/repo" "$d" stable
+  flatpak build-export "$W/repo" "$d" stable
   flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo "$W/repo" "$out/$n-$v-x86_64.flatpak" "$id" stable
 }
 
