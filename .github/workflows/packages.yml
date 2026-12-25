@@ -1,10 +1,11 @@
 name: Packages
-# Makes the .deb, Flatpak and AppImage out of a release's own Linux download, tries each, and adds them to the release.
-#   gh workflow run packages.yml -f version=0.4.0 -f publish=true
+# Makes the .deb, Flatpak and AppImage out of a release's own Linux download, starts each, and adds them to the release.
+# The artifact also holds the AUR recipe with this release's checksum filled in.
+#   gh workflow run packages.yml -f version=0.4.1 -f publish=true
 on:
   workflow_dispatch:
     inputs:
-      version: { description: "A released version, such as 0.4.0", required: true }
+      version: { description: "A released version, such as 0.4.1", required: true }
       publish: { description: "Add them to the release", type: boolean, default: false }
 permissions:
   contents: read
@@ -47,10 +48,24 @@ jobs:
             apt-get update -qq && apt-get install -y -qq /out/${N}_${V}_amd64.deb >/dev/null
             if ldd /usr/lib/$N/$N | grep "not found"; then exit 1; fi
             echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}" | timeout 9 $N --mcp | grep "\"version\":\"$V\""'
+      - name: Try the Flatpak and the AppImage
+        run: |
+          ask() { echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | timeout 20 "$@" --mcp | grep "\"version\":\"$V\""; }
+          flatpak install --user -y --noninteractive "out/$N-$V-x86_64.flatpak"
+          ask dbus-run-session flatpak run --user "com.abhaymenon.$N"
+          chmod +x "out/$N-$V-x86_64.AppImage"
+          ask env APPIMAGE_EXTRACT_AND_RUN=1 "out/$N-$V-x86_64.AppImage"
+      - name: Fill in the AUR recipe
+        run: |
+          mkdir aur
+          sed "s/^pkgver=.*/pkgver=$V/; s/^sha256sums=.*/sha256sums=('$(cut -d' ' -f1 dl/*.sha256)')/" packaging/aur/PKGBUILD > aur/PKGBUILD
+          grep -E "^(pkgver|sha256sums)=" aur/PKGBUILD
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: packages
-          path: out
+          path: |
+            out
+            aur
           retention-days: 7
       - name: Add them to the release
         if: inputs.publish

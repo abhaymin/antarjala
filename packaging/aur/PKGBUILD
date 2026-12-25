@@ -14,7 +14,7 @@ provides=(antarjala)
 conflicts=(antarjala)
 options=(!strip !debug)
 source=("antarjala-$pkgver.tar.gz::https://github.com/abhaymin/antarjala/releases/download/v$pkgver/antarjala-linux-x86_64.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')   # filled in by packages.yml; makepkg refuses this one
 
 package() {
   cd antarjala-linux-x86_64
