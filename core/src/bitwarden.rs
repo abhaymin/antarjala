@@ -1426,9 +1426,8 @@ mod tests {
         assert!(ver_resp.status().as_u16() < 300, "send-verification-email failed: {}", ver_resp.status());
         let ver_token = ver_resp.body_mut().read_to_string().unwrap().trim().trim_matches('"').to_string();
         // Generate minimal 2048-bit RSA keypair only for registration payload.
-        let mut rng = rand::rngs::OsRng;
-        let priv_key = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let pub_der = rsa::pkcs8::EncodePublicKey::to_public_key_der(&rsa::RsaPublicKey::from(&priv_key)).unwrap();
+        let priv_key = <rsa::PrivateKey as rsa::Generate>::generate();   // 2048 bits
+        let pub_der = rsa::pkcs8::EncodePublicKey::to_public_key_der(&rsa::PublicKey::from(&priv_key)).unwrap();
         let priv_der = rsa::pkcs8::EncodePrivateKey::to_pkcs8_der(&priv_key).unwrap();
         let (sym_enc, sym_mac) = crypto::split_sym_key(&sym);
         let enc_priv = crypto::encrypt_type2(&sym_enc, &sym_mac, priv_der.as_bytes()).unwrap();

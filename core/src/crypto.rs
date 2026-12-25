@@ -9,7 +9,7 @@ use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use pbkdf2::pbkdf2_hmac;
 use rand::{rngs::OsRng, Rng, RngCore};
-use rsa::{pkcs8::DecodePrivateKey, Oaep, RsaPrivateKey};
+use rsa::{pkcs8::DecodePrivateKey, Oaep, PrivateKey};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 pub use zeroize::Zeroizing as Secret;
@@ -179,10 +179,10 @@ pub fn decrypt_rsa_cipher_string(private_key_pkcs8_der: &[u8], cipher_str: &str)
     let (kind, rest) = cipher_str.split_once('.').ok_or("invalid RSA cipher string")?;
     let ct_b64 = rest.split('|').next().ok_or("missing RSA ciphertext")?;
     let ct = B64.decode(ct_b64).map_err(|e| format!("rsa ct b64: {e}"))?;
-    let priv_key = RsaPrivateKey::from_pkcs8_der(private_key_pkcs8_der).map_err(|e| format!("rsa private key: {e}"))?;
+    let priv_key = PrivateKey::from_pkcs8_der(private_key_pkcs8_der).map_err(|e| format!("rsa private key: {e}"))?;
     let pt = match kind {
-        "3" | "5" => priv_key.decrypt(Oaep::new::<Sha256>(), &ct),
-        "4" | "6" => priv_key.decrypt(Oaep::new::<Sha1>(), &ct),
+        "3" | "5" => priv_key.decrypt(Oaep::<rsa::sha2::Sha256>::new(), &ct),
+        "4" | "6" => priv_key.decrypt(Oaep::<sha1_rsa::Sha1>::new(), &ct),
         other => return Err(format!("unsupported RSA cipher string type: {other}")),
     }
     .map_err(|e| format!("rsa decrypt: {e}"))?;
