@@ -1,0 +1,57 @@
+name: Packages
+# Makes the .deb, Flatpak and AppImage out of a release's own Linux download, tries each, and adds them to the release.
+#   gh workflow run packages.yml -f version=0.4.0 -f publish=true
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "A released version, such as 0.4.0", required: true }
+      publish: { description: "Add them to the release", type: boolean, default: false }
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04   # the system the download is built on: the AppImage carries its WebKit
+    permissions:
+      contents: write
+    env:
+      N: antarjala
+      V: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Take the release's download
+        run: |
+          [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir dl got && cd dl
+          gh release download "v$V" --repo "$GITHUB_REPOSITORY" --pattern '*linux-x86_64.tar.gz*'
+          sha256sum --check *.sha256
+          tar -xzf *.tar.gz -C ../got --strip-components=1
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libsecret-1-0 libxkbcommon-x11-0 glib-networking gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav libglib2.0-bin libglib2.0-dev-bin gsettings-desktop-schemas patchelf flatpak appstream desktop-file-utils xvfb mesa-vulkan-drivers dbus
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//51
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/runtime" https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $RUNNER_TEMP/runtime" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/appimagetool"
+      - name: Package
+        run: APPIMAGETOOL="$RUNNER_TEMP/appimagetool" APPIMAGE_RUNTIME="$RUNNER_TEMP/runtime" tools/package-linux.sh "$N" "$V" got out
+      - name: Try the .deb on Debian
+        run: |
+          docker run --rm -v "$PWD/out:/out:ro" -e N -e V debian:13 bash -c '
+            apt-get update -qq && apt-get install -y -qq /out/${N}_${V}_amd64.deb >/dev/null
+            if ldd /usr/lib/$N/$N | grep "not found"; then exit 1; fi
+            echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}" | timeout 9 $N --mcp | grep "\"version\":\"$V\""'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: packages
+          path: out
+          retention-days: 7
+      - name: Add them to the release
+        if: inputs.publish
+        run: gh release upload "v$V" out/* --repo "$GITHUB_REPOSITORY"
