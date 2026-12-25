@@ -18,6 +18,7 @@ case "${1:-}" in
     done
     printf ']\n' ;;
   get) pass show -- "$2" | head -n 1 ;;
+  code) pass otp -- "$2" ;;   # with the pass-otp extension
   unlock) exit 0 ;;
   save)
     host=${2#*://}; host=${host%%/*}; host=${host%%:*}

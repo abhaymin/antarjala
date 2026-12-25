@@ -27,6 +27,7 @@ import org.json.JSONObject
 class Vault(private val app: MainActivity) {
     private val main = Handler(Looper.getMainLooper())
     private var pending: Triple<Tab, String, Pair<String, String>>? = null // tab, url, (user, pass)
+    private val lastUserByTab = HashMap<Tab, Pair<String, String>>() // tab -> (host, user)
     private var clearClipRunnable: Runnable? = null
     val breaches = HashMap<String, Int>()
     private var searchQuery = ""
@@ -133,24 +134,38 @@ class Vault(private val app: MainActivity) {
         val m = runCatching { JSONObject(raw) }.getOrNull() ?: return
         val url = tab.loaded   // not the address of a page still on its way
         if (!url.startsWith("https://") && !url.startsWith("http://")) return
+        val mode = if (m.optString("mode") == "totp") "totp" else "pass"
+        val auto = m.optBoolean("auto", false)
+        val curHost = Core.ask("host", "url" to url).optString("text")
+        val prefer = lastUserByTab[tab]?.let { (lh, lu) ->
+            if (lh.isNotEmpty() && curHost.isNotEmpty() && (lh == curHost || curHost.endsWith(".$lh") || lh.endsWith(".$curHost"))) lu else ""
+        } ?: ""
         when (m.optString("kind")) {
             "sent" -> if (!tab.secret) {
-                pending = Triple(tab, url, m.optString("user") to m.optString("pass"))
+                val user = m.optString("user")
+                if (user.isNotEmpty() && curHost.isNotEmpty()) lastUserByTab[tab] = curHost to user
+                pending = Triple(tab, url, user to m.optString("pass"))
             }
             "focus" -> {
                 if (keeper == "browser") ensureSelfOpen()
                 val res = Core.ask("vault_list", "url" to url)
                 if (res.optBoolean("locked")) {
-                    val label = if (keeper == "bitwarden") "Bitwarden" else "Vault"
-                    showAccounts(tab, url, emptyList(), label)
+                    if (mode != "totp" || !auto || prefer.isNotEmpty()) {
+                        val label = if (keeper == "bitwarden") "Bitwarden" else "Vault"
+                        showAccounts(tab, url, emptyList(), label, mode, prefer)
+                    }
                     return
                 }
                 val arr = res.optJSONArray("items") ?: JSONArray()
-                val users = (0 until arr.length()).map { arr.getJSONObject(it).optString("user") }
-                showAccounts(tab, url, users, null)
+                val users = (0 until arr.length())
+                    .map { arr.getJSONObject(it) }
+                    .filter { mode != "totp" || it.optBoolean("has_totp", false) }
+                    .map { it.optString("user") }
+                showAccounts(tab, url, users, null, mode, prefer)
             }
             "fill" -> {
                 val user = m.optString("user")
+                if (user.isNotEmpty() && curHost.isNotEmpty()) lastUserByTab[tab] = curHost to user
                 val res = Core.ask("vault_list", "url" to url)
                 val arr = res.optJSONArray("items") ?: return
                 val id = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("user") == user }?.optString("id") ?: return
@@ -158,16 +173,32 @@ class Vault(private val app: MainActivity) {
                 val pass = sec.optString("pass")
                 if (sec.has("pass")) tell(tab, url, "window.__searchFill && window.__searchFill(${JSONObject.quote(user)}, ${JSONObject.quote(pass)})")
             }
+            "fill_totp" -> {
+                val user = m.optString("user")
+                val res = Core.ask("vault_list", "url" to url)
+                val arr = res.optJSONArray("items") ?: return
+                val id = (0 until arr.length())
+                    .map { arr.getJSONObject(it) }
+                    .firstOrNull { it.optBoolean("has_totp", false) && (it.optString("user") == user || user.isEmpty()) }
+                    ?.optString("id") ?: return
+                val sec = Core.ask("vault_get", "id" to id, "url" to url)
+                val code = sec.optString("totp")
+                if (code.isNotEmpty() && code != "null") {
+                    tell(tab, url, "window.__searchFillTotp && window.__searchFillTotp(${JSONObject.quote(code)})")
+                }
+            }
             "unlock" -> {
                 Settings(app).open()
             }
         }
     }
 
-    private fun showAccounts(tab: Tab, url: String, users: List<String>, locked: String?) {
+    private fun showAccounts(tab: Tab, url: String, users: List<String>, locked: String?, mode: String, prefer: String) {
         val uJson = JSONArray(users).toString()
         val lJson = if (locked == null) "null" else JSONObject.quote(locked)
-        tell(tab, url, "window.__searchAccounts && window.__searchAccounts($uJson, $lJson)")
+        val mJson = JSONObject.quote(mode)
+        val pJson = JSONObject.quote(prefer)
+        tell(tab, url, "window.__searchAccounts && window.__searchAccounts($uJson, $lJson, $mJson, $pJson)")
     }
 
     /** Called when a page moves on after a sign-in form was submitted: auto-save with Undo or ask. */

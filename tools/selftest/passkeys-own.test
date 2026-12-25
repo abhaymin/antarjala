@@ -1,0 +1,35 @@
+# Passkeys in the browser's own vault, which has no master password: made, used, and never said to be checked.
+# Needs tools/selftest/passkeys.py (jnanadvara's) on 8792; its Bitwarden is not used.
+set passwords "browser"
+set vault_require_https false
+go http://localhost:8792/
+wait 1500
+js void go('create', {user: 'zoe'}) => undefined
+wait 2500
+expect passkey Save a passkey for zoe on localhost to your vault?
+expect nopart passkey-password
+click button Save
+wait 2500
+js r => made uv=0 count=0
+js void go('get') => undefined
+wait 1500
+click button Sign in
+wait 2000
+js r => in as zoe uv=0 count=0
+# A site that must be sure is told no, and nobody is asked for a password there isn't.
+js void go('get', {uv: 'required'}) => undefined
+wait 1500
+expect passkey your vault has no master password
+expect nopart passkey-password
+mark sure
+click button Close
+wait 700
+js String(r).split(':')[0] => NotAllowedError
+# With the setting off, the yes is enough.
+set passkey_password false
+js void go('get', {uv: 'required'}) => undefined
+wait 1500
+click button Sign in
+wait 2000
+js r => in as zoe uv=1 count=0
+quit

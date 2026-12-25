@@ -13,6 +13,7 @@ final class Vault {
     private let keychainAccount = "antarjala_vault_device_key", bitwardenAccount = "antarjala_bitwarden_key"
     private let keychainService = "antarjala.vault"
     private var pending: (tab: Tab, url: String, user: String, pass: String)?
+    private var lastUserByTab: [ObjectIdentifier: (host: String, user: String)] = [:]
     var breaches: [String: Int] = [:]
     static let world = WKContentWorld.world(name: "searchForms")
 
@@ -136,27 +137,48 @@ final class Vault {
               let m = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
               let origin = Self.origin(message) else { return }
         let url = origin + "/"
+        let mode = (m["mode"] as? String) == "totp" ? "totp" : "pass"
+        let auto = m["auto"] as? Bool ?? false
+        let curHost = Core.ask("host", ["url": url])["text"] as? String ?? ""
+        let prefer: String = {
+            guard let prev = lastUserByTab[ObjectIdentifier(tab)], !prev.host.isEmpty, !curHost.isEmpty else { return "" }
+            return (prev.host == curHost || curHost.hasSuffix(".\(prev.host)") || prev.host.hasSuffix(".\(curHost)")) ? prev.user : ""
+        }()
         switch m["kind"] as? String {
         case "sent":
             if !tab.secret {
-                pending = (tab, url, m["user"] as? String ?? "", m["pass"] as? String ?? "")
+                let user = m["user"] as? String ?? ""
+                if !user.isEmpty && !curHost.isEmpty { lastUserByTab[ObjectIdentifier(tab)] = (curHost, user) }
+                pending = (tab, url, user, m["pass"] as? String ?? "")
             }
         case "focus":
             if keeper == "browser" { _ = ensureSelfOpen() }
             let res = Core.ask("vault_list", ["url": url])
             if res["locked"] as? Bool == true {
-                showAccounts(tab, origin, [], locked: keeper == "bitwarden" ? "Bitwarden" : "Vault")
+                if mode != "totp" || !auto || !prefer.isEmpty {
+                    showAccounts(tab, origin, [], locked: keeper == "bitwarden" ? "Bitwarden" : "Vault", mode: mode, prefer: prefer)
+                }
                 return
             }
             let items = res["items"] as? [[String: Any]] ?? []
-            showAccounts(tab, origin, items.compactMap { $0["user"] as? String }, locked: nil)
+            let users = items
+                .filter { mode != "totp" || ($0["has_totp"] as? Bool == true) }
+                .compactMap { $0["user"] as? String }
+            showAccounts(tab, origin, users, locked: nil, mode: mode, prefer: prefer)
         case "fill":
             let user = m["user"] as? String ?? ""
+            if !user.isEmpty && !curHost.isEmpty { lastUserByTab[ObjectIdentifier(tab)] = (curHost, user) }
             let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
             guard let id = items.first(where: { $0["user"] as? String == user })?["id"] as? String else { return }
             let sec = Core.ask("vault_get", ["id": id, "url": url])
             guard let pass = sec["pass"] as? String else { return }
             fill(tab, origin, user: user, pass: pass)
+        case "fill_totp":
+            let user = m["user"] as? String ?? ""
+            let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
+            guard let id = items.first(where: { ($0["has_totp"] as? Bool == true) && (($0["user"] as? String == user) || user.isEmpty) })?["id"] as? String else { return }
+            guard let code = Core.ask("vault_get", ["id": id, "url": url])["totp"] as? String, !code.isEmpty else { return }
+            run(tab, at: origin, "window.__searchFillTotp && window.__searchFillTotp(\(enc(code)))")
         case "unlock":
             Settings(app).open(over: app)
         default:
@@ -174,11 +196,11 @@ final class Vault {
         return String(decoding: d, as: UTF8.self).dropFirst().dropLast().description
     }
 
-    private func showAccounts(_ tab: Tab, _ origin: String, _ users: [String], locked: String?) {
+    private func showAccounts(_ tab: Tab, _ origin: String, _ users: [String], locked: String?, mode: String, prefer: String) {
         let uData = (try? JSONSerialization.data(withJSONObject: users)) ?? Data("[]".utf8)
         let uJson = String(decoding: uData, as: UTF8.self)
         let lJson = locked.map { "\"\($0)\"" } ?? "null"
-        run(tab, at: origin, "window.__searchAccounts && window.__searchAccounts(\(uJson), \(lJson))")
+        run(tab, at: origin, "window.__searchAccounts && window.__searchAccounts(\(uJson), \(lJson), \(enc(mode)), \(enc(prefer)))")
     }
 
     private func fill(_ tab: Tab, _ origin: String, user: String, pass: String) {

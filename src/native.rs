@@ -192,6 +192,90 @@ mod imp {
         }
     }
 
+    pub fn focus_page(b: &Browser, id: u64) {
+        if let Some(p) = page(b, id) {
+            p.grab_focus();
+        }
+    }
+
+    /// Delivers one sanitized character directly to this tab's WebKitWebView widget
+    /// as a GDK key press/release pair (no OS-global injection, zeroed before free).
+    pub fn virtual_type_char(b: &Browser, id: u64, ch: char) -> bool {
+        let code = ch as u32;
+        if code < 0x20 || code == 0x7f {
+            return false;
+        }
+        let Some(p) = page(b, id) else { return false };
+        if !p.is_realized() || !p.is_mapped() {
+            return false;
+        }
+        let Some(win) = p.window() else { return false };
+        let display = win.display();
+        let Some(seat) = display.default_seat() else { return false };
+        let Some(kbd) = seat.keyboard() else { return false };
+        let keymap = gdk::Keymap::for_display(&display);
+
+        let mut utf8 = [0u8; 8];
+        let encoded = ch.encode_utf8(&mut utf8);
+        let len = encoded.len();
+
+        let ok = unsafe {
+            let keyval = gdk::ffi::gdk_unicode_to_keyval(code);
+            let mut keys: *mut gdk::ffi::GdkKeymapKey = std::ptr::null_mut();
+            let mut n_keys: std::ffi::c_int = 0;
+            let found = gdk::ffi::gdk_keymap_get_entries_for_keyval(keymap.to_glib_none().0, keyval, &mut keys, &mut n_keys) != 0 && n_keys > 0;
+            let mut hardware_keycode: u16 = 0;
+            let mut group: u8 = 0;
+            let mut state: gdk::ffi::GdkModifierType = 0;
+            if found {
+                let slice = std::slice::from_raw_parts(keys, n_keys as usize);
+                let best = slice
+                    .iter()
+                    .min_by_key(|k| (if k.group == 0 { 0 } else { 1 }, k.level))
+                    .unwrap_or(&slice[0]);
+                hardware_keycode = best.keycode as u16;
+                group = best.group as u8;
+                if best.level == 1 {
+                    state = gdk::ffi::GDK_SHIFT_MASK;
+                }
+            }
+            if !keys.is_null() {
+                glib::ffi::g_free(keys as glib::ffi::gpointer);
+            }
+            let widget: *mut gtk::ffi::GtkWidget = p.upcast_ref::<gtk::Widget>().to_glib_none().0;
+            let gdk_win: *mut gdk::ffi::GdkWindow = win.to_glib_none().0;
+            let dev: *mut gdk::ffi::GdkDevice = kbd.to_glib_none().0;
+            for is_release in [false, true] {
+                let ev = gdk::ffi::gdk_event_new(if is_release { gdk::ffi::GDK_KEY_RELEASE } else { gdk::ffi::GDK_KEY_PRESS });
+                let ke = &mut (*ev).key;
+                ke.window = glib::gobject_ffi::g_object_ref(gdk_win as *mut _) as *mut _;
+                ke.send_event = 0;
+                ke.time = 0; // GDK_CURRENT_TIME: works on X11 and Wayland
+                ke.state = state;
+                ke.keyval = keyval;
+                ke.hardware_keycode = hardware_keycode;
+                ke.group = group;
+                ke.is_modifier = 0;
+                ke.length = len as std::ffi::c_int;
+                ke.string = glib::ffi::g_strndup(utf8.as_ptr() as *const _, len);
+                gdk::ffi::gdk_event_set_device(ev, dev);
+                gdk::ffi::gdk_event_set_source_device(ev, dev);
+                let _ = gtk::ffi::gtk_widget_event(widget, ev);
+                if !ke.string.is_null() {
+                    for i in 0..len {
+                        std::ptr::write_volatile(ke.string.add(i), 0);
+                    }
+                }
+                gdk::ffi::gdk_event_free(ev);
+            }
+            true
+        };
+        for b in &mut utf8 {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        ok
+    }
+
     /// An extension's own page as Chrome's: Chrome's user agent (extensions choose their code by it,
     /// and take WebKit's for Safari's), and no CORS for the hosts it was granted.
     pub fn ext_page(wv: &wry::WebView, allow: &[String]) {
@@ -285,8 +369,23 @@ mod imp {
             }
             false
         });
+        // Right-click menu: offer virtual-keyboard typing from clipboard on editable fields.
+        let l = link.clone();
+        p.connect_context_menu(move |_, menu, _, hit| {
+            use webkit2gtk::{ContextMenuExt, ContextMenuItem, HitTestResultExt};
+            if hit.context_is_editable() {
+                let act = gio::SimpleAction::new("virtual-type", None);
+                let l_act = l.clone();
+                act.connect_activate(move |_, _| {
+                    l_act.send(move |b, w, cx| crate::vault::virtual_type_clipboard(b, id, w, cx));
+                });
+                menu.append(&ContextMenuItem::new_separator());
+                menu.append(&ContextMenuItem::from_gaction(&act, crate::lang::tr("Type from clipboard (virtual keyboard)"), None));
+            }
+            false
+        });
         // While the page has the keyboard, the browser's keys still belong to the browser.
-        let (l, overlay) = (link.clone(), b.web.overlay.clone());
+        let (l, overlay, vtyping) = (link.clone(), b.web.overlay.clone(), b.web.vtyping.clone());
         p.connect_key_press_event(move |_, ev| {
             let m = ev.state();
             let name = ev.keyval().name().map(|n| n.to_string()).unwrap_or_default();
@@ -299,7 +398,7 @@ mod imp {
                 alt: m.contains(gdk::ModifierType::MOD1_MASK),
             };
             match keys::command(false, mods, &key) {
-                Some(keys::Cmd::Escape) if !overlay.get() => glib::Propagation::Proceed,
+                Some(keys::Cmd::Escape) if !overlay.get() && !vtyping.get() => glib::Propagation::Proceed,
                 Some(c) => {
                     l.send(move |b, w, cx| {
                         b.run(c, w, cx);
@@ -664,6 +763,10 @@ mod imp {
     pub fn passkeys(_: &wry::WebView, _: &str) {}
     pub fn ext_page(_: &wry::WebView, _: &[String]) {}
     pub fn run_in_forms(_: &Browser, _: u64, _: &str) {}
+    pub fn focus_page(_: &Browser, _: u64) {}
+    pub fn virtual_type_char(_: &Browser, _: u64, _: char) -> bool {
+        false
+    }
     pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
     pub fn run_in_world(_: &Browser, _: u64, _: &str) {}
     pub fn console(_: &wry::WebView) {}
@@ -759,6 +862,10 @@ mod imp {
     pub fn passkeys(_: &wry::WebView, _: &str) {}
     pub fn ext_page(_: &wry::WebView, _: &[String]) {}
     pub fn run_in_forms(_: &Browser, _: u64, _: &str) {}
+    pub fn focus_page(_: &Browser, _: u64) {}
+    pub fn virtual_type_char(_: &Browser, _: u64, _: char) -> bool {
+        false
+    }
     pub fn content_scripts(_: &Browser, _: u64, _: &wry::WebView, _: &str, _: &[crate::ext::Injected]) {}
     pub fn run_in_world(_: &Browser, _: u64, _: &str) {}
     pub fn console(_: &wry::WebView) {}

@@ -80,6 +80,8 @@ pub struct Web {
     pub held: Vec<(WebViewHandle, String)>,
     /// A card is open over the page, so Esc is the browser's, not the page's.
     pub overlay: Rc<std::cell::Cell<bool>>,
+    /// A virtual typing session is active, so Esc cancels it immediately.
+    pub vtyping: Rc<std::cell::Cell<bool>>,
     pub pending_eval: std::collections::HashMap<u64, Box<dyn FnOnce(Result<String, String>) + 'static>>,
     pub eval_seq: u64,
 }
@@ -93,6 +95,7 @@ impl Web {
             settled: false,
             held: vec![],
             overlay: Rc::new(std::cell::Cell::new(false)),
+            vtyping: Rc::new(std::cell::Cell::new(false)),
             pending_eval: std::collections::HashMap::new(),
             eval_seq: 1,
         }
@@ -298,7 +301,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
 
 /// Whether pages get the browser's own passkeys: kept in Bitwarden, where the web view has none.
 fn passkeys_here(b: &Browser) -> bool {
-    !native::NATIVE_PASSKEYS && crate::vault::keeper(&b.settings) == crate::vault::Keeper::Bitwarden
+    !native::NATIVE_PASSKEYS && crate::vault::keeper(&b.settings) != crate::vault::Keeper::Extension
 }
 
 /// Bitwarden chosen while pages are open: they have passkeys from their next load.
@@ -345,6 +348,9 @@ fn loaded(b: &mut Browser, id: u64, ev: wry::PageLoadEvent, url: String, cx: &mu
         wry::PageLoadEvent::Started => {
             if let Some(t) = b.tab_mut(id) {
                 t.bg = None;
+            }
+            if b.vtype.as_ref().is_some_and(|v| v.tab == id) {
+                crate::vault::virtual_type_cancel(b, true, cx);
             }
             native::tune(b, id, &address::host(&url));
             crate::vault::passkey_gone(b, id, cx);
@@ -417,7 +423,7 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
         "searchKey" => {
             let Ok(k) = serde_json::from_str::<serde_json::Value>(&m) else { return };
             if let Some(c) = keys::from_combo(keys::MAC, k["combo"].as_str().unwrap_or("")) {
-                if c != keys::Cmd::Escape || b.web.overlay.get() {
+                if c != keys::Cmd::Escape || b.web.overlay.get() || b.web.vtyping.get() {
                     b.run(c, w, cx);
                 }
             }

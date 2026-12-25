@@ -9,7 +9,7 @@ use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use pbkdf2::pbkdf2_hmac;
 use rand::{rngs::OsRng, Rng, RngCore};
-use rsa::{pkcs8::DecodePrivateKey, Oaep, RsaPrivateKey};
+use rsa::{pkcs8::DecodePrivateKey, Oaep, PrivateKey};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 pub use zeroize::Zeroizing as Secret;
@@ -179,10 +179,10 @@ pub fn decrypt_rsa_cipher_string(private_key_pkcs8_der: &[u8], cipher_str: &str)
     let (kind, rest) = cipher_str.split_once('.').ok_or("invalid RSA cipher string")?;
     let ct_b64 = rest.split('|').next().ok_or("missing RSA ciphertext")?;
     let ct = B64.decode(ct_b64).map_err(|e| format!("rsa ct b64: {e}"))?;
-    let priv_key = RsaPrivateKey::from_pkcs8_der(private_key_pkcs8_der).map_err(|e| format!("rsa private key: {e}"))?;
+    let priv_key = PrivateKey::from_pkcs8_der(private_key_pkcs8_der).map_err(|e| format!("rsa private key: {e}"))?;
     let pt = match kind {
-        "3" | "5" => priv_key.decrypt(Oaep::new::<Sha256>(), &ct),
-        "4" | "6" => priv_key.decrypt(Oaep::new::<Sha1>(), &ct),
+        "3" | "5" => priv_key.decrypt(Oaep::<rsa::sha2::Sha256>::new(), &ct),
+        "4" | "6" => priv_key.decrypt(Oaep::<sha1_rsa::Sha1>::new(), &ct),
         other => return Err(format!("unsupported RSA cipher string type: {other}")),
     }
     .map_err(|e| format!("rsa decrypt: {e}"))?;
@@ -276,27 +276,71 @@ const WORDS: &str = include_str!("words.txt");
 
 /// Generates a passphrase of random words, each worth 12.9 bits: six make 77.
 pub fn generate_passphrase(words: usize) -> String {
-    let all: Vec<&str> = WORDS.lines().collect();
-    (0..words.clamp(4, 20)).map(|_| all[OsRng.gen_range(0..all.len())]).collect::<Vec<_>>().join("-")
+    generate_passphrase_opts(words, "-", false, false)
 }
 
-/// Generates a strong random password with at least one character from each enabled class.
+/// Generates a configurable EFF Diceware passphrase with custom separator, capitalization, and optional digit.
+pub fn generate_passphrase_opts(words: usize, separator: &str, capitalize: bool, include_number: bool) -> String {
+    let all: Vec<&str> = WORDS.lines().collect();
+    let count = words.clamp(4, 20);
+    let sep = if separator.is_empty() { "-" } else { separator };
+    let num_at = if include_number { Some(OsRng.gen_range(0..count)) } else { None };
+    (0..count)
+        .map(|i| {
+            let mut w = all[OsRng.gen_range(0..all.len())].to_string();
+            if capitalize {
+                let mut ch = w.chars();
+                if let Some(first) = ch.next() {
+                    w = first.to_ascii_uppercase().to_string() + ch.as_str();
+                }
+            }
+            if num_at == Some(i) {
+                w.push_str(&OsRng.gen_range(0..10).to_string());
+            }
+            w
+        })
+        .collect::<Vec<_>>()
+        .join(sep)
+}
+
+/// Estimated entropy bits for a Diceware passphrase.
+pub fn entropy_bits_passphrase(words: usize, include_number: bool) -> u32 {
+    let count = words.clamp(4, 20) as f64;
+    let base = count * 7776f64.log2();
+    let extra = if include_number { 10f64.log2() } else { 0.0 };
+    (base + extra).round() as u32
+}
+
+/// Generates a strong random password with at least one character from each enabled class (ambiguous chars omitted).
 pub fn generate_password(length: usize, upper: bool, lower: bool, digits: bool, symbols: bool) -> String {
-    const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
-    const LOWER: &[u8] = b"abcdefghijkmnopqrstuvwxyz";
-    const DIGITS: &[u8] = b"23456789";
+    generate_password_opts(length, upper, lower, digits, symbols, true)
+}
+
+fn password_charsets(upper: bool, lower: bool, digits: bool, symbols: bool, avoid_ambiguous: bool) -> Vec<&'static [u8]> {
+    const UPPER_CLEAR: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const UPPER_ALL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const LOWER_CLEAR: &[u8] = b"abcdefghijkmnopqrstuvwxyz";
+    const LOWER_ALL: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+    const DIGITS_CLEAR: &[u8] = b"23456789";
+    const DIGITS_ALL: &[u8] = b"0123456789";
     const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{}";
 
-    let mut sets: Vec<&[u8]> = vec![];
-    if upper { sets.push(UPPER); }
-    if lower { sets.push(LOWER); }
-    if digits { sets.push(DIGITS); }
+    let mut sets: Vec<&'static [u8]> = vec![];
+    if upper { sets.push(if avoid_ambiguous { UPPER_CLEAR } else { UPPER_ALL }); }
+    if lower { sets.push(if avoid_ambiguous { LOWER_CLEAR } else { LOWER_ALL }); }
+    if digits { sets.push(if avoid_ambiguous { DIGITS_CLEAR } else { DIGITS_ALL }); }
     if symbols { sets.push(SYMBOLS); }
     if sets.is_empty() {
-        sets.push(LOWER);
-        sets.push(UPPER);
-        sets.push(DIGITS);
+        sets.push(if avoid_ambiguous { LOWER_CLEAR } else { LOWER_ALL });
+        sets.push(if avoid_ambiguous { UPPER_CLEAR } else { UPPER_ALL });
+        sets.push(if avoid_ambiguous { DIGITS_CLEAR } else { DIGITS_ALL });
     }
+    sets
+}
+
+/// Generates a strong random password with configurable character classes and ambiguity avoidance.
+pub fn generate_password_opts(length: usize, upper: bool, lower: bool, digits: bool, symbols: bool, avoid_ambiguous: bool) -> String {
+    let sets = password_charsets(upper, lower, digits, symbols, avoid_ambiguous);
     let len = length.clamp(8, 128).max(sets.len());
     let mut pool: Vec<u8> = Vec::new();
     for s in &sets {
@@ -317,6 +361,14 @@ pub fn generate_password(length: usize, upper: bool, lower: bool, digits: bool, 
         out.swap(i, j);
     }
     String::from_utf8(out).unwrap_or_default()
+}
+
+/// Estimated entropy bits for a random password generated with the given options.
+pub fn entropy_bits_password(length: usize, upper: bool, lower: bool, digits: bool, symbols: bool, avoid_ambiguous: bool) -> u32 {
+    let sets = password_charsets(upper, lower, digits, symbols, avoid_ambiguous);
+    let pool_len: usize = sets.iter().map(|s| s.len()).sum();
+    let len = length.clamp(8, 128).max(sets.len()) as f64;
+    (len * (pool_len as f64).log2()).round() as u32
 }
 
 /// Multi-label public suffixes and shared hosting domains so e.g. `a.github.io` never matches `b.github.io`.
@@ -438,6 +490,36 @@ pub fn same_site(page_url: &str, saved_uri: &str, match_mode: u8, require_https:
     }
 }
 
+pub const MAX_VTYPE_LEN: usize = 512;
+
+/// Strips control characters (newlines, tabs, NUL, DEL) and caps length so
+/// virtual typing can never auto-submit forms or Tab into visible inputs.
+pub fn sanitize_virtual_type_input(raw: &str) -> Vec<char> {
+    raw.chars().filter(|c| !c.is_control()).take(MAX_VTYPE_LEN).collect()
+}
+
+/// Virtual typing only runs on HTTPS or loopback HTTP when `require_https` is on;
+/// non-web schemes (`file://`, `search://`, `data:`, `javascript:`, `about:`) are always refused.
+pub fn virtual_type_url_allowed(url: &str, require_https: bool) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    if u.starts_with("https://") {
+        return true;
+    }
+    if let Some(rest) = u.strip_prefix("http://") {
+        if !require_https {
+            return true;
+        }
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return host == "localhost"
+            || host.starts_with("localhost:")
+            || host == "127.0.0.1"
+            || host.starts_with("127.0.0.1:")
+            || host == "[::1]"
+            || host.starts_with("[::1]:");
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -544,5 +626,39 @@ mod tests {
         assert!(p.chars().any(|c| c.is_ascii_lowercase()));
         assert!(p.chars().any(|c| c.is_ascii_digit()));
         assert!(p.chars().any(|c| !c.is_ascii_alphanumeric()));
+        assert!(!p.chars().any(|c| matches!(c, '0' | '1' | 'O' | 'I' | 'l')));
+
+        let digits_only = generate_password_opts(16, false, false, true, false, false);
+        assert_eq!(digits_only.len(), 16);
+        assert!(digits_only.chars().all(|c| c.is_ascii_digit()));
+        assert!(entropy_bits_password(20, true, true, true, true, true) > entropy_bits_password(16, false, false, true, false, false));
+
+        let phrase = generate_passphrase_opts(5, "_", true, true);
+        assert!(phrase.split('_').count() >= 5);
+        assert!(phrase.chars().any(|c| c.is_ascii_uppercase()));
+        assert!(phrase.chars().any(|c| c.is_ascii_digit()));
+        assert!(entropy_bits_passphrase(6, true) > entropy_bits_passphrase(4, false));
+    }
+
+    #[test]
+    fn virtual_type_sanitizer_strips_controls_and_caps_length() {
+        let dirty = "ab\ncd\r\tef\x00gh\x7f!";
+        let clean: String = sanitize_virtual_type_input(dirty).into_iter().collect();
+        assert_eq!(clean, "abcdefgh!");
+        let long = "a".repeat(MAX_VTYPE_LEN + 100);
+        assert_eq!(sanitize_virtual_type_input(&long).len(), MAX_VTYPE_LEN);
+
+        assert!(virtual_type_url_allowed("https://bank.example/login", true));
+        assert!(virtual_type_url_allowed("http://localhost:8080/login", true));
+        assert!(virtual_type_url_allowed("http://127.0.0.1:3000/", true));
+        assert!(virtual_type_url_allowed("http://[::1]:5173/auth", true));
+        assert!(!virtual_type_url_allowed("http://example.com/login", true));
+        assert!(virtual_type_url_allowed("http://example.com/login", false));
+        assert!(!virtual_type_url_allowed("file:///etc/passwd", false));
+        assert!(!virtual_type_url_allowed("search://passwords", false));
+        assert!(!virtual_type_url_allowed("data:text/html,hi", false));
+        assert!(!virtual_type_url_allowed("javascript:alert(1)", false));
+        assert!(!virtual_type_url_allowed("about:blank", false));
+        assert!(!virtual_type_url_allowed("", false));
     }
 }

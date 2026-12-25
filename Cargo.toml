@@ -1,6 +1,6 @@
 [package]
 name = "antarjala"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Search (driceroland/Search) for Linux, macOS and Windows: GPUI for the browser, the OS's web engine for the pages, in Rust"
 license = "MIT"
@@ -9,7 +9,7 @@ license = "MIT"
 members = ["core"]
 
 [workspace.dependencies]
-rsa = { version = "0.9", features = ["sha2"] }
+rsa = { version = "0.10", features = ["pkcs1v15", "sha1"] }
 
 [dependencies]
 antarjala-core = { path = "core", features = ["hybrid-tls"] }

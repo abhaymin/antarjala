@@ -30,6 +30,7 @@ pub enum Cmd {
     Duplicate,
     CopyAddress,
     PasteGo,
+    VirtualType,
     History,
     Downloads,
     Settings,
@@ -96,6 +97,7 @@ pub fn command(mac: bool, m: Mods, key: &str) -> Option<Cmd> {
         "n" if m.alt => Split,
         "s" if m.alt => CompactSide,
         "l" if m.alt => Passwords,
+        "v" if m.alt => VirtualType,
         "r" if m.alt => ReloadOrigin,
         _ if m.alt => return None,
         k if m.shift => match k {
@@ -230,6 +232,7 @@ mod tests {
             ((true, false, true, "n"), Some(Split)),
             ((true, false, true, "left"), Some(SplitLeft)),
             ((true, false, true, "l"), Some(Passwords)),
+            ((true, false, true, "v"), Some(VirtualType)),
             ((true, true, true, "d"), Some(DuskPause)),
             ((true, true, false, "d"), Some(DuskHere)),
             ((true, false, false, "d"), Some(Duplicate)),
@@ -253,6 +256,7 @@ mod tests {
         assert_eq!(mac(true, true, false, false, "left"), Some(SplitLeft));
         assert_eq!(mac(true, false, false, false, "left"), Some(Back));
         assert_eq!(mac(true, false, false, true, "l"), Some(Passwords));
+        assert_eq!(mac(true, false, false, true, "v"), Some(VirtualType));
         assert_eq!(mac(false, true, false, false, "tab"), Some(NextTab));
 
         assert_eq!(gtk_key("ISO_Left_Tab", None), "tab");

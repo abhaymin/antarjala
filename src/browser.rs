@@ -291,6 +291,17 @@ pub struct Peek {
     pub from: u64,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct PendingSave {
+    pub tab: u64,
+    pub host: String,
+    pub url: String,
+    pub user: String,
+    pub pass: String,
+    pub is_update: bool,
+    pub existing_id: String,
+}
+
 pub struct Offer {
     pub text: String,
     pub yes: Option<(String, Act)>,
@@ -352,6 +363,9 @@ pub struct Browser {
     pub passwords_find: Entity<InputState>,
     pub passwords_filter: String,
     pub pw_form_open: bool,
+    pub pw_gen_open: bool,
+    pub pw_gen_preview: String,
+    pub pw_gen_bits: u32,
     pub pw_edit_id: String,
     pub pw_name: Entity<InputState>,
     pub pw_url: Entity<InputState>,
@@ -380,8 +394,16 @@ pub struct Browser {
     pub dusk_paused: bool,
     pub floating: Option<native::Floating>,
     pub vault_pending: Option<(u64, String, String, String)>,
+    /// Persistent non-intrusive pending save/update indicator that stays even after navigating away.
+    pub vault_save: Option<PendingSave>,
+    /// Active in-memory virtual keyboard typing session (zeroed on drop).
+    pub vtype: Option<crate::vault::VirtualTypeSession>,
+    /// Last secret copied by `vault::copy_secret`, so virtual typing clears it after typing.
+    pub clip_pass: Option<String>,
     /// What a password manager's app listed for each tab's site, so a pick fills by its id.
     pub vault_items: std::collections::HashMap<u64, Vec<crate::vault::Item>>,
+    /// Last (host, user) sent or filled in each tab, so a second-screen TOTP step prioritizes it.
+    pub vault_last_user: std::collections::HashMap<u64, (String, String)>,
     /// Bitwarden 2FA providers requested during direct sign-in.
     pub bw_two_factor: Vec<antarjala_core::bitwarden::TwoFactorProvider>,
     /// The master password while the server waits for a two-factor code; forgotten once signed in or refused.
@@ -567,6 +589,9 @@ impl Browser {
             passwords_find: passwords_find.clone(),
             passwords_filter: "all".into(),
             pw_form_open: false,
+            pw_gen_open: false,
+            pw_gen_preview: String::new(),
+            pw_gen_bits: 0,
             pw_edit_id: String::new(),
             pw_name,
             pw_url,
@@ -590,7 +615,11 @@ impl Browser {
             dusk_paused: false,
             floating: None,
             vault_pending: None,
+            vault_save: None,
+            vtype: None,
+            clip_pass: None,
             vault_items: Default::default(),
+            vault_last_user: Default::default(),
             bw_two_factor: vec![],
             bw_held: String::new(),
             bw_busy: false,
@@ -903,6 +932,9 @@ impl Browser {
         let prev = self.active();
         let was_blank = self.tab(prev).map_or(false, |t| t.url.is_empty());
         let changed = prev != id;
+        if changed && self.vtype.is_some() {
+            crate::vault::virtual_type_cancel(self, true, cx);
+        }
         if self.peek.as_ref().map_or(false, |p| p.from != id) {
             self.close_peek(cx);
         }
@@ -1074,6 +1106,9 @@ impl Browser {
 
     pub fn close(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(si) = self.spaces.iter().position(|s| s.tabs.iter().any(|t| t.id == id)) else { return };
+        if self.vtype.as_ref().is_some_and(|v| v.tab == id) {
+            crate::vault::virtual_type_cancel(self, false, cx);
+        }
         if self.floating.as_ref().map_or(false, |f| f.0 == id) {
             native::unfloat(self, cx);
         }
@@ -2112,6 +2147,36 @@ impl Browser {
         .detach();
     }
 
+    pub fn pw_gen_refresh(&mut self) {
+        let s = &self.settings;
+        if s.gen_mode == "passphrase" {
+            self.pw_gen_preview = antarjala_core::crypto::generate_passphrase_opts(
+                s.gen_words as usize,
+                &s.gen_separator,
+                s.gen_capitalize,
+                s.gen_include_number,
+            );
+            self.pw_gen_bits = antarjala_core::crypto::entropy_bits_passphrase(s.gen_words as usize, s.gen_include_number);
+        } else {
+            self.pw_gen_preview = antarjala_core::crypto::generate_password_opts(
+                s.gen_length as usize,
+                s.gen_upper,
+                s.gen_lower,
+                s.gen_digits,
+                s.gen_symbols,
+                s.gen_avoid_ambiguous,
+            );
+            self.pw_gen_bits = antarjala_core::crypto::entropy_bits_password(
+                s.gen_length as usize,
+                s.gen_upper,
+                s.gen_lower,
+                s.gen_digits,
+                s.gen_symbols,
+                s.gen_avoid_ambiguous,
+            );
+        }
+    }
+
     pub fn pw_start_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pw_edit_id.clear();
         for inp in [&self.pw_name, &self.pw_url, &self.pw_user, &self.pw_pass, &self.pw_totp, &self.pw_notes] {
@@ -2174,6 +2239,9 @@ impl Browser {
         let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
         // Bitwarden's goes to its server: not while the window waits for it.
         let edit = !entry.id.is_empty();
+        let saved_id = entry.id.clone();
+        let saved_host = entry.uris.first().map(|u| crate::address::host(&u.uri)).unwrap_or_default();
+        let saved_user = entry.user.clone();
         let task = cx.background_executor().spawn(async move {
             match (is_bw, edit) {
                 (true, true) => antarjala_core::bitwarden::edit_cipher(entry),
@@ -2186,6 +2254,12 @@ impl Browser {
             let res = task.await;
             let _ = this.update_in(cx, |b, window, cx| match res {
                 Ok(_) => {
+                    if b.vault_save.as_ref().is_some_and(|ps| {
+                        (!saved_host.is_empty() && ps.host == saved_host && ps.user == saved_user)
+                            || (!ps.existing_id.is_empty() && ps.existing_id == saved_id)
+                    }) {
+                        b.vault_save = None;
+                    }
                     b.pw_form_open = false;
                     b.pw_edit_id.clear();
                     for inp in [&b.pw_name, &b.pw_url, &b.pw_user, &b.pw_pass, &b.pw_totp, &b.pw_notes] {
@@ -2803,6 +2877,10 @@ impl Browser {
         use Cmd::*;
         match cmd {
             Escape => {
+                if self.vtype.is_some() {
+                    crate::vault::virtual_type_cancel(self, true, cx);
+                    return true;
+                }
                 if self.field_open {
                     if self.blank_in_front() && self.mode == Mode::Tabs {
                         self.open_field(Mode::Address, window, cx);
@@ -2868,6 +2946,7 @@ impl Browser {
             Duplicate => self.duplicate(id, window, cx),
             CopyAddress => self.copy_address(id, cx),
             PasteGo => self.paste_and_go(window, cx),
+            VirtualType => crate::vault::virtual_type_clipboard(self, id, window, cx),
             History => self.open_panel("history", window, cx),
             Downloads => self.open_panel("downloads", window, cx),
             Settings => self.open_panel("settings", window, cx),

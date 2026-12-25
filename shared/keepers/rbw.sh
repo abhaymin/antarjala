@@ -7,6 +7,7 @@ command -v rbw >/dev/null 2>&1 || exit 4
 case "${1:-}" in
   list) rbw unlocked >/dev/null 2>&1 || exit 3; exec rbw list --raw ;;   # id, name, user, uris: no secrets
   get) rbw unlocked >/dev/null 2>&1 || exit 3; exec rbw get -- "$2" ;;
+  code) rbw unlocked >/dev/null 2>&1 || exit 3; exec rbw code -- "$2" ;;
   unlock) exec rbw unlock ;;
   save)
     rbw unlocked >/dev/null 2>&1 || exit 3
