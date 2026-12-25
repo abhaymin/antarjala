@@ -1,3 +1,4 @@
 /target/
 *.tmp
 *.o
+/tools/selftest/tmp-*.test

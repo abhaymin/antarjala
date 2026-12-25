@@ -569,14 +569,25 @@ fn answer(request: &str) -> Result<Value, String> {
         "passkey_answer" => passkey::answer(arg("kind")?, arg("url")?, &r["options"], arg("choice")?, &trust()),
         // For the system's keyring or keystore, where `passkey_password` is off; handed back as `key`.
         "bw_key" => json!({ "key": bitwarden::vault_key().map(|k| B64.encode(&*k)) }),
-        "vault_generate" if r["words"].is_u64() => json!({ "password": crypto::generate_passphrase(r["words"].as_u64().unwrap_or(6) as usize) }),
+        "vault_generate" if r["mode"].as_str() == Some("passphrase") || (r["words"].is_u64() && r["mode"].as_str() != Some("password")) => {
+            let words = r["words"].as_u64().unwrap_or(6) as usize;
+            let sep = r["separator"].as_str().unwrap_or("-");
+            let cap = r["capitalize"].as_bool().unwrap_or(false);
+            let num = r["include_number"].as_bool().unwrap_or(false);
+            let pw = crypto::generate_passphrase_opts(words, sep, cap, num);
+            let bits = crypto::entropy_bits_passphrase(words, num);
+            json!({ "password": pw, "bits": bits })
+        }
         "vault_generate" => {
             let len = r["length"].as_u64().unwrap_or(20) as usize;
             let upper = r["upper"].as_bool().unwrap_or(true);
             let lower = r["lower"].as_bool().unwrap_or(true);
             let digits = r["digits"].as_bool().unwrap_or(true);
             let symbols = r["symbols"].as_bool().unwrap_or(true);
-            json!({ "password": crypto::generate_password(len, upper, lower, digits, symbols) })
+            let avoid = r["avoid_ambiguous"].as_bool().unwrap_or(true);
+            let pw = crypto::generate_password_opts(len, upper, lower, digits, symbols, avoid);
+            let bits = crypto::entropy_bits_password(len, upper, lower, digits, symbols, avoid);
+            json!({ "password": pw, "bits": bits })
         }
         "vault_import" => {
             let text = arg("text")?;

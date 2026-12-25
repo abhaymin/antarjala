@@ -182,6 +182,18 @@ pub struct Settings {
     pub vault_require_https: bool,
     /// Bitwarden's passkeys ask for the master password: while it is locked, and where a site wants to be sure.
     pub passkey_password: bool,
+    /// Password generator preferences shared across all platforms.
+    pub gen_mode: String,
+    pub gen_length: u32,
+    pub gen_upper: bool,
+    pub gen_lower: bool,
+    pub gen_digits: bool,
+    pub gen_symbols: bool,
+    pub gen_avoid_ambiguous: bool,
+    pub gen_words: u32,
+    pub gen_separator: String,
+    pub gen_capitalize: bool,
+    pub gen_include_number: bool,
     /// Direct Bitwarden or self-hosted Vaultwarden server URL.
     pub bitwarden_server: String,
     /// Email address for direct Bitwarden / Vaultwarden sign-in.
@@ -279,6 +291,14 @@ impl Settings {
         if !matches!(self.vault_clipboard_seconds, 15 | 30 | 60) {
             self.vault_clipboard_seconds = 30;
         }
+        if !matches!(self.gen_mode.as_str(), "password" | "passphrase") {
+            self.gen_mode = "password".into();
+        }
+        self.gen_length = self.gen_length.clamp(8, 128);
+        self.gen_words = self.gen_words.clamp(4, 20);
+        if !matches!(self.gen_separator.as_str(), "-" | "." | "_" | " ") {
+            self.gen_separator = "-".into();
+        }
         self.bitwarden_server = self.bitwarden_server.trim().trim_end_matches('/').to_string();
         if self.bitwarden_server.is_empty() {
             self.bitwarden_server = "https://vault.bitwarden.com".into();
@@ -373,6 +393,17 @@ impl Default for Settings {
             vault_clipboard_seconds: 30,
             vault_require_https: true,
             passkey_password: true,
+            gen_mode: "password".into(),
+            gen_length: 20,
+            gen_upper: true,
+            gen_lower: true,
+            gen_digits: true,
+            gen_symbols: true,
+            gen_avoid_ambiguous: true,
+            gen_words: 6,
+            gen_separator: "-".into(),
+            gen_capitalize: false,
+            gen_include_number: false,
             bitwarden_server: "https://vault.bitwarden.com".into(),
             bitwarden_email: String::new(),
             bitwarden_ca_pem: String::new(),

@@ -225,6 +225,7 @@ pub fn keeper(s: &store::Settings) -> Keeper {
 }
 
 /// The adapters that come with the browser: name, what Settings calls it, the script.
+/// 1Password's and KeePassXC's wait in shared/keepers until they have been run against the real programs.
 pub const APPS: [(&str, &str, &str); 2] = [
     ("rbw", "Bitwarden", include_str!("../shared/keepers/rbw.sh")),
     ("pass", "pass", include_str!("../shared/keepers/pass.sh")),
@@ -569,11 +570,13 @@ fn say_fail(b: &mut Browser, f: Fail, cx: &mut Context<Browser>) {
     }
 }
 
-fn show_accounts(b: &Browser, id: u64, url: &str, users: &[String], locked: Option<&str>) {
+fn show_accounts(b: &Browser, id: u64, url: &str, users: &[String], locked: Option<&str>, mode: &str, prefer: &str) {
     let js = format!(
-        "window.__searchAccounts && window.__searchAccounts({}, {})",
+        "window.__searchAccounts && window.__searchAccounts({}, {}, {}, {})",
         serde_json::to_string(users).unwrap(),
-        serde_json::to_string(&locked).unwrap()
+        serde_json::to_string(&locked).unwrap(),
+        serde_json::to_string(mode).unwrap(),
+        serde_json::to_string(prefer).unwrap(),
     );
     forms_js(b, id, &address::only_at(url, &js));
 }
@@ -589,6 +592,389 @@ fn forms_js(b: &Browser, id: u64, js: &str) {
 fn type_in(b: &Browser, id: u64, url: &str, user: &str, pass: &str) {
     let js = format!("window.__searchFill && window.__searchFill({}, {})", serde_json::to_string(user).unwrap(), serde_json::to_string(pass).unwrap());
     forms_js(b, id, &address::only_at(url, &js));
+}
+
+fn type_totp(b: &Browser, id: u64, url: &str, code: &str) {
+    let js = format!("window.__searchFillTotp && window.__searchFillTotp({})", serde_json::to_string(code).unwrap());
+    forms_js(b, id, &address::only_at(url, &js));
+}
+
+pub struct VirtualTypeSession {
+    pub serial: u64,
+    pub tab: u64,
+    pub origin: String,
+    pub token: String,
+    pub ready: bool,
+    pub clear_clipboard: bool,
+    pub chars: Vec<char>,
+    pub index: usize,
+}
+
+impl Drop for VirtualTypeSession {
+    fn drop(&mut self) {
+        for c in &mut self.chars {
+            unsafe { std::ptr::write_volatile(c, '\0') };
+        }
+        self.chars.clear();
+        for b in unsafe { self.token.as_bytes_mut() } {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+    }
+}
+
+fn next_vtype_serial() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+fn vtype_token() -> String {
+    let key = crypto::random_sym_key();
+    key.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn virtual_type_cancel(b: &mut Browser, notify: bool, cx: &mut Context<Browser>) {
+    let had = b.vtype.take().is_some();
+    b.web.vtyping.set(false);
+    if notify && had {
+        b.note("Virtual typing cancelled", cx);
+        cx.notify();
+    }
+}
+
+pub fn virtual_type_start(
+    b: &mut Browser,
+    id: u64,
+    url: &str,
+    mut secret: String,
+    user: &str,
+    mode: &str,
+    clear_clipboard: bool,
+    cx: &mut Context<Browser>,
+) {
+    let wipe = |s: &mut String| {
+        for byte in unsafe { s.as_bytes_mut() } {
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        s.clear();
+    };
+    if b.tab(id).is_some_and(|t| t.agent_owned) {
+        wipe(&mut secret);
+        b.note("Virtual typing is disabled on agent-controlled tabs", cx);
+        return;
+    }
+    if !crypto::virtual_type_url_allowed(url, b.settings.vault_require_https) {
+        wipe(&mut secret);
+        b.note("Virtual typing is blocked on insecure http pages", cx);
+        return;
+    }
+    let chars = crypto::sanitize_virtual_type_input(&secret);
+    wipe(&mut secret);
+    if chars.is_empty() {
+        if mode == "clipboard" {
+            b.note("Clipboard is empty", cx);
+        }
+        return;
+    }
+    let origin = passkey::page_origin(url).unwrap_or_default();
+    if origin.is_empty() {
+        return;
+    }
+    virtual_type_cancel(b, false, cx);
+    let serial = next_vtype_serial();
+    let token = vtype_token();
+    b.vtype = Some(VirtualTypeSession {
+        serial,
+        tab: id,
+        origin,
+        token: token.clone(),
+        ready: false,
+        clear_clipboard,
+        chars,
+        index: 0,
+    });
+    b.web.vtyping.set(true);
+
+    if keeper(&b.settings) != Keeper::Extension {
+        let js = format!(
+            "window.__searchPrepareVType && window.__searchPrepareVType({}, {}, {})",
+            serde_json::to_string(&token).unwrap(),
+            serde_json::to_string(user).unwrap(),
+            serde_json::to_string(mode).unwrap(),
+        );
+        forms_js(b, id, &address::only_at(url, &js));
+    } else {
+        // Extension mode has no forms.js: perform a read-only activeElement check only (secret never touches JS).
+        let link = b.link.clone();
+        let check_js = "(function(){var el=document.activeElement;while(el&&el.shadowRoot&&el.shadowRoot.activeElement){el=el.shadowRoot.activeElement;}if(!el)return '0';if(el.tagName==='IFRAME'||el.isContentEditable||el.tagName==='TEXTAREA')return '1';if(el.tagName==='INPUT'&&!el.disabled&&!el.readOnly)return '1';return '0';})()";
+        crate::web::eval_json(b, id, check_js, cx, move |res| {
+            let ok = res.map(|s| s == "1").unwrap_or(false);
+            link.send(move |b, _, cx| {
+                if !b.vtype.as_ref().is_some_and(|v| v.serial == serial && v.token == token) {
+                    return;
+                }
+                if !ok {
+                    virtual_type_cancel(b, false, cx);
+                    b.note("Click a password or text field first", cx);
+                    return;
+                }
+                vtype_begin_ticking(b, serial, id, cx);
+            });
+        });
+    }
+
+    // Auto-cancel & wipe if the page never confirms focus within 3 seconds.
+    b.link.later(std::time::Duration::from_secs(3), move |b, _, cx| {
+        if b.vtype.as_ref().is_some_and(|v| v.serial == serial && !v.ready) {
+            virtual_type_cancel(b, false, cx);
+            b.note("Click a password or text field first", cx);
+        }
+    });
+}
+
+fn vtype_begin_ticking(b: &mut Browser, serial: u64, id: u64, cx: &mut Context<Browser>) {
+    if let Some(v) = b.vtype.as_mut() {
+        if v.serial != serial {
+            return;
+        }
+        v.ready = true;
+    } else {
+        return;
+    }
+    crate::native::focus_page(b, id);
+    b.note("Typing securely…", cx);
+    b.link.later(std::time::Duration::from_millis(20), move |b, w, cx| vtype_step(b, serial, w, cx));
+}
+
+fn vtype_step(b: &mut Browser, serial: u64, window: &mut Window, cx: &mut Context<Browser>) {
+    let Some((tab, origin, ch, done_after, clear_clip)) = b.vtype.as_mut().and_then(|v| {
+        if v.serial != serial {
+            return None;
+        }
+        if v.index >= v.chars.len() {
+            return None;
+        }
+        let ch = v.chars[v.index];
+        unsafe { std::ptr::write_volatile(&mut v.chars[v.index], '\0') };
+        v.index += 1;
+        Some((v.tab, v.origin.clone(), ch, v.index >= v.chars.len(), v.clear_clipboard))
+    }) else {
+        if b.vtype.as_ref().is_some_and(|v| v.serial == serial) {
+            virtual_type_cancel(b, false, cx);
+        }
+        return;
+    };
+
+    let tab_ok = b.tab(tab).is_some_and(|t| !t.agent_owned && passkey::page_origin(&t.loaded).as_deref() == Some(origin.as_str()));
+    if !window.is_window_active() || b.active() != tab || b.web.overlay.get() || !tab_ok {
+        virtual_type_cancel(b, true, cx);
+        return;
+    }
+
+    if !crate::native::virtual_type_char(b, tab, ch) {
+        if let Some(url) = b.tab(tab).map(|t| t.url.clone()) {
+            let js = format!("window.__searchVTypeChar && window.__searchVTypeChar({})", serde_json::to_string(&ch.to_string()).unwrap());
+            forms_js(b, tab, &address::only_at(&url, &js));
+        }
+    }
+
+    if done_after {
+        b.vtype = None;
+        b.web.vtyping.set(false);
+        if clear_clip {
+            if let Some(copied) = b.clip_pass.take() {
+                if cx.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some(copied.as_str()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+                }
+            }
+        }
+        b.note("Typed securely", cx);
+        cx.notify();
+        return;
+    }
+    b.link.later(std::time::Duration::from_millis(14), move |b, w, cx| vtype_step(b, serial, w, cx));
+}
+
+pub fn virtual_type_clipboard(b: &mut Browser, id: u64, _window: &mut Window, cx: &mut Context<Browser>) {
+    let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+        b.note("Clipboard is empty", cx);
+        return;
+    };
+    if text.is_empty() {
+        b.note("Clipboard is empty", cx);
+        return;
+    }
+    let Some(url) = b.tab(id).map(|t| t.url.clone()) else { return };
+    let clear_clip = b.clip_pass.as_deref() == Some(text.as_str());
+    virtual_type_start(b, id, &url, text, "", "clipboard", clear_clip, cx);
+}
+
+/// Inline password-field keyboard icon handler:
+/// prefers non-empty clipboard; if empty, types the sole/preferred saved login directly from memory.
+pub fn virtual_type_icon(b: &mut Browser, id: u64, url: &str, _window: &mut Window, cx: &mut Context<Browser>) {
+    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+        if !crypto::sanitize_virtual_type_input(&text).is_empty() {
+            let clear_clip = b.clip_pass.as_deref() == Some(text.as_str());
+            virtual_type_start(b, id, url, text, "", "pass", clear_clip, cx);
+            return;
+        }
+    }
+    let host = address::host(url);
+    let require_https = b.settings.vault_require_https;
+    let prefer = b
+        .vault_last_user
+        .get(&id)
+        .filter(|(h, _)| same_site(&host, &format!("https://{h}/")))
+        .map(|(_, u)| u.clone())
+        .unwrap_or_default();
+    match keeper(&b.settings) {
+        Keeper::Browser => {
+            if ensure_self_vault_open() {
+                if let Ok(items) = core_vault::list_for_url(url, require_https) {
+                    let chosen = if items.len() == 1 {
+                        items.first()
+                    } else if !prefer.is_empty() {
+                        items.iter().find(|i| i.user == prefer)
+                    } else {
+                        None
+                    };
+                    if let Some(hit) = chosen {
+                        if let Ok(sec) = core_vault::get_secret(&hit.id, Some(url), require_https) {
+                            virtual_type_start(b, id, url, sec.pass.to_string(), &hit.user, "pass", false, cx);
+                            return;
+                        }
+                    } else if items.len() > 1 {
+                        message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx);
+                        return;
+                    }
+                }
+            }
+            if !prefer.is_empty() {
+                if let Some(pass) = lookup(&host, &prefer) {
+                    virtual_type_start(b, id, url, pass, &prefer, "pass", false, cx);
+                    return;
+                }
+            }
+            b.note("Clipboard is empty", cx);
+        }
+        Keeper::Bitwarden => match bitwarden::list_for_url(url, require_https) {
+            Ok(items) => {
+                let chosen = if items.len() == 1 {
+                    items.first()
+                } else if !prefer.is_empty() {
+                    items.iter().find(|i| i.user == prefer)
+                } else {
+                    None
+                };
+                if let Some(hit) = chosen {
+                    if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(url), require_https) {
+                        virtual_type_start(b, id, url, sec.pass.to_string(), &hit.user, "pass", false, cx);
+                        return;
+                    }
+                } else if items.len() > 1 {
+                    message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx);
+                    return;
+                }
+                b.note("Clipboard is empty", cx);
+            }
+            Err(_) => message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx),
+        },
+        Keeper::App => {
+            let items = b.vault_items.get(&id).cloned().unwrap_or_default();
+            let chosen = if items.len() == 1 {
+                items.first().cloned()
+            } else if !prefer.is_empty() {
+                items.into_iter().find(|i| i.user.as_deref().unwrap_or("") == prefer)
+            } else {
+                None
+            };
+            if let Some(item) = chosen {
+                if item.uris.iter().any(|u| same_site(&host, u)) {
+                    let u = item.user.clone().unwrap_or_default();
+                    let url_c = url.to_string();
+                    app_do(b, vec!["get".into(), item.id], None, 20, cx, move |b, r, cx| match r {
+                        Ok(pass) => {
+                            if on_page(b, id, &url_c) {
+                                virtual_type_start(b, id, &url_c, pass.trim_end_matches(['\n', '\r']).to_string(), &u, "pass", false, cx);
+                            }
+                        }
+                        Err(f) => say_fail(b, f, cx),
+                    });
+                    return;
+                }
+            }
+            message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx);
+        }
+        Keeper::Extension => b.note("Clipboard is empty", cx),
+    }
+}
+
+fn type_generated(b: &Browser, id: u64, url: &str, pass: &str) {
+    let js = format!("window.__searchFillGenerated && window.__searchFillGenerated({})", serde_json::to_string(pass).unwrap());
+    forms_js(b, id, &address::only_at(url, &js));
+}
+
+pub fn generated_for_settings(s: &store::Settings) -> String {
+    if s.gen_mode == "passphrase" {
+        crypto::generate_passphrase_opts(s.gen_words as usize, &s.gen_separator, s.gen_capitalize, s.gen_include_number)
+    } else {
+        crypto::generate_password_opts(s.gen_length as usize, s.gen_upper, s.gen_lower, s.gen_digits, s.gen_symbols, s.gen_avoid_ambiguous)
+    }
+}
+
+/// Saves a pending password captured from a login/change-password screen.
+pub fn commit_pending_save(b: &mut Browser, cx: &mut Context<Browser>) {
+    let Some(ps) = b.vault_save.take() else { return };
+    let again = ps.clone();   // still offered if it can't be saved
+    match keeper(&b.settings) {
+        Keeper::Browser => {
+            let ok = keep(&ps.host, &ps.user, &ps.pass);
+            if !ok {
+                b.vault_save = Some(again);
+            }
+            b.note(if ok { "Saved to your vault" } else { "The keyring didn't take it" }, cx);
+        }
+        Keeper::Bitwarden => {
+            let entry = core_vault::VaultEntry {
+                id: ps.existing_id,
+                name: ps.host.trim_start_matches("www.").to_string(),
+                uris: vec![core_vault::VaultUri { uri: ps.url, match_mode: 0 }],
+                user: ps.user,
+                pass: ps.pass,
+                ..Default::default()
+            };
+            let task = cx.background_executor().spawn(async move {
+                bitwarden::save_cipher(entry)   // the password alone: `edit_cipher` would take the empty 2FA key and notes too
+            });
+            cx.spawn(async move |this, cx| {
+                let r = task.await;
+                let _ = this.update(cx, |b, cx| match r {
+                    Ok(_) => b.note(&fill("Saved to {name}", &[("name", "Bitwarden")]), cx),
+                    Err(err) => {
+                        b.vault_save.get_or_insert(again);
+                        b.note(&format!("Bitwarden: {err}"), cx)
+                    }
+                });
+            })
+            .detach();
+        }
+        Keeper::App => {
+            let mut args = vec!["save".to_string(), ps.url, ps.user];
+            if !ps.existing_id.is_empty() {
+                args.push(ps.existing_id);
+            }
+            let name = app_name(&b.settings);
+            app_do(b, args, Some(ps.pass), 60, cx, move |b, r, cx| match r {
+                Ok(_) => b.note(&fill("Saved to {name}", &[("name", &name)]), cx),
+                Err(f) => {
+                    b.vault_save.get_or_insert(again);
+                    say_fail(b, f, cx)
+                }
+            });
+        }
+        Keeper::Extension => {}
+    }
+    cx.notify();
 }
 
 /// Whether the page in a tab now is one of `url`'s site: while a page is on its way the tab has its
@@ -664,6 +1050,16 @@ pub fn passkey_decline(b: &mut Browser, cx: &mut Context<Browser>) {
     }
 }
 
+/// Hands the passkey request back to the browser/OS native authenticator.
+pub fn passkey_fallback(b: &mut Browser, cx: &mut Context<Browser>) {
+    if let Some(a) = b.passkey.take() {
+        passkey_reply(b, &a, &serde_json::json!({ "fallback": true }));
+        b.refocus = true;
+        b.overlay();
+        cx.notify();
+    }
+}
+
 /// The page that asked is gone, and its question with it.
 pub fn passkey_gone(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
     if b.passkey_code.0 == id {
@@ -713,7 +1109,7 @@ pub fn passkey_message(b: &mut Browser, id: u64, text: &str, w: &mut Window, cx:
         fail: "NotAllowedError".into(), busy: true, say: String::new(), input, _enter: enter, stamp: b.stamp,
     };
     // Only a page in front asks, and not while another's is being answered.
-    if !b.in_front(id) || keeper(&b.settings) != Keeper::Bitwarden || b.passkey.as_ref().is_some_and(|a| a.busy) {
+    if !b.in_front(id) || keeper(&b.settings) == Keeper::Extension || b.passkey.as_ref().is_some_and(|a| a.busy) {
         return passkey_reply(b, &ask, &refusal("NotAllowedError"));
     }
     passkey_decline(b, cx);
@@ -749,8 +1145,13 @@ fn passkey_do(
 
 /// Finds out what to put to the person, and shows it.
 fn passkey_look(b: &mut Browser, cx: &mut Context<Browser>) {
-    let free = !b.settings.passkey_password;
-    passkey_do(b, cx, move |kind, url, o| passkey::ask(kind, url, o, &passkey_trust(free)), |b, said, w, cx| {
+    let (free, own) = (!b.settings.passkey_password, keeper(&b.settings) != Keeper::Bitwarden);
+    passkey_do(b, cx, move |kind, url, o| {
+        if own {
+            ensure_self_vault_open();
+        }
+        passkey::ask(kind, url, o, &passkey_trust(free))
+    }, |b, said, w, cx| {
         let Some(a) = b.passkey.as_mut() else { return };
         if said["error"].is_object() {
             let a = b.passkey.take().unwrap();
@@ -778,15 +1179,22 @@ pub fn passkey_yes(b: &mut Browser, choice: &str, w: &mut Window, cx: &mut Conte
         let input = a.input.clone();
         input.update(cx, |s, cx| s.set_value("", w, cx));
         a.say = tr("Checking…").to_string();
+        let is_bw = keeper(&b.settings) == Keeper::Bitwarden;
         return passkey_do(
             b,
             cx,
-            move |_, _, _| bitwarden::unlock_cached(&typed).map_or_else(|e| serde_json::json!({ "why": e }), |_| serde_json::Value::Null),
-            |b, said, _, cx| match said["why"].as_str() {
-                Some(why) => b.passkey.as_mut().unwrap().say = format!("Bitwarden: {why}"),
+            move |_, _, _| {
+                let res = if is_bw { bitwarden::unlock_cached(&typed).map(|_| ()) } else { core_vault::unlock_master(&typed) };
+                res.map_or_else(|e| serde_json::json!({ "why": e }), |_| serde_json::Value::Null)
+            },
+            move |b, said, _, cx| match said["why"].as_str() {
+                Some(why) => {
+                    let who = if is_bw { "Bitwarden" } else { "Vault" };
+                    b.passkey.as_mut().unwrap().say = format!("{who}: {why}");
+                }
                 None => {
                     b.passkey.as_mut().unwrap().say.clear();
-                    if !b.settings.passkey_password {
+                    if is_bw && !b.settings.passkey_password {
                         passkey_keep_key(b);
                     }
                     passkey_look(b, cx)
@@ -796,7 +1204,8 @@ pub fn passkey_yes(b: &mut Browser, choice: &str, w: &mut Window, cx: &mut Conte
     }
     let choice = choice.to_string();
     let free = !b.settings.passkey_password;
-    passkey_do(b, cx, move |kind, url, o| passkey::answer(kind, url, o, &choice, &passkey_trust(free)), |b, said, _, cx| {
+    let who = if keeper(&b.settings) == Keeper::Bitwarden { "Bitwarden" } else { "Vault" };
+    passkey_do(b, cx, move |kind, url, o| passkey::answer(kind, url, o, &choice, &passkey_trust(free)), move |b, said, _, cx| {
         let why = said["error"]["message"].as_str().unwrap_or("").to_string();
         // Locked meanwhile, or the master password is wanted after all: asked again.
         if why == "locked" {
@@ -806,11 +1215,11 @@ pub fn passkey_yes(b: &mut Browser, choice: &str, w: &mut Window, cx: &mut Conte
         b.refocus = true;
         if said["error"].is_object() {
             passkey_reply(b, &a, &refusal(said["error"]["name"].as_str().unwrap_or("NotAllowedError")));
-            b.note(&format!("Bitwarden: {why}"), cx);
+            b.note(&format!("{who}: {why}"), cx);
         } else {
             passkey_reply(b, &a, &said);
             if a.kind == "create" {
-                b.note(&fill("Saved to {name}", &[("name", "Bitwarden")]), cx);
+                b.note(&fill("Saved to {name}", &[("name", who)]), cx);
             }
         }
     });
@@ -827,25 +1236,101 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
     }
     let require_https = b.settings.vault_require_https;
     let keeper = keeper(&b.settings);
+    let mode = match get("mode").as_str() {
+        "totp" => "totp".to_string(),
+        "new_pass" => "new_pass".to_string(),
+        _ => "pass".to_string(),
+    };
+    let auto = m.get("auto").and_then(|v| v.as_bool()).unwrap_or(false);
+    let prefer = b
+        .vault_last_user
+        .get(&id)
+        .filter(|(h, _)| same_site(&host, &format!("https://{h}/")))
+        .map(|(_, u)| u.clone())
+        .unwrap_or_default();
     match (get("kind").as_str(), keeper) {
         (_, Keeper::Extension) => {}
-        ("sent", _) if !private => b.vault_pending = Some((id, host, get("user"), get("pass"))),
+        ("sent" | "typed", _) if !private => {
+            let user = get("user");
+            let pass = get("pass");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
+            // Only one that was sent is saved when the page moves on.
+            if get("kind") == "sent" {
+                b.vault_pending = Some((id, host.clone(), user.clone(), pass.clone()));
+            }
+            // Keep a quiet pending indicator right away on password-change/signup so it survives navigation.
+            if !pass.is_empty() {
+                let existing = match keeper {
+                    Keeper::Browser => core_vault::list_for_url(&url, false).ok().and_then(|l| l.into_iter().find(|i| i.user == user)).map(|i| i.id),
+                    Keeper::Bitwarden => bitwarden::list_for_url(&url, false).ok().and_then(|l| l.into_iter().find(|i| i.user == user)).map(|i| i.id),
+                    _ => None,
+                };
+                let same_pw = match (keeper, existing.as_deref()) {
+                    (Keeper::Browser, Some(eid)) => core_vault::get_secret(eid, None, false).map(|s| s.pass.as_str() == pass.as_str()).unwrap_or(false),
+                    (Keeper::Bitwarden, Some(eid)) => bitwarden::get_secret(eid, None, false).map(|s| s.pass.as_str() == pass.as_str()).unwrap_or(false),
+                    _ => false,
+                };
+                if !same_pw {
+                    b.vault_save = Some(crate::browser::PendingSave {
+                        tab: id,
+                        host: host.clone(),
+                        url: format!("https://{host}/"),
+                        user,
+                        pass,
+                        is_update: existing.is_some(),
+                        existing_id: existing.unwrap_or_default(),
+                    });
+                    cx.notify();
+                }
+            }
+        }
+        ("generate", _) => {
+            let pw = generated_for_settings(&b.settings);
+            type_generated(b, id, &url, &pw);
+            copy_secret(b, pw.clone(), cx);
+            let user = b
+                .vault_last_user
+                .get(&id)
+                .filter(|(h, _)| same_site(&host, &format!("https://{h}/")))
+                .map(|(_, u)| u.clone())
+                .unwrap_or_default();
+            if !private {
+                b.vault_save = Some(crate::browser::PendingSave {
+                    tab: id,
+                    host: host.clone(),
+                    url: format!("https://{host}/"),
+                    user,
+                    pass: pw,
+                    is_update: false,
+                    existing_id: String::new(),
+                });
+            }
+            cx.notify();
+        }
         ("focus", Keeper::Browser) => {
             // Asked again once the keyring has answered, if it is only waiting for that.
             let again = text.to_string();
             if !open_now(cx, move |b, cx| if core_vault::is_unlocked() { message(b, id, &again, cx) }) {
-                show_accounts(b, id, &url, &[], Some("Vault"));
+                if mode != "totp" || !auto || !prefer.is_empty() {
+                    show_accounts(b, id, &url, &[], Some("Vault"), &mode, &prefer);
+                }
                 return;
             }
             let users: Vec<String> = core_vault::list_for_url(&url, require_https)
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|i| mode != "totp" || i.has_totp)
                 .map(|i| i.user)
                 .collect();
-            show_accounts(b, id, &url, &users, None);
+            show_accounts(b, id, &url, &users, None, &mode, &prefer);
         }
         ("fill", Keeper::Browser) => {
             let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
             if ensure_self_vault_open() {
                 if let Ok(items) = core_vault::list_for_url(&url, require_https) {
                     if let Some(hit) = items.into_iter().find(|i| i.user == user) {
@@ -862,15 +1347,42 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 }
             }
         }
+        ("fill_totp", Keeper::Browser) => {
+            let user = get("user");
+            if ensure_self_vault_open() {
+                if let Ok(items) = core_vault::list_for_url(&url, require_https) {
+                    if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                        if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
+                            if let Some(code) = sec.totp_code {
+                                if on_page(b, id, &url) {
+                                    type_totp(b, id, &url, &code);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         ("focus", Keeper::Bitwarden) => match bitwarden::list_for_url(&url, require_https) {
             Ok(items) => {
-                let users: Vec<String> = items.iter().map(|i| i.user.clone()).collect();
-                show_accounts(b, id, &url, &users, None);
+                let users: Vec<String> = items
+                    .iter()
+                    .filter(|i| mode != "totp" || i.has_totp)
+                    .map(|i| i.user.clone())
+                    .collect();
+                show_accounts(b, id, &url, &users, None, &mode, &prefer);
             }
-            Err(_) => show_accounts(b, id, &url, &[], Some("Bitwarden")),
+            Err(_) => {
+                if mode != "totp" || !auto || !prefer.is_empty() {
+                    show_accounts(b, id, &url, &[], Some("Bitwarden"), &mode, &prefer);
+                }
+            }
         },
         ("fill", Keeper::Bitwarden) => {
             let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
             if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
                 if let Some(hit) = items.into_iter().find(|i| i.user == user) {
                     if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
@@ -881,25 +1393,47 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 }
             }
         }
+        ("fill_totp", Keeper::Bitwarden) => {
+            let user = get("user");
+            if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
+                if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                    if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
+                        if let Some(code) = sec.totp_code {
+                            if on_page(b, id, &url) {
+                                type_totp(b, id, &url, &code);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         ("unlock", Keeper::Bitwarden) | ("unlock", Keeper::Browser) => {
             b.settings_section = "passwords".into();
             b.note("Open Settings › Passwords to unlock your vault", cx);
             cx.notify();
         }
-        ("focus", Keeper::App) => app_list(b, &url.clone(), cx, move |b, r, cx| match r {
-            Ok(items) => {
-                let users: Vec<String> = items.iter().map(|i| i.user.clone().unwrap_or_default()).collect();
-                b.vault_items.insert(id, items);
-                show_accounts(b, id, &url, &users, None);
+        ("focus", Keeper::App) => {
+            if mode == "totp" && auto && prefer.is_empty() {
+                return;
             }
-            Err(Fail::Locked) => {
-                let name = app_name(&b.settings);
-                show_accounts(b, id, &url, &[], Some(&name));
-            }
-            Err(f) => say_fail(b, f, cx),
-        }),
+            app_list(b, &url.clone(), cx, move |b, r, cx| match r {
+                Ok(items) => {
+                    let users: Vec<String> = items.iter().map(|i| i.user.clone().unwrap_or_default()).collect();
+                    b.vault_items.insert(id, items);
+                    show_accounts(b, id, &url, &users, None, &mode, &prefer);
+                }
+                Err(Fail::Locked) => {
+                    let name = app_name(&b.settings);
+                    show_accounts(b, id, &url, &[], Some(&name), &mode, &prefer);
+                }
+                Err(f) => say_fail(b, f, cx),
+            });
+        }
         ("fill", Keeper::App) => {
             let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
             let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
             if !item.uris.iter().any(|u| same_site(&host, u)) {
                 return;
@@ -913,8 +1447,149 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 Err(f) => say_fail(b, f, cx),
             });
         }
+        ("fill_totp", Keeper::App) => {
+            let user = get("user");
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            if !item.uris.iter().any(|u| same_site(&host, u)) {
+                return;
+            }
+            app_do(b, vec!["code".into(), item.id], None, 20, cx, move |b, r, cx| match r {
+                Ok(code) => {
+                    if on_page(b, id, &url) {
+                        let clean = code.lines().next().unwrap_or("").trim();
+                        if !clean.is_empty() {
+                            type_totp(b, id, &url, clean);
+                        }
+                    }
+                }
+                Err(f) => say_fail(b, f, cx),
+            });
+        }
+        ("vtype_clip", _) => {
+            let link = b.link.clone();
+            link.send(move |b, w, cx| virtual_type_clipboard(b, id, w, cx));
+        }
+        ("vtype_icon", _) => {
+            let link = b.link.clone();
+            let url_c = url.clone();
+            link.send(move |b, w, cx| virtual_type_icon(b, id, &url_c, w, cx));
+        }
+        ("vtype_ready", _) => {
+            let token = get("token");
+            let ok = m.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            let serial = b.vtype.as_ref().and_then(|v| {
+                if v.tab == id && v.token == token && passkey::page_origin(&url).as_deref() == Some(v.origin.as_str()) {
+                    Some(v.serial)
+                } else {
+                    None
+                }
+            });
+            let Some(serial) = serial else { return };
+            if !ok {
+                virtual_type_cancel(b, false, cx);
+                b.note("Click a password or text field first", cx);
+                return;
+            }
+            vtype_begin_ticking(b, serial, id, cx);
+        }
+        ("vtype", Keeper::Browser) => {
+            let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
+            if ensure_self_vault_open() {
+                if let Ok(items) = core_vault::list_for_url(&url, require_https) {
+                    if let Some(hit) = items.into_iter().find(|i| i.user == user) {
+                        if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
+                            virtual_type_start(b, id, &url, sec.pass.to_string(), &user, "pass", false, cx);
+                            return;
+                        }
+                    }
+                }
+            }
+            if !require_https || url.starts_with("https://") || matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+                if let Some(pass) = lookup(&host, &user) {
+                    virtual_type_start(b, id, &url, pass, &user, "pass", false, cx);
+                }
+            }
+        }
+        ("vtype_totp", Keeper::Browser) => {
+            let user = get("user");
+            if ensure_self_vault_open() {
+                if let Ok(items) = core_vault::list_for_url(&url, require_https) {
+                    if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                        if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
+                            if let Some(code) = sec.totp_code {
+                                virtual_type_start(b, id, &url, code, &user, "totp", false, cx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ("vtype", Keeper::Bitwarden) => {
+            let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
+            if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
+                if let Some(hit) = items.into_iter().find(|i| i.user == user) {
+                    if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
+                        virtual_type_start(b, id, &url, sec.pass.to_string(), &user, "pass", false, cx);
+                    }
+                }
+            }
+        }
+        ("vtype_totp", Keeper::Bitwarden) => {
+            let user = get("user");
+            if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
+                if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                    if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
+                        if let Some(code) = sec.totp_code {
+                            virtual_type_start(b, id, &url, code, &user, "totp", false, cx);
+                        }
+                    }
+                }
+            }
+        }
+        ("vtype", Keeper::App) => {
+            let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            if !item.uris.iter().any(|u| same_site(&host, u)) {
+                return;
+            }
+            app_do(b, vec!["get".into(), item.id], None, 20, cx, move |b, r, cx| match r {
+                Ok(pass) => {
+                    if on_page(b, id, &url) {
+                        virtual_type_start(b, id, &url, pass.trim_end_matches(['\n', '\r']).to_string(), &user, "pass", false, cx);
+                    }
+                }
+                Err(f) => say_fail(b, f, cx),
+            });
+        }
+        ("vtype_totp", Keeper::App) => {
+            let user = get("user");
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            if !item.uris.iter().any(|u| same_site(&host, u)) {
+                return;
+            }
+            app_do(b, vec!["code".into(), item.id], None, 20, cx, move |b, r, cx| match r {
+                Ok(code) => {
+                    if on_page(b, id, &url) {
+                        let clean = code.lines().next().unwrap_or("").trim().to_string();
+                        if !clean.is_empty() {
+                            virtual_type_start(b, id, &url, clean, &user, "totp", false, cx);
+                        }
+                    }
+                }
+                Err(f) => say_fail(b, f, cx),
+            });
+        }
         ("unlock", Keeper::App) => app_do(b, vec!["unlock".into()], None, 300, cx, move |b, r, cx| match r {
-            Ok(_) => message(b, id, r#"{"kind":"focus"}"#, cx),
+            Ok(_) => message(b, id, &serde_json::json!({ "kind": "focus", "mode": mode }).to_string(), cx),
             Err(f) => say_fail(b, f, cx),
         }),
         _ => {}
@@ -934,20 +1609,49 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
         Keeper::Extension => {}
         Keeper::Browser => {
             if lookup(&host, &user).as_deref() == Some(pass.as_str()) {
+                if b.vault_save.as_ref().is_some_and(|p| p.tab == id && p.host == host && p.user == user) {
+                    b.vault_save = None;
+                }
                 return;
             }
+            let existing_id = core_vault::list_for_url(&format!("https://{host}/"), false)
+                .ok()
+                .and_then(|l| l.into_iter().find(|i| i.user == user))
+                .map(|i| i.id)
+                .unwrap_or_default();
+            let pending_save = crate::browser::PendingSave {
+                tab: id,
+                host: host.clone(),
+                url: format!("https://{host}/"),
+                user: user.clone(),
+                pass: pass.clone(),
+                is_update: !existing_id.is_empty(),
+                existing_id,
+            };
+            b.vault_save = Some(pending_save.clone());
             if b.settings.password_saving == "ask" {
+                let verb = if pending_save.is_update { "Update" } else { "Save" };
                 let save: Act = Rc::new(move |b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
                     let ok = keep(&host, &user, &pass);
+                    if ok {
+                        b.vault_save = None;
+                    }
                     b.note(if ok { "Saved to your vault" } else { "The keyring didn't take it" }, cx);
                 });
-                b.offer(&fill("Save the password for {who} on {site}?", &[("who", &who), ("site", &site)]), Some(("Save", save)), cx);
+                let prompt = if pending_save.is_update {
+                    fill("Update the password for {who} on {site}?", &[("who", &who), ("site", &site)])
+                } else {
+                    fill("Save the password for {who} on {site}?", &[("who", &who), ("site", &site)])
+                };
+                // Non-intrusive: fades after 6 s while keeping the persistent badge on the Passwords icon.
+                b.offer_for(&prompt, Some((verb, save)), Some(6000), cx);
                 return;
             }
             let old = lookup(&host, &user);
             if !keep(&host, &user, &pass) {
                 return b.note("The keyring didn't take it", cx);
             }
+            b.vault_save = None;
             let told = fill("Saved the password for {who} on {site}", &[("who", &who), ("site", &site)]);
             let undo: Act = Rc::new(move |b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
                 let words = [("who", who.as_str()), ("site", site.as_str())];
@@ -961,6 +1665,9 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
                         b.note(&fill("Removed the password for {who} on {site}", &words), cx);
                     }
                 }
+                // Keep the pending indicator lit so undoing an accidental save still lets you save later.
+                b.vault_save = Some(pending_save.clone());
+                cx.notify();
             });
             b.offer_for(&told, Some(("Undo", undo)), Some(8000), cx);
         }
@@ -974,11 +1681,25 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
                 .and_then(|l| l.into_iter().find(|i| i.user == user));
             if let Some(ex) = &existing {
                 if bitwarden::get_secret(&ex.id, None, false).map(|s| s.pass.as_str() == pass.as_str()).unwrap_or(false) {
+                    if b.vault_save.as_ref().is_some_and(|p| p.tab == id && p.host == host && p.user == user) {
+                        b.vault_save = None;
+                    }
                     return;
                 }
             }
+            let existing_id = existing.as_ref().map(|e| e.id.clone()).unwrap_or_default();
+            let pending_save = crate::browser::PendingSave {
+                tab: id,
+                host: host.clone(),
+                url: url.clone(),
+                user: user.clone(),
+                pass: pass.clone(),
+                is_update: existing.is_some(),
+                existing_id: existing_id.clone(),
+            };
+            b.vault_save = Some(pending_save.clone());
             let entry = core_vault::VaultEntry {
-                id: existing.as_ref().map(|e| e.id.clone()).unwrap_or_default(),
+                id: existing_id,
                 name: site.clone(),
                 uris: vec![core_vault::VaultUri { uri: url, match_mode: 0 }],
                 user: user.clone(),
@@ -998,13 +1719,17 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
                     cx.spawn(async move |this, cx| {
                         let r = task.await;
                         let _ = this.update(cx, |b, cx| match r {
-                            Ok(_) => b.note(&fill("Saved to {name}", &[("name", "Bitwarden")]), cx),
+                            Ok(_) => {
+                                b.vault_save = None;
+                                b.note(&fill("Saved to {name}", &[("name", "Bitwarden")]), cx);
+                            }
                             Err(err) => b.note(&format!("Bitwarden: {err}"), cx),
                         });
                     })
                     .detach();
                 });
-                b.offer(&text, Some((verb, save)), cx);
+                // Non-intrusive: fades after 6 s while keeping the persistent badge on the Passwords icon.
+                b.offer_for(&text, Some((verb, save)), Some(6000), cx);
                 return;
             }
             // Auto-save to Bitwarden with full Undo support via delete_cipher / save_cipher!
@@ -1013,9 +1738,12 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
                 let r = task.await;
                 let _ = this.update(cx, |b, cx| match r {
                     Ok((saved_id, prev)) => {
+                        b.vault_save = None;
                         let told = fill("Saved the password for {who} on {site}", &[("who", &who), ("site", &site)]);
+                        let ps_undo = pending_save.clone();
                         let undo: Act = Rc::new(move |_b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
                             let (sid, old) = (saved_id.clone(), prev.clone());
+                            let ps_keep = ps_undo.clone();
                             let t = cx.background_executor().spawn(async move {
                                 match old {
                                     Some(was) => bitwarden::save_cipher(was).map(|_| true),
@@ -1026,8 +1754,16 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
                             cx.spawn(async move |this, cx| {
                                 let res = t.await;
                                 let _ = this.update(cx, |b, cx| match res {
-                                    Ok(true) => b.note(&fill("Put back the old password for {who} on {site}", &[("who", &who2), ("site", &site2)]), cx),
-                                    Ok(false) => b.note(&fill("Removed the password for {who} on {site}", &[("who", &who2), ("site", &site2)]), cx),
+                                    Ok(true) => {
+                                        b.vault_save = Some(ps_keep);
+                                        b.note(&fill("Put back the old password for {who} on {site}", &[("who", &who2), ("site", &site2)]), cx);
+                                        cx.notify();
+                                    }
+                                    Ok(false) => {
+                                        b.vault_save = Some(ps_keep);
+                                        b.note(&fill("Removed the password for {who} on {site}", &[("who", &who2), ("site", &site2)]), cx);
+                                        cx.notify();
+                                    }
                                     Err(err) => b.note(&format!("Bitwarden: {err}"), cx),
                                 });
                             })
@@ -1047,29 +1783,50 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
                 let same = items.into_iter().find(|i| i.user.as_deref().unwrap_or("") == user);
                 let typed = pass.clone();
                 let name = app_name(&b.settings);
-                let ask = move |b: &mut Browser, id: Option<String>, cx: &mut Context<Browser>| {
-                    let (verb, text) = if id.is_some() {
+                let host_c = host.clone();
+                let user_c = user.clone();
+                let ask = move |b: &mut Browser, existing_id: Option<String>, cx: &mut Context<Browser>| {
+                    let is_update = existing_id.is_some();
+                    b.vault_save = Some(crate::browser::PendingSave {
+                        tab: id,
+                        host: host_c.clone(),
+                        url: url.clone(),
+                        user: user_c.clone(),
+                        pass: pass.clone(),
+                        is_update,
+                        existing_id: existing_id.clone().unwrap_or_default(),
+                    });
+                    let (verb, text) = if is_update {
                         ("Update", fill("Update the password for {who} on {site} in {name}?", &[("who", &who), ("site", &site), ("name", &name)]))
                     } else {
                         ("Save", fill("Save the password for {who} on {site} to {name}?", &[("who", &who), ("site", &site), ("name", &name)]))
                     };
+                    let user_s = user_c.clone();
                     let save: Act = Rc::new(move |b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
-                        let mut args = vec!["save".to_string(), url.clone(), user.clone()];
-                        args.extend(id.clone());
+                        let mut args = vec!["save".to_string(), url.clone(), user_s.clone()];
+                        args.extend(existing_id.clone());
                         let name = app_name(&b.settings);
                         app_do(b, args, Some(pass.clone()), 60, cx, move |b, r, cx| match r {
-                            Ok(_) => b.note(&fill("Saved to {name}", &[("name", &name)]), cx),
+                            Ok(_) => {
+                                b.vault_save = None;
+                                b.note(&fill("Saved to {name}", &[("name", &name)]), cx);
+                            }
                             Err(f) => say_fail(b, f, cx),
                         });
                     });
-                    b.offer(&text, Some((verb, save)), cx);
+                    // Non-intrusive: fades after 6 s while keeping the persistent badge on the Passwords icon.
+                    b.offer_for(&text, Some((verb, save)), Some(6000), cx);
                 };
                 match same {
                     Some(item) => {
                         let item_id = item.id.clone();
                         app_do(b, vec!["get".into(), item.id], None, 20, cx, move |b, r, cx| {
                             if let Ok(old) = r {
-                                if old.trim_end_matches(['\n', '\r']) != typed {
+                                if old.trim_end_matches(['\n', '\r']) == typed {
+                                    if b.vault_save.as_ref().is_some_and(|p| p.tab == id && p.host == host && p.user == user) {
+                                        b.vault_save = None;
+                                    }
+                                } else {
                                     ask(b, Some(item_id), cx);
                                 }
                             }
@@ -1085,9 +1842,13 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
 /// Copies a secret string; clipboard clears it after `vault_clipboard_seconds`.
 pub fn copy_secret(b: &mut Browser, secret: String, cx: &mut Context<Browser>) {
     let secs = b.settings.vault_clipboard_seconds.clamp(15, 60);
+    b.clip_pass = Some(secret.clone());
     cx.write_to_clipboard(ClipboardItem::new_string(secret.clone()));
     b.note(&fill("Copied. The clipboard forgets it in {n} seconds.", &[("n", &secs.to_string())]), cx);
-    b.link.later(std::time::Duration::from_secs(secs as u64), move |_, _, cx| {
+    b.link.later(std::time::Duration::from_secs(secs as u64), move |b, _, cx| {
+        if b.clip_pass.as_deref() == Some(secret.as_str()) {
+            b.clip_pass = None;
+        }
         if cx.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some(secret.as_str()) {
             cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
         }

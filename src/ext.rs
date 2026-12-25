@@ -1239,9 +1239,9 @@ pub fn unpack(id: &str, crx: &[u8], into: &Path) -> Result<(), String> {
         }
         use rsa::pkcs8::DecodePublicKey;
         use rsa::signature::Verifier;
-        let Ok(pk) = rsa::RsaPublicKey::from_public_key_der(key) else { return false };
+        let Ok(pk) = rsa::PublicKey::from_public_key_der(key) else { return false };
         let Ok(sig) = rsa::pkcs1v15::Signature::try_from(sig) else { return false };
-        rsa::pkcs1v15::VerifyingKey::<Sha256>::new(pk).verify(&message, &sig).is_ok()
+        rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha256>::new(pk).verify(&message, &sig).is_ok()
     });
     if !holds {
         return Err("The extension's signature doesn't hold up".into());

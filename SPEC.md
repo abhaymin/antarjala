@@ -451,11 +451,16 @@ Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
   key is then kept in the system's keyring (Android: wrapped by the Keystore), opens the vault for that one passkey and
   nothing else, and is removed when the setting goes back on, on signing out, or when another keeper is chosen. A login
   marked "master password re-prompt" still asks.
+  With any other keeper but an extension, passkeys are kept in the browser's own vault under the same rules. A site is
+  told the person was checked only if the vault's master password was given in the last 5 minutes (or the setting is
+  off); a vault without one never asks for it, and says so to a site that requires it. In Jñānadvāra, whose own
+  passwords are in the keyring, that vault holds the passkeys alone, its key in the keyring.
 - `system` (mobile): Hands autofill off to the OS password manager service.
 - `app`: a password manager's app, through an adapter (setting `password_app`): `rbw` (Bitwarden, any
   server, Vaultwarden included, through [rbw](https://github.com/doy/rbw)), `pass` (browserpass's layout,
   `<site>/<user>`), or the full path of your own. `password_app` is set only from Settings, never by an
-  extension, a page or sync: it is a program the browser runs.
+  extension, a page or sync: it is a program the browser runs. `shared/keepers` also has drafts for 1Password and
+  KeePassXC, offered once they have been run against the real programs.
 - `extension`: a password manager's extension (Bitwarden, 1Password, Proton Pass, KeePassXC-Browser).
   The browser injects no sign-in script, offers nothing and fills nothing.
 
@@ -465,6 +470,16 @@ world and the page's bridge is refused for it. It fills only on a real click (`i
 the accounts in a closed shadow root.
 Whatever is said back to a page (accounts, a password, a passkey) runs only if `location.origin` is the site it is
 for: the engine can give the address of a page still on its way while the one before is there.
+What the script says of a password: `sent` (a form submitted, its button, Enter), which is saved or offered when the
+page moves on; `typed` (a new password written or generated, not sent), which only lights the mark on the Passwords
+button, for the site may never take it. The mark's Save changes the password alone; its Edit opens the whole login.
+Under a two-factor field the list has the logins that have a code; under a new-password field, Generate, made as the
+generator in Passwords is set. A generated password is copied, and cleared as any copied password is.
+
+Typing by the browser's own keyboard, for fields that refuse a paste: the keyboard mark in a password field types the
+clipboard, or the one saved login if it is empty, as key presses to that page alone. Never on an agent's tab, on plain
+http where "HTTPS only" is on, or outside http(s); it stops if the tab, its site or the window's focus changes.
+
 The list stays inside the window and scrolls; each name shows once, the one the page asks for (typed, or
 written on the page) first. Generated passphrases are six words of the EFF's long list (CC BY 3.0 US), 77 bits.
 
@@ -473,8 +488,9 @@ An adapter is a program run with arguments (never through a shell), the browser 
 
 | Call | Does | Prints |
 |---|---|---|
-| `list <url>` | The sign-ins that may belong to the page | JSON `[{"id", "user", "uris": [...]}]`; never a password |
+| `list <url>` | The sign-ins that may belong to the page | JSON `[{"id", "user", "uris": [...], "has_totp"}]` (`has_totp` if known); never a password |
 | `get <id>` | One sign-in's password | the password, first line |
+| `code <id>` | One sign-in's two-factor code | the code, first line |
 | `save <url> <user> [id]` | Saves a new sign-in, or changes `id`'s password; the password on stdin | nothing |
 | `unlock` | Unlocks in the manager's own window (pinentry, its app); the browser never sees the master password | nothing |
 
