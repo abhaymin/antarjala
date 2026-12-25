@@ -3,6 +3,7 @@
 # ad hoc in the App Sandbox (no Apple account), to try the app as the Mac App Store would run it. Not a store build.
 set -eu
 R=$1; O=$2; H=$(cd "$(dirname "$0")" && pwd); A="$O/Antarjala.app"
+V=$(sed -n 's/^MARKETING_VERSION = //p' "$R/os/app.properties"); : "${V:?no MARKETING_VERSION in os/app.properties}"
 rm -rf "$A"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
 cp "$R/target/release/antarjala" "$A/Contents/MacOS/antarjala"
 I=$(mktemp -d)/a.iconset; mkdir -p "$I"
@@ -20,7 +21,7 @@ cat > "$A/Contents/Info.plist" <<PL
 <key>CFBundleExecutable</key><string>antarjala</string>
 <key>CFBundleIconFile</key><string>Antarjala</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleShortVersionString</key><string>$V</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
