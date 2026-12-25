@@ -1,0 +1,13 @@
+# The browser's own keyboard is for a desktop: a phone's password field must carry no button for it.
+# The page is run-android.sh's own.
+expect shield ready
+tap field
+expect editing on
+expect keyboard on
+type 127.0.0.1:8765/phone.html
+press enter
+expect url 127.0.0.1:8765/phone.html
+wait 2500
+js (function () { var p = document.createElement('input'); p.type = 'password'; p.style.cssText = 'display:block;width:300px;height:40px'; document.body.prepend(p); p.focus(); return document.activeElement === p })() => true
+wait 700
+js Array.from(document.documentElement.children).filter(function (e) { return e.tagName === 'DIV' }).length => 0

@@ -1,0 +1,28 @@
+# Maintainer: Abhay Menon <3757227+abhaymin@users.noreply.github.com>
+pkgname=antarjala-bin
+pkgver=0.4.1
+pkgrel=1
+pkgdesc="Web browser with side tabs, split view and its own password vault"
+arch=(x86_64)
+url="https://abhaymenon.info/antarjala/"
+license=(MIT)
+depends=(webkit2gtk-4.1 gtk3 libsecret vulkan-icd-loader libxkbcommon-x11 glib-networking)
+optdepends=('gnome-keyring: keeps passwords, where the desktop has no keyring of its own'
+            'gst-libav: more video formats'
+            'rbw: Bitwarden through rbw')
+provides=(antarjala)
+conflicts=(antarjala)
+options=(!strip !debug)
+source=("antarjala-$pkgver.tar.gz::https://github.com/abhaymin/antarjala/releases/download/v$pkgver/antarjala-linux-x86_64.tar.gz")
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')   # filled in by packages.yml; makepkg refuses this one
+
+package() {
+  cd antarjala-linux-x86_64
+  install -Dm755 antarjala "$pkgdir/usr/bin/antarjala"
+  install -Dm755 libantarjala_core.so "$pkgdir/usr/lib/antarjala/libantarjala_core.so"
+  install -Dm644 antarjala.desktop "$pkgdir/usr/share/applications/antarjala.desktop"
+  for s in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "icons/antarjala-$s.png" "$pkgdir/usr/share/icons/hicolor/${s}x$s/apps/antarjala.png"
+  done
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
