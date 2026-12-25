@@ -236,7 +236,8 @@ class Settings(private val app: MainActivity) {
                     } else {
                         Core.fill("{n} saved logins, encrypted on this device", "n" to (hr?.optInt("total") ?: 0).toString())
                     }
-                } else Core.word("Locked. Enter your master password to unlock")
+                } else if (st.optBoolean("has_master")) Core.word("Locked. Enter your master password to unlock")
+                else Core.word("Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.")
                 val rows = ArrayList<View>()
                 rows += Page.block(app, Core.word("Saved passwords"), desc)
                 rows += Row(app, R.drawable.key, Core.word("Show"), end = Row.End.Chevron) { app.lay(app.vault.listPage()) }
@@ -248,13 +249,13 @@ class Settings(private val app: MainActivity) {
                 rows += Row(app, R.drawable.plus, Core.word("Passphrase")) {
                     app.vault.copySecret(Core.ask("vault_generate", "words" to 6).optString("password"))
                 }
-                rows += Row(app, R.drawable.lock, Core.word("Master password"), Core.word("Lock your saved passwords with a master password")) {
+                if (unlocked || st.optBoolean("has_master")) rows += Row(app, R.drawable.lock, Core.word("Master password"), Core.word("Lock your saved passwords with a master password")) {
                     val fields = if (st.optBoolean("has_master")) listOf(Core.word("Master password") to "", Core.word("New master password") to "") else listOf(Core.word("New master password") to "")
                     app.lay(Ask(app, Core.word("Master password"), Core.word("Save"), false, null, fields) { said ->
                         Thread {
                             val cur = if (st.optBoolean("has_master")) said[0] else ""
                             val next = if (st.optBoolean("has_master")) said[1] else said[0]
-                            val r = Core.ask("vault_set_master", "current" to cur, "next" to next)
+                            val r = app.vault.setMaster(cur, next)
                             app.runOnUiThread {
                                 if (r.optBoolean("ok")) {
                                     r.optString("device_key").takeIf { it.isNotEmpty() }?.let { app.vault.storeDeviceKey(it) }

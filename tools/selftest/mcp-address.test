@@ -1,0 +1,13 @@
+# The address programs can connect to: shown only while the server is on.
+settings
+wait 500
+click section ai
+wait 500
+expect nopart button Copy address
+click switch set-mcp
+wait 800
+expect part button Copy address
+expect part button Copy config with key
+
+mark address
+wait 3000

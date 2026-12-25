@@ -465,7 +465,11 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
 /// Where the last-drawn part whose name contains `name` is (case ignored).
 fn part(name: &str) -> Option<Bounds<Pixels>> {
     let name = name.to_lowercase();
-    crate::view::PROBES.with(|p| p.borrow().iter().rev().find(|(n, _)| n.to_lowercase().contains(&name)).map(|(_, b)| *b))
+    // The whole name if there is one: "set-mcp" isn't "set-mcp-act".
+    crate::view::PROBES.with(|p| {
+        let p = p.borrow();
+        p.iter().rev().find(|(n, _)| n.to_lowercase() == name).or_else(|| p.iter().rev().find(|(n, _)| n.to_lowercase().contains(&name))).map(|(_, b)| *b)
+    })
 }
 
 fn mv(position: Point<Pixels>, pressed_button: Option<MouseButton>) -> PlatformInput {

@@ -2085,6 +2085,33 @@ impl Browser {
         });
     }
 
+    /// Shows an entry's password and its two-factor code, or hides them. The code's time is counted on the
+    /// screen, and drawing it keeps the vault from locking itself: so what is shown hides again in two minutes.
+    pub fn reveal(&mut self, id: &str, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.vault_reveal.remove(id) {
+            return;
+        }
+        let id = id.to_string();
+        self.vault_reveal.insert(id.clone());
+        cx.spawn(async move |this, cx| {
+            for left in (0..120).rev() {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let on = this.update(cx, |b, cx| {
+                    if left == 0 {
+                        b.vault_reveal.remove(&id);
+                    }
+                    cx.notify();
+                    b.vault_reveal.contains(&id)
+                });
+                if !on.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn pw_start_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pw_edit_id.clear();
         for inp in [&self.pw_name, &self.pw_url, &self.pw_user, &self.pw_pass, &self.pw_totp, &self.pw_notes] {
@@ -2096,7 +2123,8 @@ impl Browser {
     }
 
     pub fn pw_start_edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(e) = antarjala_core::vault::get_entry(id) else { return };
+        let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
+        let Ok(e) = (if is_bw { antarjala_core::bitwarden::get_entry(id) } else { antarjala_core::vault::get_entry(id) }) else { return };
         self.pw_edit_id = e.id;
         let url = e.uris.first().map(|u| u.uri.clone()).unwrap_or_default();
         self.pw_name.update(cx, |s, cx| s.set_value(e.name, window, cx));
@@ -2144,23 +2172,32 @@ impl Browser {
             ..Default::default()
         };
         let is_bw = crate::vault::keeper(&self.settings) == crate::vault::Keeper::Bitwarden;
-        let res = if is_bw {
-            antarjala_core::bitwarden::save_cipher(entry)
-        } else {
-            antarjala_core::vault::save_entry(entry)
-        };
-        match res {
-            Ok(_) => {
-                self.pw_form_open = false;
-                self.pw_edit_id.clear();
-                for inp in [&self.pw_name, &self.pw_url, &self.pw_user, &self.pw_pass, &self.pw_totp, &self.pw_notes] {
-                    inp.update(cx, |s, cx| s.set_value("", window, cx));
-                }
-                self.note("Login saved", cx);
+        // Bitwarden's goes to its server: not while the window waits for it.
+        let edit = !entry.id.is_empty();
+        let task = cx.background_executor().spawn(async move {
+            match (is_bw, edit) {
+                (true, true) => antarjala_core::bitwarden::edit_cipher(entry),
+                (true, false) => antarjala_core::bitwarden::save_cipher(entry),
+                (false, true) => antarjala_core::vault::edit_entry(entry),
+                (false, false) => antarjala_core::vault::save_entry(entry),
             }
-            Err(e) => self.note(&e, cx),
-        }
-        cx.notify();
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |b, window, cx| match res {
+                Ok(_) => {
+                    b.pw_form_open = false;
+                    b.pw_edit_id.clear();
+                    for inp in [&b.pw_name, &b.pw_url, &b.pw_user, &b.pw_pass, &b.pw_totp, &b.pw_notes] {
+                        inp.update(cx, |s, cx| s.set_value("", window, cx));
+                    }
+                    b.note("Login saved", cx);
+                    cx.notify();
+                }
+                Err(e) => b.note(&e, cx),
+            });
+        })
+        .detach();
     }
 
     pub fn toggle_ai_dock_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {

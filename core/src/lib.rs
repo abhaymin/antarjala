@@ -34,3 +34,14 @@ fn hybrid_first_with_classical_fallback() {
     assert_eq!(p.kx_groups[0].name(), rustls::NamedGroup::X25519MLKEM768);
     assert!(p.kx_groups.iter().any(|g| g.name() == rustls::NamedGroup::X25519));
 }
+
+#[cfg(test)]
+mod tests {
+    /// Cargo can't read os/app.properties, so the version is there and here: the same one.
+    #[test]
+    fn one_version_everywhere() {
+        let app = include_str!("../../os/app.properties");
+        assert_eq!(app.trim(), format!("MARKETING_VERSION = {}", env!("CARGO_PKG_VERSION")));
+        assert!(include_str!("../../Cargo.toml").contains(&format!("version = \"{}\"", env!("CARGO_PKG_VERSION"))));
+    }
+}

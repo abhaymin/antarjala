@@ -894,12 +894,14 @@ pub fn handle_rpc(req: &Value, live: bool) -> Option<Value> {
             Some(mcp_ok(
                 id.unwrap_or(Value::Null),
                 json!({
-                    "protocolVersion": "2024-11-05",
+                    // The client's own version where this server speaks it: they differ in nothing it uses.
+                    "protocolVersion": req["params"]["protocolVersion"].as_str().filter(|v| matches!(*v, "2025-03-26" | "2025-06-18")).unwrap_or("2024-11-05"),
                     "capabilities": { "tools": {} },
                     "serverInfo": { "name": "antarjala", "version": env!("CARGO_PKG_VERSION") }
                 }),
             ))
         }
+        "ping" => Some(mcp_ok(id.unwrap_or(Value::Null), json!({}))),
         "tools/list" => Some(mcp_ok(id.unwrap_or(Value::Null), tools_list())),
         "tools/call" => {
             let id_v = id.unwrap_or(Value::Null);
@@ -920,6 +922,141 @@ pub fn handle_rpc(req: &Value, live: bool) -> Option<Value> {
     }
 }
 
+/// Where programs that connect by address find the server, and the key they must send.
+static HTTP: Mutex<Option<(u16, String)>> = Mutex::new(None);
+
+pub fn http_address() -> Option<String> {
+    HTTP.lock().ok()?.as_ref().map(|(port, _)| format!("http://127.0.0.1:{port}/mcp"))
+}
+
+/// What such a program is given to connect with.
+pub fn http_config() -> Option<String> {
+    let (port, key) = HTTP.lock().ok()?.clone()?;
+    serde_json::to_string_pretty(&json!({ "mcpServers": { "antarjala": {
+        "type": "http",
+        "url": format!("http://127.0.0.1:{port}/mcp"),
+        "headers": { "Authorization": format!("Bearer {key}") }
+    } } }))
+    .ok()
+}
+
+/// The same server at an address on this computer. The port and the key stay from one start to the next, so a
+/// program's settings keep working.
+fn start_http() {
+    const KEPT: &str = "mcp.http";
+    let Ok(mut at) = HTTP.lock() else { return };
+    if at.is_some() {
+        return;
+    }
+    let kept = std::fs::read_to_string(store::home().join(KEPT)).unwrap_or_default();
+    let (port, key) = kept.trim().split_once(':').unwrap_or_default();
+    let port: u16 = port.parse().unwrap_or(0);
+    let key = if key.len() == 64 { key.to_string() } else { antarjala_core::crypto::random_bytes(32).iter().map(|b| format!("{b:02x}")).collect() };
+    let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", port)).or_else(|_| std::net::TcpListener::bind("127.0.0.1:0")) else {
+        return;
+    };
+    let Ok(port) = listener.local_addr().map(|a| a.port()) else { return };
+    let line = format!("{port}:{key}");
+    if line != kept.trim() && store::save_private(KEPT, line.as_bytes()).is_err() {
+        return;
+    }
+    *at = Some((port, key.clone()));
+    serve_http(listener, port, key, || store::load_settings().mcp_enabled);
+}
+
+fn serve_http(listener: std::net::TcpListener, port: u16, key: String, on: fn() -> bool) {
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let key = key.clone();
+            std::thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                let (status, more, body) = http_answer(&mut stream, port, &key, on);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n{more}\r\n{body}",
+                    body.len()
+                );
+                // What a refused request still had to say is read first: hung up on, the program would see the
+                // connection break and not the answer.
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = std::io::copy(&mut std::io::Read::take(&mut stream, 8 << 20), &mut std::io::sink());
+            });
+        }
+    });
+}
+
+/// One request of MCP's "streamable HTTP": a message posted, its answer returned. Status, more headers, body.
+fn http_answer(stream: &mut std::net::TcpStream, port: u16, key: &str, on: fn() -> bool) -> (&'static str, String, String) {
+    use std::io::Read;
+    let no = |status: &'static str| (status, String::new(), String::new());
+    let mut reader = BufReader::new(stream);
+    let mut head = String::new();
+    // A head that never ends isn't read for ever.
+    while !head.ends_with("\r\n\r\n") {
+        if head.len() > 16_384 || (&mut reader).take(16_385).read_line(&mut head).map_or(true, |n| n == 0) {
+            return no("400 Bad Request");
+        }
+    }
+    let mut lines = head.lines();
+    let first = lines.next().unwrap_or("").to_string();
+    let heads: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string())).collect();
+    let head = |k: &str| heads.iter().find(|h| h.0 == k).map(|h| h.1.as_str());
+    // Only a web page sends an Origin, and only one that had its own name point here asks for another host.
+    let here = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    if head("origin").is_some() || !head("host").is_some_and(|h| here.iter().any(|x| x == h)) {
+        return no("403 Forbidden");
+    }
+    let given = head("authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
+    // Every byte is looked at, so the time it takes tells nothing about the key.
+    if given.len() != key.len() || given.bytes().zip(key.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) != 0 {
+        return ("401 Unauthorized", "WWW-Authenticate: Bearer\r\n".into(), String::new());
+    }
+    if !on() {
+        return no("503 Service Unavailable");
+    }
+    let mut words = first.split(' ');
+    match (words.next(), words.next()) {
+        (Some("POST"), Some("/mcp")) => {}
+        (_, Some("/mcp")) => return ("405 Method Not Allowed", "Allow: POST\r\n".into(), String::new()),
+        _ => return no("404 Not Found"),
+    }
+    let Some(len) = head("content-length").and_then(|n| n.parse::<usize>().ok()) else { return no("411 Length Required") };
+    if len > 4 << 20 {
+        return no("413 Content Too Large");
+    }
+    let mut body = vec![0; len];
+    if reader.read_exact(&mut body).is_err() {
+        return no("400 Bad Request");
+    }
+    let Ok(mut req) = serde_json::from_slice::<Value>(&body) else {
+        return ("400 Bad Request", String::new(), mcp_error(Value::Null, -32700, "Parse error").to_string());
+    };
+    // Several programs can be connected at once: each is known by the session it was given.
+    static CLIENTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    let mut more = String::new();
+    if req["method"] == "initialize" {
+        let id: String = antarjala_core::crypto::random_bytes(16).iter().map(|b| format!("{b:02x}")).collect();
+        more = format!("Mcp-Session-Id: {id}\r\n");
+        if let Ok(mut c) = CLIENTS.lock() {
+            if c.len() >= 64 {
+                c.remove(0);
+            }
+            c.push((id, req["params"]["clientInfo"]["name"].as_str().unwrap_or("").to_string()));
+        }
+    } else if let Some(id) = head("mcp-session-id") {
+        // Not one of these (the browser was started again): the client begins a new one, as MCP has it.
+        let Some(name) = CLIENTS.lock().ok().and_then(|c| c.iter().find(|x| x.0 == id).map(|x| x.1.clone())) else { return no("404 Not Found") };
+        if let Some(p) = req.get_mut("params").and_then(Value::as_object_mut) {
+            p.insert("_client".into(), json!(name));
+        }
+    }
+    match handle_rpc(&req, true).filter(|_| req.get("id").is_some()) {
+        Some(answer) => ("200 OK", more, answer.to_string()),
+        None => no("202 Accepted"),
+    }
+}
+
 #[cfg(unix)]
 fn sock_path() -> std::path::PathBuf {
     store::socket("mcp.sock")
@@ -929,6 +1066,7 @@ fn sock_path() -> std::path::PathBuf {
 pub fn start_live_server() {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
+    start_http();
     if std::env::var_os("SEARCH_TEST").is_some() {
         return;
     }
@@ -1024,6 +1162,7 @@ fn port_file() -> std::path::PathBuf {
 
 #[cfg(not(unix))]
 pub fn start_live_server() {
+    start_http();
     if std::env::var_os("SEARCH_TEST").is_some() {
         return;
     }
@@ -1123,6 +1262,39 @@ pub fn run_stdio_bridge() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_address_answers_only_programs_with_the_key() {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let key = "k".repeat(64);
+        serve_http(listener, port, key.clone(), || true);
+        let ask = |line: &str, host: &str, heads: &str, body: &str| {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            write!(s, "{line} HTTP/1.1\r\nHost: {host}\r\n{heads}Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            let mut all = String::new();
+            s.read_to_string(&mut all).unwrap();
+            all
+        };
+        let (host, good) = (format!("127.0.0.1:{port}"), format!("Authorization: Bearer {key}\r\n"));
+        let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+        let code = |r: &str| r[9..12].to_string();
+        assert_eq!(code(&ask("POST /mcp", &host, "", list)), "401");
+        assert_eq!(code(&ask("POST /mcp", &host, &good.replace("kk\r", "kx\r"), list)), "401");
+        assert_eq!(code(&ask("POST /mcp", "evil.example", &good, list)), "403");
+        assert_eq!(code(&ask("POST /mcp", &host, &format!("{good}Origin: https://evil.example\r\n"), list)), "403");
+        assert_eq!(code(&ask("GET /mcp", &host, &good, "")), "405");
+        assert_eq!(code(&ask("POST /", &host, &good, list)), "404");
+        assert_eq!(code(&ask("POST /mcp", &host, &good, "{")), "400");
+        let begun = ask("POST /mcp", &host, &good, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"t"}}}"#);
+        assert!(code(&begun) == "200" && begun.contains("2025-06-18"), "{begun}");
+        let id = begun.split("Mcp-Session-Id: ").nth(1).unwrap().split("\r\n").next().unwrap();
+        let with = format!("{good}Mcp-Session-Id: {id}\r\n");
+        assert_eq!(code(&ask("POST /mcp", &host, &with, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)), "202");
+        assert!(ask("POST /mcp", &host, &with, list).contains("browser_snapshot"));
+        assert_eq!(code(&ask("POST /mcp", &host, &format!("{good}Mcp-Session-Id: gone\r\n"), list)), "404");
+    }
 
     #[test]
     fn mcp_initialize_list_and_secret_firewall() {

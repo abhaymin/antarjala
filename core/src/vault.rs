@@ -115,6 +115,7 @@ pub struct VaultSummary {
     pub url: String,
     pub user: String,
     pub has_totp: bool,
+    pub has_passkey: bool,
     pub favorite: bool,
     pub is_weak: bool,
     pub is_reused: bool,
@@ -219,6 +220,9 @@ fn new_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// Said where there are saved passwords that can't be opened: nothing may be written over them.
+pub const CLOSED: &str = "Your saved passwords are here, but their key can't be read. Unlock your device's keyring, then try again.";
+
 pub fn has_file() -> bool {
     store::home().join(VAULT_FILE).exists()
 }
@@ -268,6 +272,10 @@ pub fn unlock_device_key(key_bytes: &[u8]) -> Result<(), String> {
         st.touch();
         return Ok(());
     }
+    // A file that can't be read is still somebody's passwords, not an empty vault.
+    if has_file() {
+        return Err(CLOSED.into());
+    }
     st.entries = vec![];
     st.has_master = false;
     st.sym_key = Some(arr);
@@ -307,8 +315,9 @@ pub fn unlock_master(password: &str) -> Result<(), String> {
 }
 
 /// Sets or changes the self-vault's Argon2id master password.
-/// If `next` is empty, removes the master password wrapper (caller keeps device key in OS keyring).
-pub fn set_master_password(current: Option<&str>, next: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+/// `keep` puts the vault's key in the system's keyring. If `next` is empty the master password goes, and
+/// that key alone opens the vault: so it is kept first, and where it can't be nothing changes.
+pub fn set_master_password(current: Option<&str>, next: &str, keep: impl FnOnce(&[u8]) -> bool) -> Result<(), String> {
     let existing = read_vault_file();
     if let Some(vf) = &existing {
         if vf.has_master {
@@ -318,7 +327,17 @@ pub fn set_master_password(current: Option<&str>, next: &str) -> Result<Zeroizin
     }
     let mut st = state().lock().unwrap();
     st.sync_home();
+    // Only an open vault has its entries here: from a closed one, an empty list would be saved over them.
+    if has_file() && !st.unlocked {
+        return Err(CLOSED.into());
+    }
+    if !next.is_empty() && next.len() < 8 {
+        return Err("master password must be at least 8 characters".into());
+    }
     let sym = st.sym_key.clone().unwrap_or_else(crypto::random_sym_key);
+    if !keep(&*sym) && next.is_empty() {
+        return Err("The keyring didn't keep the key, so your master password stays".into());
+    }
     let (enc, mac) = crypto::split_sym_key(&sym);
     let json = Zeroizing::new(serde_json::to_vec(&st.entries).map_err(|e| e.to_string())?);
     let data = crypto::encrypt_type2(&enc, &mac, &json)?;
@@ -336,9 +355,6 @@ pub fn set_master_password(current: Option<&str>, next: &str) -> Result<Zeroizin
             data,
         }
     } else {
-        if next.len() < 8 {
-            return Err("master password must be at least 8 characters".into());
-        }
         let salt = crypto::random_bytes(32);
         let (w_enc, w_mac) = crypto::derive_vault_key_argon2id(next, &salt, 65536, 3, 1)?;
         let wrapped_key = crypto::encrypt_type2(&w_enc, &w_mac, &*sym)?;
@@ -357,11 +373,10 @@ pub fn set_master_password(current: Option<&str>, next: &str) -> Result<Zeroizin
     };
     let bytes = serde_json::to_vec_pretty(&vf).map_err(|e| e.to_string())?;
     store::save_private(VAULT_FILE, &bytes)?;
-    let out_key = Zeroizing::new(sym.to_vec());
     st.sym_key = Some(sym);
     st.unlocked = true;
     st.touch();
-    Ok(out_key)
+    Ok(())
 }
 
 /// Returns the decrypted symmetric key bytes (if unlocked) so OS keyring/biometric unlock can wrap it.
@@ -439,6 +454,7 @@ fn summary(e: &VaultEntry, counts: &HashMap<&str, usize>) -> VaultSummary {
         url: e.uris.first().map(|u| u.uri.clone()).unwrap_or_default(),
         user: e.user.clone(),
         has_totp: !e.totp.trim().is_empty(),
+        has_passkey: !e.passkeys.is_empty(),
         favorite: e.favorite,
         is_weak,
         is_reused,
@@ -534,7 +550,11 @@ pub fn save_entry(mut entry: VaultEntry) -> Result<(String, Option<VaultEntry>),
         // Match existing entry on same host + username if updating from autofill save.
         let h = entry.host();
         if let Some(idx) = st.entries.iter().position(|e| e.host() == h && e.user == entry.user && !h.is_empty()) {
+            // Only the password is new: the name, the other sites and the mark its owner gave it stay.
             entry.id = st.entries[idx].id.clone();
+            entry.name = st.entries[idx].name.clone();
+            entry.uris = st.entries[idx].uris.clone();
+            entry.favorite = st.entries[idx].favorite;
             entry.created = st.entries[idx].created;
             entry.updated = now;
             if entry.totp.is_empty() {
@@ -556,6 +576,25 @@ pub fn save_entry(mut entry: VaultEntry) -> Result<(String, Option<VaultEntry>),
     let saved_id = entry.id.clone();
     persist(&st)?;
     Ok((saved_id, previous))
+}
+
+/// `new` as a form gives it (one site, the names, the secrets), over the entry it was opened from: what the
+/// form doesn't show stays, and so does a site that only lacked its `https://`.
+pub(crate) fn edited(was: &VaultEntry, new: VaultEntry) -> VaultEntry {
+    let mut uris = was.uris.clone();
+    match (uris.first_mut(), new.uris.into_iter().next()) {
+        (Some(old), Some(u)) if u.uri != old.uri && u.uri != format!("https://{}", old.uri) => old.uri = u.uri,
+        (Some(_), None) => { uris.remove(0); }
+        (None, Some(u)) => uris.push(u),
+        _ => {}
+    }
+    VaultEntry { name: new.name, uris, user: new.user, pass: new.pass, totp: new.totp, notes: new.notes, ..was.clone() }
+}
+
+/// Saves what a form changed in the entry it names.
+pub fn edit_entry(new: VaultEntry) -> Result<(String, Option<VaultEntry>), String> {
+    let was = get_entry(&new.id)?;
+    save_entry(edited(&was, new))
 }
 
 pub fn delete_entry(id: &str) -> Result<Option<VaultEntry>, String> {
@@ -746,13 +785,7 @@ mod tests {
 
     #[test]
     fn self_vault_lifecycle_save_undo_lock_import_export() {
-        let dir = std::env::temp_dir().join(format!("antarjala-vault-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // Use a dedicated test state check by exercising encrypt/decrypt & health directly if global HOME is already locked.
-        if store::home() != dir {
-            store::set_home(dir.clone());
-        }
+        let (_one, dir) = store::test_home();
         let key = crypto::random_sym_key();
         unlock_device_key(&*key).unwrap();
         assert!(is_unlocked());
@@ -806,6 +839,22 @@ mod tests {
         let hr = health_report();
         assert_eq!(hr.total, 1);
 
+        // A form changes what it shows and nothing else.
+        let mut two = get_entry(&id).unwrap();
+        two.favorite = true;
+        two.uris = vec![VaultUri { uri: "example.com".into(), match_mode: 3 }, VaultUri { uri: "https://b.example".into(), match_mode: 0 }];
+        save_entry(two.clone()).unwrap();
+        let form = |uri: &str| VaultEntry { id: id.clone(), name: "Mine".into(), uris: vec![VaultUri { uri: uri.into(), match_mode: 0 }], user: "al".into(), pass: "NewPass!123456".into(), ..Default::default() };
+        edit_entry(form("https://example.com")).unwrap();
+        let now = get_entry(&id).unwrap();
+        assert!(now.favorite && now.uris == two.uris && now.name == "Mine" && now.totp.is_empty());
+        // Nor does a password a page sent, saved with no more than its site.
+        save_entry(VaultEntry { name: "example.com".into(), uris: vec![VaultUri { uri: "https://example.com/".into(), match_mode: 0 }], user: "al".into(), pass: "Sent!1234567".into(), ..Default::default() }).unwrap();
+        let now = get_entry(&id).unwrap();
+        assert!(now.pass == "Sent!1234567" && now.favorite && now.uris == two.uris && now.name == "Mine");
+        edit_entry(form("https://c.example")).unwrap();
+        assert_eq!(get_entry(&id).unwrap().uris[0], VaultUri { uri: "https://c.example".into(), match_mode: 3 });
+
         // Lock wipes in-memory state.
         lock();
         assert!(!is_unlocked());
@@ -813,6 +862,31 @@ mod tests {
 
         // Re-unlocking restores persisted encrypted vault.
         unlock_device_key(&*key).unwrap();
+        assert_eq!(count(), 1);
+
+        // Closed, a new master password is refused, and the file isn't touched.
+        lock();
+        let file = store::home().join(VAULT_FILE);
+        let before = std::fs::read(&file).unwrap();
+        assert_eq!(set_master_password(None, "a new password", |_| panic!("no key to keep")).unwrap_err(), CLOSED);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        // So is a file that can't be read: it isn't taken for no vault at all.
+        std::fs::write(&file, &before[..before.len() / 2]).unwrap();
+        assert_eq!(unlock_device_key(&*key).unwrap_err(), CLOSED);
+        assert_eq!(std::fs::read(&file).unwrap(), &before[..before.len() / 2]);
+        std::fs::write(&file, &before).unwrap();
+        // The master password only goes once the key is kept.
+        unlock_device_key(&*key).unwrap();
+        set_master_password(None, "a new password", |_| false).unwrap();
+        lock();
+        let with = std::fs::read(&file).unwrap();
+        assert!(set_master_password(Some("a new password"), "", |_| false).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), with);
+        assert!(has_master());
+        let mut kept = vec![];
+        set_master_password(Some("a new password"), "", |k| { kept = k.to_vec(); true }).unwrap();
+        lock();
+        unlock_device_key(&kept).unwrap();
         assert_eq!(count(), 1);
         delete_entry(&id).unwrap();
         assert_eq!(count(), 0);
