@@ -183,6 +183,81 @@
   }, true);
 
   var menu = null, field = null, menuMode = 'pass';
+  var vkHost = null, vkField = null, vkTimer = null;
+  var VK_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="2" y="4" width="20" height="16" rx="3"/>' +
+    '<path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>' +
+    '</svg>';
+  var VK_SM = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="2" y="4" width="20" height="16" rx="3"/>' +
+    '<path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>' +
+    '</svg>';
+  var VK_CSS = ':host{all:initial;position:fixed;z-index:2147483646;pointer-events:auto}' +
+    '.b{width:24px;height:22px;display:flex;align-items:center;justify-content:center;border-radius:6px;' +
+    'border:1px solid rgba(128,128,128,.32);background:rgba(255,248,238,.94);color:#16697A;' +
+    'box-shadow:0 1px 3px rgba(0,0,0,.08);cursor:pointer;padding:0;box-sizing:border-box}' +
+    '.b:hover{background:#16697A;color:#fff;border-color:#16697A}' +
+    '@media (prefers-color-scheme:dark){.b{background:rgba(30,30,30,.92);color:#7cc2cf;border-color:rgba(255,255,255,.18)}' +
+    '.b:hover{background:#16697A;color:#fff;border-color:#16697A}}';
+  function hideVkIcon() {
+    if (vkTimer) { clearTimeout(vkTimer); vkTimer = null; }
+    if (vkHost) { vkHost.remove(); vkHost = null; }
+    vkField = null;
+  }
+  function positionVkIcon() {
+    if (!vkHost || !vkField) return;
+    if (!isVisible(vkField)) { hideVkIcon(); return; }
+    var r = vkField.getBoundingClientRect();
+    if (r.width < 64 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) {
+      hideVkIcon();
+      return;
+    }
+    var padRight = 0;
+    try {
+      var cs = window.getComputedStyle && window.getComputedStyle(vkField);
+      padRight = parseFloat((cs && cs.paddingRight) || '0') || 0;
+    } catch (e) {}
+    var left = padRight >= 28
+      ? Math.max(r.left + 4, r.right - Math.min(padRight, 48) - 22)
+      : Math.max(r.left + 4, r.right - 28);
+    var top = r.top + (r.height - 22) / 2;
+    vkHost.style.cssText = 'left:' + Math.round(left) + 'px;top:' + Math.round(top) + 'px';
+  }
+  function showVkIcon(el) {
+    if (!(el instanceof HTMLInputElement) || el.type !== 'password' || el.disabled || el.readOnly || !isVisible(el)) {
+      hideVkIcon();
+      return;
+    }
+    var r = el.getBoundingClientRect();
+    if (r.width < 64) {
+      hideVkIcon();
+      return;
+    }
+    if (vkTimer) { clearTimeout(vkTimer); vkTimer = null; }
+    vkField = el;
+    if (!vkHost) {
+      vkHost = document.createElement('div');
+      var root = vkHost.attachShadow({ mode: 'closed' });
+      var style = document.createElement('style');
+      style.textContent = VK_CSS;
+      var btn = document.createElement('div');
+      btn.className = 'b';
+      btn.title = 'Type password via virtual keyboard';
+      btn.innerHTML = VK_SVG;
+      btn.addEventListener('mousedown', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.isTrusted && vkField) {
+          field = vkField;
+          post({ kind: 'vtype_icon' });
+        }
+      });
+      root.appendChild(style);
+      root.appendChild(btn);
+      document.documentElement.appendChild(vkHost);
+    }
+    positionVkIcon();
+  }
   var promptedTotp = typeof WeakSet === 'function' ? new WeakSet() : null;
   function close() { if (menu) { menu.remove(); menu = null; } }
   function signIn(t) {
@@ -196,20 +271,41 @@
     if (menu && e.composedPath()[0] !== menu && !menu.contains(e.target)) close();
     if (signIn(e.target)) {
       field = e.target;
+      if (e.target.type === 'password') showVkIcon(e.target);
+      else hideVkIcon();
       post({ kind: 'focus', mode: isNewPasswordField(e.target) ? 'new_pass' : 'pass' });
     } else if (isTotpField(e.target)) {
+      hideVkIcon();
       field = e.target;
       post({ kind: 'focus', mode: 'totp' });
+    } else if (!vkHost || e.composedPath()[0] !== vkHost) {
+      hideVkIcon();
     }
   }
   document.addEventListener('mousedown', onPress, true);
   document.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'mouse') onPress(e); }, true);
   document.addEventListener('focusin', function (e) {
-    if (isTotpField(e.target)) {
+    if (e.target instanceof HTMLInputElement && e.target.type === 'password') {
+      field = e.target;
+      showVkIcon(e.target);
+    } else if (isTotpField(e.target)) {
+      hideVkIcon();
       field = e.target;
       post({ kind: 'focus', mode: 'totp', auto: true });
+    } else {
+      hideVkIcon();
     }
   }, true);
+  document.addEventListener('focusout', function () {
+    if (!vkField) return;
+    if (vkTimer) clearTimeout(vkTimer);
+    vkTimer = setTimeout(function () {
+      var ae = deepActiveElement();
+      if (ae !== vkField) hideVkIcon();
+    }, 60);
+  }, true);
+  window.addEventListener('scroll', positionVkIcon, { capture: true, passive: true });
+  window.addEventListener('resize', positionVkIcon, { passive: true });
 
   // Auto-detect second-screen TOTP inputs on both full navigations and SPA transitions.
   function scanTotp() {
@@ -240,7 +336,7 @@
     'padding:4px;font:13px system-ui,sans-serif;min-width:200px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}' +
     '.r{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:7px;cursor:default}' +
     '.r:hover{background:#fedab8}.lbl{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-    '.vk{flex:none;font-size:11px;padding:2px 6px;border-radius:5px;border:1px solid rgba(128,128,128,.35);opacity:.85;line-height:1.2}' +
+    '.vk{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:2px 6px;border-radius:5px;border:1px solid rgba(128,128,128,.35);opacity:.85;line-height:1.2}' +
     '.vk:hover{opacity:1;border-color:currentColor;background:rgba(128,128,128,.12)}' +
     '.sep{height:1px;margin:4px 8px;background:rgba(128,128,128,.22)}' +
     '.n{color:#6b6b6b;font-size:12px;padding:4px 10px 2px}' +
@@ -315,17 +411,25 @@
       box.appendChild(n);
     }
     var rowCount = 0;
-    function row(text, message, vtypeMessage) {
+    function row(text, message, vtypeMessage, leadSvg) {
       var d = document.createElement('div');
       d.className = 'r';
       var lbl = document.createElement('span');
       lbl.className = 'lbl';
-      lbl.textContent = text;
+      if (leadSvg) {
+        var ic = document.createElement('span');
+        ic.style.cssText = 'display:inline-flex;vertical-align:-2px;margin-right:6px;opacity:.85';
+        ic.innerHTML = leadSvg;
+        lbl.appendChild(ic);
+        lbl.appendChild(document.createTextNode(text));
+      } else {
+        lbl.textContent = text;
+      }
       d.appendChild(lbl);
       if (vtypeMessage) {
         var vk = document.createElement('span');
         vk.className = 'vk';
-        vk.textContent = 'Type';
+        vk.innerHTML = VK_SM + '<span>Type</span>';
         vk.title = 'Type via virtual keyboard';
         vk.addEventListener('mousedown', function (e) {
           e.preventDefault(); e.stopPropagation();
@@ -361,7 +465,7 @@
       sep.className = 'sep';
       box.appendChild(sep);
     }
-    row('Type from clipboard…', { kind: 'vtype_clip' });
+    row('Type from clipboard…', { kind: 'vtype_clip' }, null, VK_SM);
     document.documentElement.appendChild(menu);
   };
   function set(el, v) {

@@ -810,6 +810,106 @@ pub fn virtual_type_clipboard(b: &mut Browser, id: u64, _window: &mut Window, cx
     virtual_type_start(b, id, &url, text, "", "clipboard", clear_clip, cx);
 }
 
+/// Inline password-field keyboard icon handler:
+/// prefers non-empty clipboard; if empty, types the sole/preferred saved login directly from memory.
+pub fn virtual_type_icon(b: &mut Browser, id: u64, url: &str, _window: &mut Window, cx: &mut Context<Browser>) {
+    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+        if !crypto::sanitize_virtual_type_input(&text).is_empty() {
+            let clear_clip = b.clip_pass.as_deref() == Some(text.as_str());
+            virtual_type_start(b, id, url, text, "", "pass", clear_clip, cx);
+            return;
+        }
+    }
+    let host = address::host(url);
+    let require_https = b.settings.vault_require_https;
+    let prefer = b
+        .vault_last_user
+        .get(&id)
+        .filter(|(h, _)| same_site(&host, &format!("https://{h}/")))
+        .map(|(_, u)| u.clone())
+        .unwrap_or_default();
+    match keeper(&b.settings) {
+        Keeper::Browser => {
+            if ensure_self_vault_open() {
+                if let Ok(items) = core_vault::list_for_url(url, require_https) {
+                    let chosen = if items.len() == 1 {
+                        items.first()
+                    } else if !prefer.is_empty() {
+                        items.iter().find(|i| i.user == prefer)
+                    } else {
+                        None
+                    };
+                    if let Some(hit) = chosen {
+                        if let Ok(sec) = core_vault::get_secret(&hit.id, Some(url), require_https) {
+                            virtual_type_start(b, id, url, sec.pass.to_string(), &hit.user, "pass", false, cx);
+                            return;
+                        }
+                    } else if items.len() > 1 {
+                        message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx);
+                        return;
+                    }
+                }
+            }
+            if !prefer.is_empty() {
+                if let Some(pass) = lookup(&host, &prefer) {
+                    virtual_type_start(b, id, url, pass, &prefer, "pass", false, cx);
+                    return;
+                }
+            }
+            b.note("Clipboard is empty", cx);
+        }
+        Keeper::Bitwarden => match bitwarden::list_for_url(url, require_https) {
+            Ok(items) => {
+                let chosen = if items.len() == 1 {
+                    items.first()
+                } else if !prefer.is_empty() {
+                    items.iter().find(|i| i.user == prefer)
+                } else {
+                    None
+                };
+                if let Some(hit) = chosen {
+                    if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(url), require_https) {
+                        virtual_type_start(b, id, url, sec.pass.to_string(), &hit.user, "pass", false, cx);
+                        return;
+                    }
+                } else if items.len() > 1 {
+                    message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx);
+                    return;
+                }
+                b.note("Clipboard is empty", cx);
+            }
+            Err(_) => message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx),
+        },
+        Keeper::App => {
+            let items = b.vault_items.get(&id).cloned().unwrap_or_default();
+            let chosen = if items.len() == 1 {
+                items.first().cloned()
+            } else if !prefer.is_empty() {
+                items.into_iter().find(|i| i.user.as_deref().unwrap_or("") == prefer)
+            } else {
+                None
+            };
+            if let Some(item) = chosen {
+                if item.uris.iter().any(|u| same_site(&host, u)) {
+                    let u = item.user.clone().unwrap_or_default();
+                    let url_c = url.to_string();
+                    app_do(b, vec!["get".into(), item.id], None, 20, cx, move |b, r, cx| match r {
+                        Ok(pass) => {
+                            if on_page(b, id, &url_c) {
+                                virtual_type_start(b, id, &url_c, pass.trim_end_matches(['\n', '\r']).to_string(), &u, "pass", false, cx);
+                            }
+                        }
+                        Err(f) => say_fail(b, f, cx),
+                    });
+                    return;
+                }
+            }
+            message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx);
+        }
+        Keeper::Extension => b.note("Clipboard is empty", cx),
+    }
+}
+
 fn type_generated(b: &Browser, id: u64, url: &str, pass: &str) {
     let js = format!("window.__searchFillGenerated && window.__searchFillGenerated({})", serde_json::to_string(pass).unwrap());
     forms_js(b, id, &address::only_at(url, &js));
@@ -1352,6 +1452,11 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         ("vtype_clip", _) => {
             let link = b.link.clone();
             link.send(move |b, w, cx| virtual_type_clipboard(b, id, w, cx));
+        }
+        ("vtype_icon", _) => {
+            let link = b.link.clone();
+            let url_c = url.clone();
+            link.send(move |b, w, cx| virtual_type_icon(b, id, &url_c, w, cx));
         }
         ("vtype_ready", _) => {
             let token = get("token");
