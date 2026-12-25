@@ -770,5 +770,7 @@
   "Click a password or text field first": "Click a password or text field first",
   "Clipboard is empty": "Clipboard is empty",
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
-  "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs"
+  "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
+  "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "{site} 需要确认是您本人，但您的保管库没有主密码。请在“设置 › 密码”中更改。",
+  "Off, your yes on the card is enough": "关闭后，在卡片上确认即可"
 }

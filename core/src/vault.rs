@@ -168,6 +168,8 @@ struct VaultState {
     entries: Vec<VaultEntry>,
     last_activity: Instant,
     has_master: bool,
+    /// When the master password was last given.
+    verified: Option<Instant>,
     home_dir: String,
 }
 
@@ -179,6 +181,7 @@ impl Default for VaultState {
             entries: vec![],
             last_activity: Instant::now(),
             has_master: false,
+            verified: None,
             home_dir: String::new(),
         }
     }
@@ -200,6 +203,7 @@ impl VaultState {
         }
         self.entries.clear();
         self.sym_key = None;
+        self.verified = None;
         self.unlocked = false;
     }
 
@@ -340,6 +344,7 @@ pub fn unlock_master(password: &str) -> Result<(), String> {
     st.sync_home();
     st.entries = entries;
     st.has_master = true;
+    st.verified = Some(Instant::now());
     st.sym_key = Some(sym);
     st.unlocked = true;
     st.touch();
@@ -375,6 +380,7 @@ pub fn set_master_password(current: Option<&str>, next: &str, keep: impl FnOnce(
     let data = crypto::encrypt_type2(&enc, &mac, &json)?;
     let vf = if next.is_empty() {
         st.has_master = false;
+        st.verified = None;
         VaultFile {
             v: 1,
             has_master: false,
@@ -632,7 +638,7 @@ pub fn edit_entry(new: VaultEntry) -> Result<(String, Option<VaultEntry>), Strin
     save_entry(edited(&was, new))
 }
 
-/// Reads unlocked self-vault entries without copying secrets out unnecessarily.
+/// The unlocked logins, and whether the master password was given in the last five minutes.
 pub fn peek<T>(f: impl FnOnce(&[VaultEntry], bool) -> T) -> Result<T, String> {
     let s = store::load_settings();
     let mut st = state().lock().unwrap();
@@ -642,7 +648,8 @@ pub fn peek<T>(f: impl FnOnce(&[VaultEntry], bool) -> T) -> Result<T, String> {
         return Err("locked".into());
     }
     st.touch();
-    Ok(f(&st.entries, st.has_master))
+    let verified = st.verified.is_some_and(|t| t.elapsed() < Duration::from_secs(300));
+    Ok(f(&st.entries, verified))
 }
 
 /// Saves or replaces a passkey on an existing self-vault entry, or creates a new login entry for it.

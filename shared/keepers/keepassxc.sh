@@ -1,4 +1,5 @@
 #!/bin/sh
+# Not offered in Settings: a draft, not yet run against the real program.
 # KeePassXC through `keepassxc-cli`, for Antarjāla and Jñānadvāra.
 # Set KEEPASSXC_DB to your .kdbx path, or keep it at ~/Passwords.kdbx.
 # Protocol (SPEC.md "Password managers"): list <url> | get <id> | code <id> | save <url> <user> [id] | unlock.

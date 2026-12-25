@@ -1,6 +1,6 @@
 [package]
 name = "antarjala"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Search (driceroland/Search) for Linux, macOS and Windows: GPUI for the browser, the OS's web engine for the pages, in Rust"
 license = "MIT"

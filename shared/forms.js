@@ -176,10 +176,14 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && e.target && e.target.type === 'password') sent(newPassword(e.target.form || document));
   }, true);
+  // Written in, not sent: the site may never take it, so it is offered and not saved.
+  function typed(p) {
+    if (!p || !p.value) return;
+    var u = userFor(p);
+    post({ kind: 'typed', user: u ? u.value : '', pass: p.value });
+  }
   document.addEventListener('change', function (e) {
-    if (e.target && isNewPasswordField(e.target) && e.target.value) {
-      sent(newPassword(e.target.form || document));
-    }
+    if (e.isTrusted && e.target && isNewPasswordField(e.target)) typed(newPassword(e.target.form || document));
   }, true);
 
   var menu = null, field = null, menuMode = 'pass';
@@ -502,8 +506,7 @@
         }
       }
     }
-    last = (u ? u.value : '') + '\n' + pass;
-    post({ kind: 'sent', user: u ? u.value : '', pass: pass });
+    post({ kind: 'typed', user: u ? u.value : '', pass: pass });
     close();
   };
   window.__searchFillTotp = function (code) {

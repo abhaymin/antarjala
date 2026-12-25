@@ -1,0 +1,6 @@
+expect shield ready
+tap menu
+choose Settings
+choose Passwords
+expect pressable Master password
+mark again

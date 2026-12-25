@@ -770,5 +770,7 @@
   "Click a password or text field first": "Click a password or text field first",
   "Clipboard is empty": "Clipboard is empty",
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
-  "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs"
+  "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
+  "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "{site} ନିଶ୍ଚିତ ହେବାକୁ ଚାହେଁ ଯେ ଏହା ଆପଣ ହିଁ, ଏବଂ ଆପଣଙ୍କ ଭଲ୍ଟରେ ମାଷ୍ଟର ପାସୱାର୍ଡ ନାହିଁ। ସେଟିଂସ › ପାସୱାର୍ଡରେ ଏହା ବଦଳାନ୍ତୁ।",
+  "Off, your yes on the card is enough": "ବନ୍ଦ ଥିଲେ, କାର୍ଡରେ ଆପଣଙ୍କ ସମ୍ମତି ଯଥେଷ୍ଟ"
 }

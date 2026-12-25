@@ -225,10 +225,9 @@ pub fn keeper(s: &store::Settings) -> Keeper {
 }
 
 /// The adapters that come with the browser: name, what Settings calls it, the script.
-pub const APPS: [(&str, &str, &str); 4] = [
+/// 1Password's and KeePassXC's wait in shared/keepers until they have been run against the real programs.
+pub const APPS: [(&str, &str, &str); 2] = [
     ("rbw", "Bitwarden", include_str!("../shared/keepers/rbw.sh")),
-    ("1password", "1Password", include_str!("../shared/keepers/1password.sh")),
-    ("keepassxc", "KeePassXC", include_str!("../shared/keepers/keepassxc.sh")),
     ("pass", "pass", include_str!("../shared/keepers/pass.sh")),
 ];
 
@@ -926,9 +925,13 @@ pub fn generated_for_settings(s: &store::Settings) -> String {
 /// Saves a pending password captured from a login/change-password screen.
 pub fn commit_pending_save(b: &mut Browser, cx: &mut Context<Browser>) {
     let Some(ps) = b.vault_save.take() else { return };
+    let again = ps.clone();   // still offered if it can't be saved
     match keeper(&b.settings) {
         Keeper::Browser => {
             let ok = keep(&ps.host, &ps.user, &ps.pass);
+            if !ok {
+                b.vault_save = Some(again);
+            }
             b.note(if ok { "Saved to your vault" } else { "The keyring didn't take it" }, cx);
         }
         Keeper::Bitwarden => {
@@ -941,13 +944,16 @@ pub fn commit_pending_save(b: &mut Browser, cx: &mut Context<Browser>) {
                 ..Default::default()
             };
             let task = cx.background_executor().spawn(async move {
-                if entry.id.is_empty() { bitwarden::save_cipher(entry) } else { bitwarden::edit_cipher(entry) }
+                bitwarden::save_cipher(entry)   // the password alone: `edit_cipher` would take the empty 2FA key and notes too
             });
             cx.spawn(async move |this, cx| {
                 let r = task.await;
                 let _ = this.update(cx, |b, cx| match r {
                     Ok(_) => b.note(&fill("Saved to {name}", &[("name", "Bitwarden")]), cx),
-                    Err(err) => b.note(&format!("Bitwarden: {err}"), cx),
+                    Err(err) => {
+                        b.vault_save.get_or_insert(again);
+                        b.note(&format!("Bitwarden: {err}"), cx)
+                    }
                 });
             })
             .detach();
@@ -960,7 +966,10 @@ pub fn commit_pending_save(b: &mut Browser, cx: &mut Context<Browser>) {
             let name = app_name(&b.settings);
             app_do(b, args, Some(ps.pass), 60, cx, move |b, r, cx| match r {
                 Ok(_) => b.note(&fill("Saved to {name}", &[("name", &name)]), cx),
-                Err(f) => say_fail(b, f, cx),
+                Err(f) => {
+                    b.vault_save.get_or_insert(again);
+                    say_fail(b, f, cx)
+                }
             });
         }
         Keeper::Extension => {}
@@ -1136,8 +1145,13 @@ fn passkey_do(
 
 /// Finds out what to put to the person, and shows it.
 fn passkey_look(b: &mut Browser, cx: &mut Context<Browser>) {
-    let free = !b.settings.passkey_password;
-    passkey_do(b, cx, move |kind, url, o| passkey::ask(kind, url, o, &passkey_trust(free)), |b, said, w, cx| {
+    let (free, own) = (!b.settings.passkey_password, keeper(&b.settings) != Keeper::Bitwarden);
+    passkey_do(b, cx, move |kind, url, o| {
+        if own {
+            ensure_self_vault_open();
+        }
+        passkey::ask(kind, url, o, &passkey_trust(free))
+    }, |b, said, w, cx| {
         let Some(a) = b.passkey.as_mut() else { return };
         if said["error"].is_object() {
             let a = b.passkey.take().unwrap();
@@ -1236,13 +1250,16 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         .unwrap_or_default();
     match (get("kind").as_str(), keeper) {
         (_, Keeper::Extension) => {}
-        ("sent", _) if !private => {
+        ("sent" | "typed", _) if !private => {
             let user = get("user");
             let pass = get("pass");
             if !user.is_empty() {
                 b.vault_last_user.insert(id, (host.clone(), user.clone()));
             }
-            b.vault_pending = Some((id, host.clone(), user.clone(), pass.clone()));
+            // Only one that was sent is saved when the page moves on.
+            if get("kind") == "sent" {
+                b.vault_pending = Some((id, host.clone(), user.clone(), pass.clone()));
+            }
             // Keep a quiet pending indicator right away on password-change/signup so it survives navigation.
             if !pass.is_empty() {
                 let existing = match keeper {
@@ -1272,7 +1289,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         ("generate", _) => {
             let pw = generated_for_settings(&b.settings);
             type_generated(b, id, &url, &pw);
-            cx.write_to_clipboard(ClipboardItem::new_string(pw.clone()));
+            copy_secret(b, pw.clone(), cx);
             let user = b
                 .vault_last_user
                 .get(&id)
@@ -1290,7 +1307,6 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                     existing_id: String::new(),
                 });
             }
-            b.note("Copied", cx);
             cx.notify();
         }
         ("focus", Keeper::Browser) => {

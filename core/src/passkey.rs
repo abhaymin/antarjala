@@ -181,13 +181,6 @@ impl Store {
             Store::SelfVault
         }
     }
-
-    fn label(self) -> &'static str {
-        match self {
-            Store::Bitwarden => "Bitwarden",
-            Store::SelfVault => "Vault",
-        }
-    }
 }
 
 /// What to put to the person: {text, with, password, choices: [{id, label}], fail}. With no choices there
@@ -219,7 +212,14 @@ fn go(label: &str) -> Value {
 fn card(which: Store, a: &Asked, o: &Value) -> Result<Value, No> {
     if which == Store::SelfVault {
         let seen = self_vault::peek(|all, verified| question_for(which, a, o, all, verified));
-        return Ok(seen.unwrap_or_else(|_| say(a, "Vault is locked. Enter your master password to use a passkey on {site}.", "", true, go("Continue"), "NotAllowedError")));
+        // A vault that opens with the device's key alone has no master password to ask for.
+        let master = self_vault::has_master();
+        return Ok(match seen {
+            Ok(q) if master || q["password"] != true => q,
+            Ok(_) => say(a, "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.", "", false, json!([]), "NotAllowedError"),
+            Err(_) if master => say(a, "Vault is locked. Enter your master password to use a passkey on {site}.", "", true, go("Continue"), "NotAllowedError"),
+            Err(_) => say(a, if self_vault::has_file() { self_vault::CLOSED } else { "The keyring didn't take it" }, "", false, json!([]), "NotAllowedError"),
+        });
     }
     const LOCKED: &str = "Bitwarden is locked. Enter your master password to use a passkey on {site}.";
     if !bitwarden::status().connected {
@@ -306,7 +306,6 @@ fn answer_in(which: Store, kind: &str, url: &str, o: &Value, choice: &str, t: &T
         (Ok(a), Store::Bitwarden) => bitwarden::lend(t.key.as_deref().map(|k| &k[..]), || if a.create { create(which, &a, o) } else { get(which, &a, choice) }),
         (Ok(a), Store::SelfVault) => if a.create { create(which, &a, o) } else { get(which, &a, choice) },
     };
-    let _ = which.label();
     said.map_or_else(|(name, why)| json!({ "error": { "name": name, "message": why } }), |c| json!({ "ok": c }))
 }
 
@@ -592,7 +591,26 @@ mod tests {
         let signed = answer_in(Store::SelfVault, "get", "https://example.com/", &get_opts, &cred_id, &trust);
         assert!(signed["ok"]["response"]["signature"].as_str().is_some(), "unexpected sign response: {signed}");
 
+        // A site that must be sure: a vault without a master password can't say so, and isn't asked for one.
+        let strict = Trust { free: false, key: None };
+        let sure = json!({ "challenge": "BQYHCA", "rpId": "example.com", "userVerification": "required" });
+        let sign_in = |o: &Value| ask_in(Store::SelfVault, "get", "https://example.com/", o, &strict);
+        assert!(sign_in(&sure)["password"] == false && sign_in(&sure)["choices"] == json!([]));
+        assert!(answer_in(Store::SelfVault, "get", "https://example.com/", &sure, &cred_id, &strict)["error"].is_object());
+        let flags = |o: &Value| {
+            let said = answer_in(Store::SelfVault, "get", "https://example.com/", o, &cred_id, &strict);
+            B64.decode(said["ok"]["response"]["authenticatorData"].as_str().unwrap()).unwrap()[32]
+        };
+        assert_eq!(flags(&get_opts) & 4, 0, "nobody was checked");
+
+        // Having a master password is not having given it.
+        self_vault::set_master_password(None, "correct horse", |_| true).unwrap();
+        assert_eq!(flags(&get_opts) & 4, 0);
+        assert_eq!(sign_in(&sure)["password"], true);
+        self_vault::unlock_master("correct horse").unwrap();
+        assert_eq!(flags(&sure) & 4, 4);
         self_vault::lock();
+        assert_eq!(sign_in(&get_opts)["password"], true);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

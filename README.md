@@ -12,6 +12,19 @@ A WebKit-based browser for Linux, Windows, macOS, Android, and iOS built on a sh
 - Optional AI assistant (`Ctrl+Shift+A`), off by default. Summarize pages, ask multi-turn follow-up questions, compare open tabs, or tidy tabs via local Ollama or your own Gemini, OpenAI, Anthropic, or OpenRouter key (kept in an owner-only file).
 - Single-instance URL handoff, per-Space cookie containers, optional always-visible sidebar URL bar, address-bar command palette (`>sync`, `>ai`, `>compact`, `>split`), built-in ad blocker, Reading Mode, Dusk dark pages, Chrome extensions runtime, and 25 interface languages including Indic scripts and RTL.
 
+## Install a download
+
+Take a file from [Releases](https://github.com/abhaymin/antarjala/releases/latest).
+
+Linux, 64-bit, from 2024 or later (Ubuntu 24.04, Debian 13, Fedora 40), with WebKitGTK 4.1 and a Vulkan driver:
+```bash
+sudo apt install libwebkit2gtk-4.1-0 libsecret-1-0 libvulkan1 libxkbcommon-x11-0
+tar -xzf antarjala-linux-x86_64.tar.gz
+./antarjala-linux-x86_64/install.sh
+```
+
+Android 12 or later, 64-bit: open the `.apk` on the phone and allow the install when Android asks.
+
 ## Build from source
 
 ### Linux

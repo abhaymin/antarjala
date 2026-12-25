@@ -1,4 +1,5 @@
 #!/bin/sh
+# Not offered in Settings: a draft, not yet run against the real program.
 # 1Password through the official `op` CLI (v2), for Antarjāla and Jñānadvāra.
 # Protocol (SPEC.md "Password managers"): list <url> | get <id> | code <id> | save <url> <user> [id] | unlock.
 set -u

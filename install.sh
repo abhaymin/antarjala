@@ -1,10 +1,12 @@
 #!/bin/bash
 # Installs Antarjāla for this user: the program, its menu entry and its icons.
 set -e
-A=$(cd "$(dirname "$0")" && pwd); BIN=${1:-$A/target/release/antarjala}
+A=$(cd "$(dirname "$0")" && pwd); B=$A/target/release
+[ -f "$A/antarjala" ] && B=$A   # from a download: all of it beside this script
+BIN=${1:-$B/antarjala}
 install -Dm755 "$BIN" ~/.local/bin/antarjala
-if [ -f "$A/target/release/libantarjala_core.so" ]; then
-  install -Dm755 "$A/target/release/libantarjala_core.so" ~/.local/lib/antarjala/libantarjala_core.so
+if [ -f "$B/libantarjala_core.so" ]; then
+  install -Dm755 "$B/libantarjala_core.so" ~/.local/lib/antarjala/libantarjala_core.so
 fi
 install -Dm644 "$A/antarjala.desktop" ~/.local/share/applications/antarjala.desktop
 for s in 16 24 32 48 64 128 256 512; do

@@ -3287,7 +3287,15 @@ impl Browser {
                                 .child(div().text_size(px(11.5)).text_color(p.muted).child(tr("Pending password"))),
                         )
                         .child(button("pw-pending-edit", "Edit", p, cx, move |b, w, cx| {
-                            b.pw_edit_id = ps_edit.existing_id.clone();
+                            // An existing login is opened whole, or saving it would empty what isn't shown here.
+                            if !ps_edit.existing_id.is_empty() {
+                                b.pw_start_edit(&ps_edit.existing_id, w, cx);
+                                if b.pw_edit_id == ps_edit.existing_id {
+                                    b.pw_pass.update(cx, |s, cx| s.set_value(ps_edit.pass.clone(), w, cx));
+                                }
+                                return;
+                            }
+                            b.pw_edit_id.clear();
                             b.pw_name.update(cx, |s, cx| s.set_value(ps_edit.host.trim_start_matches("www.").to_string(), w, cx));
                             b.pw_url.update(cx, |s, cx| s.set_value(ps_edit.url.clone(), w, cx));
                             b.pw_user.update(cx, |s, cx| s.set_value(ps_edit.user.clone(), w, cx));
@@ -4549,6 +4557,9 @@ impl Browser {
             add("passwords", "Security", "Auto-lock vault", "Locks your passwords automatically after you step away", true, choices("vault-lock", &locks, &s.vault_lock_minutes.to_string(), p, cx, |b, v| b.settings.vault_lock_minutes = v.parse().unwrap_or(15)));
             let clips = [("15", "15 s"), ("30", "30 s"), ("60", "60 s")].map(|(a, b)| (a.to_string(), b.to_string()));
             add("passwords", "Security", "Clipboard auto-clear", "Clears a copied password from the clipboard after a short time", false, choices("vault-clip", &clips, &s.vault_clipboard_seconds.to_string(), p, cx, |b, v| b.settings.vault_clipboard_seconds = v.parse().unwrap_or(30)));
+            if keeper_kind == crate::vault::Keeper::Browser && !crate::native::NATIVE_PASSKEYS {
+                add("passwords", "Security", "Ask for the master password for passkeys", "Off, your yes on the card is enough", false, toggle("set-passkey-password", s.passkey_password, p, cx, |b, _, _| b.settings.passkey_password = !b.settings.passkey_password));
+            }
             add("passwords", "Security", "HTTPS only", "Fill passwords on secure https sites only", false, toggle("set-https-only", s.vault_require_https, p, cx, |b, _, _| b.settings.vault_require_https = !b.settings.vault_require_https));
         }
         match keeper_kind {
@@ -4703,8 +4714,6 @@ impl Browser {
                 apps.push(("own".into(), "Your own adapter".into()));
                 let what = match own.as_str() {
                     "rbw" => "Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window",
-                    "1password" => "Through the 1Password CLI (op). Sign in with op signin first",
-                    "keepassxc" => "Through keepassxc-cli using KEEPASSXC_DB or ~/Passwords.kdbx",
                     "pass" => "The standard Unix password manager, in browserpass's layout: site/user",
                     _ => "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes",
                 };
