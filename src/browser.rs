@@ -396,6 +396,10 @@ pub struct Browser {
     pub vault_pending: Option<(u64, String, String, String)>,
     /// Persistent non-intrusive pending save/update indicator that stays even after navigating away.
     pub vault_save: Option<PendingSave>,
+    /// Active in-memory virtual keyboard typing session (zeroed on drop).
+    pub vtype: Option<crate::vault::VirtualTypeSession>,
+    /// Last secret copied by `vault::copy_secret`, so virtual typing clears it after typing.
+    pub clip_pass: Option<String>,
     /// What a password manager's app listed for each tab's site, so a pick fills by its id.
     pub vault_items: std::collections::HashMap<u64, Vec<crate::vault::Item>>,
     /// Last (host, user) sent or filled in each tab, so a second-screen TOTP step prioritizes it.
@@ -612,6 +616,8 @@ impl Browser {
             floating: None,
             vault_pending: None,
             vault_save: None,
+            vtype: None,
+            clip_pass: None,
             vault_items: Default::default(),
             vault_last_user: Default::default(),
             bw_two_factor: vec![],
@@ -926,6 +932,9 @@ impl Browser {
         let prev = self.active();
         let was_blank = self.tab(prev).map_or(false, |t| t.url.is_empty());
         let changed = prev != id;
+        if changed && self.vtype.is_some() {
+            crate::vault::virtual_type_cancel(self, true, cx);
+        }
         if self.peek.as_ref().map_or(false, |p| p.from != id) {
             self.close_peek(cx);
         }
@@ -1097,6 +1106,9 @@ impl Browser {
 
     pub fn close(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(si) = self.spaces.iter().position(|s| s.tabs.iter().any(|t| t.id == id)) else { return };
+        if self.vtype.as_ref().is_some_and(|v| v.tab == id) {
+            crate::vault::virtual_type_cancel(self, false, cx);
+        }
         if self.floating.as_ref().map_or(false, |f| f.0 == id) {
             native::unfloat(self, cx);
         }
@@ -2865,6 +2877,10 @@ impl Browser {
         use Cmd::*;
         match cmd {
             Escape => {
+                if self.vtype.is_some() {
+                    crate::vault::virtual_type_cancel(self, true, cx);
+                    return true;
+                }
                 if self.field_open {
                     if self.blank_in_front() && self.mode == Mode::Tabs {
                         self.open_field(Mode::Address, window, cx);
@@ -2930,6 +2946,7 @@ impl Browser {
             Duplicate => self.duplicate(id, window, cx),
             CopyAddress => self.copy_address(id, cx),
             PasteGo => self.paste_and_go(window, cx),
+            VirtualType => crate::vault::virtual_type_clipboard(self, id, window, cx),
             History => self.open_panel("history", window, cx),
             Downloads => self.open_panel("downloads", window, cx),
             Settings => self.open_panel("settings", window, cx),

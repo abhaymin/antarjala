@@ -485,6 +485,36 @@ pub fn same_site(page_url: &str, saved_uri: &str, match_mode: u8, require_https:
     }
 }
 
+pub const MAX_VTYPE_LEN: usize = 512;
+
+/// Strips control characters (newlines, tabs, NUL, DEL) and caps length so
+/// virtual typing can never auto-submit forms or Tab into visible inputs.
+pub fn sanitize_virtual_type_input(raw: &str) -> Vec<char> {
+    raw.chars().filter(|c| !c.is_control()).take(MAX_VTYPE_LEN).collect()
+}
+
+/// Virtual typing only runs on HTTPS or loopback HTTP when `require_https` is on;
+/// non-web schemes (`file://`, `search://`, `data:`, `javascript:`, `about:`) are always refused.
+pub fn virtual_type_url_allowed(url: &str, require_https: bool) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    if u.starts_with("https://") {
+        return true;
+    }
+    if let Some(rest) = u.strip_prefix("http://") {
+        if !require_https {
+            return true;
+        }
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return host == "localhost"
+            || host.starts_with("localhost:")
+            || host == "127.0.0.1"
+            || host.starts_with("127.0.0.1:")
+            || host == "[::1]"
+            || host.starts_with("[::1]:");
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,5 +628,27 @@ mod tests {
         assert!(phrase.chars().any(|c| c.is_ascii_uppercase()));
         assert!(phrase.chars().any(|c| c.is_ascii_digit()));
         assert!(entropy_bits_passphrase(6, true) > entropy_bits_passphrase(4, false));
+    }
+
+    #[test]
+    fn virtual_type_sanitizer_strips_controls_and_caps_length() {
+        let dirty = "ab\ncd\r\tef\x00gh\x7f!";
+        let clean: String = sanitize_virtual_type_input(dirty).into_iter().collect();
+        assert_eq!(clean, "abcdefgh!");
+        let long = "a".repeat(MAX_VTYPE_LEN + 100);
+        assert_eq!(sanitize_virtual_type_input(&long).len(), MAX_VTYPE_LEN);
+
+        assert!(virtual_type_url_allowed("https://bank.example/login", true));
+        assert!(virtual_type_url_allowed("http://localhost:8080/login", true));
+        assert!(virtual_type_url_allowed("http://127.0.0.1:3000/", true));
+        assert!(virtual_type_url_allowed("http://[::1]:5173/auth", true));
+        assert!(!virtual_type_url_allowed("http://example.com/login", true));
+        assert!(virtual_type_url_allowed("http://example.com/login", false));
+        assert!(!virtual_type_url_allowed("file:///etc/passwd", false));
+        assert!(!virtual_type_url_allowed("search://passwords", false));
+        assert!(!virtual_type_url_allowed("data:text/html,hi", false));
+        assert!(!virtual_type_url_allowed("javascript:alert(1)", false));
+        assert!(!virtual_type_url_allowed("about:blank", false));
+        assert!(!virtual_type_url_allowed("", false));
     }
 }

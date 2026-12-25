@@ -600,6 +600,216 @@ fn type_totp(b: &Browser, id: u64, url: &str, code: &str) {
     forms_js(b, id, &address::only_at(url, &js));
 }
 
+pub struct VirtualTypeSession {
+    pub serial: u64,
+    pub tab: u64,
+    pub origin: String,
+    pub token: String,
+    pub ready: bool,
+    pub clear_clipboard: bool,
+    pub chars: Vec<char>,
+    pub index: usize,
+}
+
+impl Drop for VirtualTypeSession {
+    fn drop(&mut self) {
+        for c in &mut self.chars {
+            unsafe { std::ptr::write_volatile(c, '\0') };
+        }
+        self.chars.clear();
+        for b in unsafe { self.token.as_bytes_mut() } {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+    }
+}
+
+fn next_vtype_serial() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+fn vtype_token() -> String {
+    let key = crypto::random_sym_key();
+    key.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn virtual_type_cancel(b: &mut Browser, notify: bool, cx: &mut Context<Browser>) {
+    let had = b.vtype.take().is_some();
+    b.web.vtyping.set(false);
+    if notify && had {
+        b.note("Virtual typing cancelled", cx);
+        cx.notify();
+    }
+}
+
+pub fn virtual_type_start(
+    b: &mut Browser,
+    id: u64,
+    url: &str,
+    mut secret: String,
+    user: &str,
+    mode: &str,
+    clear_clipboard: bool,
+    cx: &mut Context<Browser>,
+) {
+    let wipe = |s: &mut String| {
+        for byte in unsafe { s.as_bytes_mut() } {
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        s.clear();
+    };
+    if b.tab(id).is_some_and(|t| t.agent_owned) {
+        wipe(&mut secret);
+        b.note("Virtual typing is disabled on agent-controlled tabs", cx);
+        return;
+    }
+    if !crypto::virtual_type_url_allowed(url, b.settings.vault_require_https) {
+        wipe(&mut secret);
+        b.note("Virtual typing is blocked on insecure http pages", cx);
+        return;
+    }
+    let chars = crypto::sanitize_virtual_type_input(&secret);
+    wipe(&mut secret);
+    if chars.is_empty() {
+        if mode == "clipboard" {
+            b.note("Clipboard is empty", cx);
+        }
+        return;
+    }
+    let origin = passkey::page_origin(url).unwrap_or_default();
+    if origin.is_empty() {
+        return;
+    }
+    virtual_type_cancel(b, false, cx);
+    let serial = next_vtype_serial();
+    let token = vtype_token();
+    b.vtype = Some(VirtualTypeSession {
+        serial,
+        tab: id,
+        origin,
+        token: token.clone(),
+        ready: false,
+        clear_clipboard,
+        chars,
+        index: 0,
+    });
+    b.web.vtyping.set(true);
+
+    if keeper(&b.settings) != Keeper::Extension {
+        let js = format!(
+            "window.__searchPrepareVType && window.__searchPrepareVType({}, {}, {})",
+            serde_json::to_string(&token).unwrap(),
+            serde_json::to_string(user).unwrap(),
+            serde_json::to_string(mode).unwrap(),
+        );
+        forms_js(b, id, &address::only_at(url, &js));
+    } else {
+        // Extension mode has no forms.js: perform a read-only activeElement check only (secret never touches JS).
+        let link = b.link.clone();
+        let check_js = "(function(){var el=document.activeElement;while(el&&el.shadowRoot&&el.shadowRoot.activeElement){el=el.shadowRoot.activeElement;}if(!el)return '0';if(el.tagName==='IFRAME'||el.isContentEditable||el.tagName==='TEXTAREA')return '1';if(el.tagName==='INPUT'&&!el.disabled&&!el.readOnly)return '1';return '0';})()";
+        crate::web::eval_json(b, id, check_js, cx, move |res| {
+            let ok = res.map(|s| s == "1").unwrap_or(false);
+            link.send(move |b, _, cx| {
+                if !b.vtype.as_ref().is_some_and(|v| v.serial == serial && v.token == token) {
+                    return;
+                }
+                if !ok {
+                    virtual_type_cancel(b, false, cx);
+                    b.note("Click a password or text field first", cx);
+                    return;
+                }
+                vtype_begin_ticking(b, serial, id, cx);
+            });
+        });
+    }
+
+    // Auto-cancel & wipe if the page never confirms focus within 3 seconds.
+    b.link.later(std::time::Duration::from_secs(3), move |b, _, cx| {
+        if b.vtype.as_ref().is_some_and(|v| v.serial == serial && !v.ready) {
+            virtual_type_cancel(b, false, cx);
+            b.note("Click a password or text field first", cx);
+        }
+    });
+}
+
+fn vtype_begin_ticking(b: &mut Browser, serial: u64, id: u64, cx: &mut Context<Browser>) {
+    if let Some(v) = b.vtype.as_mut() {
+        if v.serial != serial {
+            return;
+        }
+        v.ready = true;
+    } else {
+        return;
+    }
+    crate::native::focus_page(b, id);
+    b.note("Typing securely…", cx);
+    b.link.later(std::time::Duration::from_millis(20), move |b, w, cx| vtype_step(b, serial, w, cx));
+}
+
+fn vtype_step(b: &mut Browser, serial: u64, window: &mut Window, cx: &mut Context<Browser>) {
+    let Some((tab, origin, ch, done_after, clear_clip)) = b.vtype.as_mut().and_then(|v| {
+        if v.serial != serial {
+            return None;
+        }
+        if v.index >= v.chars.len() {
+            return None;
+        }
+        let ch = v.chars[v.index];
+        unsafe { std::ptr::write_volatile(&mut v.chars[v.index], '\0') };
+        v.index += 1;
+        Some((v.tab, v.origin.clone(), ch, v.index >= v.chars.len(), v.clear_clipboard))
+    }) else {
+        if b.vtype.as_ref().is_some_and(|v| v.serial == serial) {
+            virtual_type_cancel(b, false, cx);
+        }
+        return;
+    };
+
+    let tab_ok = b.tab(tab).is_some_and(|t| !t.agent_owned && passkey::page_origin(&t.loaded).as_deref() == Some(origin.as_str()));
+    if !window.is_window_active() || b.active() != tab || b.web.overlay.get() || !tab_ok {
+        virtual_type_cancel(b, true, cx);
+        return;
+    }
+
+    if !crate::native::virtual_type_char(b, tab, ch) {
+        if let Some(url) = b.tab(tab).map(|t| t.url.clone()) {
+            let js = format!("window.__searchVTypeChar && window.__searchVTypeChar({})", serde_json::to_string(&ch.to_string()).unwrap());
+            forms_js(b, tab, &address::only_at(&url, &js));
+        }
+    }
+
+    if done_after {
+        b.vtype = None;
+        b.web.vtyping.set(false);
+        if clear_clip {
+            if let Some(copied) = b.clip_pass.take() {
+                if cx.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some(copied.as_str()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+                }
+            }
+        }
+        b.note("Typed securely", cx);
+        cx.notify();
+        return;
+    }
+    b.link.later(std::time::Duration::from_millis(14), move |b, w, cx| vtype_step(b, serial, w, cx));
+}
+
+pub fn virtual_type_clipboard(b: &mut Browser, id: u64, _window: &mut Window, cx: &mut Context<Browser>) {
+    let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+        b.note("Clipboard is empty", cx);
+        return;
+    };
+    if text.is_empty() {
+        b.note("Clipboard is empty", cx);
+        return;
+    }
+    let Some(url) = b.tab(id).map(|t| t.url.clone()) else { return };
+    let clear_clip = b.clip_pass.as_deref() == Some(text.as_str());
+    virtual_type_start(b, id, &url, text, "", "clipboard", clear_clip, cx);
+}
+
 fn type_generated(b: &Browser, id: u64, url: &str, pass: &str) {
     let js = format!("window.__searchFillGenerated && window.__searchFillGenerated({})", serde_json::to_string(pass).unwrap());
     forms_js(b, id, &address::only_at(url, &js));
@@ -1139,6 +1349,124 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 Err(f) => say_fail(b, f, cx),
             });
         }
+        ("vtype_clip", _) => {
+            let link = b.link.clone();
+            link.send(move |b, w, cx| virtual_type_clipboard(b, id, w, cx));
+        }
+        ("vtype_ready", _) => {
+            let token = get("token");
+            let ok = m.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            let serial = b.vtype.as_ref().and_then(|v| {
+                if v.tab == id && v.token == token && passkey::page_origin(&url).as_deref() == Some(v.origin.as_str()) {
+                    Some(v.serial)
+                } else {
+                    None
+                }
+            });
+            let Some(serial) = serial else { return };
+            if !ok {
+                virtual_type_cancel(b, false, cx);
+                b.note("Click a password or text field first", cx);
+                return;
+            }
+            vtype_begin_ticking(b, serial, id, cx);
+        }
+        ("vtype", Keeper::Browser) => {
+            let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
+            if ensure_self_vault_open() {
+                if let Ok(items) = core_vault::list_for_url(&url, require_https) {
+                    if let Some(hit) = items.into_iter().find(|i| i.user == user) {
+                        if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
+                            virtual_type_start(b, id, &url, sec.pass.to_string(), &user, "pass", false, cx);
+                            return;
+                        }
+                    }
+                }
+            }
+            if !require_https || url.starts_with("https://") || matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+                if let Some(pass) = lookup(&host, &user) {
+                    virtual_type_start(b, id, &url, pass, &user, "pass", false, cx);
+                }
+            }
+        }
+        ("vtype_totp", Keeper::Browser) => {
+            let user = get("user");
+            if ensure_self_vault_open() {
+                if let Ok(items) = core_vault::list_for_url(&url, require_https) {
+                    if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                        if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
+                            if let Some(code) = sec.totp_code {
+                                virtual_type_start(b, id, &url, code, &user, "totp", false, cx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ("vtype", Keeper::Bitwarden) => {
+            let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
+            if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
+                if let Some(hit) = items.into_iter().find(|i| i.user == user) {
+                    if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
+                        virtual_type_start(b, id, &url, sec.pass.to_string(), &user, "pass", false, cx);
+                    }
+                }
+            }
+        }
+        ("vtype_totp", Keeper::Bitwarden) => {
+            let user = get("user");
+            if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
+                if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                    if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
+                        if let Some(code) = sec.totp_code {
+                            virtual_type_start(b, id, &url, code, &user, "totp", false, cx);
+                        }
+                    }
+                }
+            }
+        }
+        ("vtype", Keeper::App) => {
+            let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            if !item.uris.iter().any(|u| same_site(&host, u)) {
+                return;
+            }
+            app_do(b, vec!["get".into(), item.id], None, 20, cx, move |b, r, cx| match r {
+                Ok(pass) => {
+                    if on_page(b, id, &url) {
+                        virtual_type_start(b, id, &url, pass.trim_end_matches(['\n', '\r']).to_string(), &user, "pass", false, cx);
+                    }
+                }
+                Err(f) => say_fail(b, f, cx),
+            });
+        }
+        ("vtype_totp", Keeper::App) => {
+            let user = get("user");
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            if !item.uris.iter().any(|u| same_site(&host, u)) {
+                return;
+            }
+            app_do(b, vec!["code".into(), item.id], None, 20, cx, move |b, r, cx| match r {
+                Ok(code) => {
+                    if on_page(b, id, &url) {
+                        let clean = code.lines().next().unwrap_or("").trim().to_string();
+                        if !clean.is_empty() {
+                            virtual_type_start(b, id, &url, clean, &user, "totp", false, cx);
+                        }
+                    }
+                }
+                Err(f) => say_fail(b, f, cx),
+            });
+        }
         ("unlock", Keeper::App) => app_do(b, vec!["unlock".into()], None, 300, cx, move |b, r, cx| match r {
             Ok(_) => message(b, id, &serde_json::json!({ "kind": "focus", "mode": mode }).to_string(), cx),
             Err(f) => say_fail(b, f, cx),
@@ -1393,9 +1721,13 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
 /// Copies a secret string; clipboard clears it after `vault_clipboard_seconds`.
 pub fn copy_secret(b: &mut Browser, secret: String, cx: &mut Context<Browser>) {
     let secs = b.settings.vault_clipboard_seconds.clamp(15, 60);
+    b.clip_pass = Some(secret.clone());
     cx.write_to_clipboard(ClipboardItem::new_string(secret.clone()));
     b.note(&fill("Copied. The clipboard forgets it in {n} seconds.", &[("n", &secs.to_string())]), cx);
-    b.link.later(std::time::Duration::from_secs(secs as u64), move |_, _, cx| {
+    b.link.later(std::time::Duration::from_secs(secs as u64), move |b, _, cx| {
+        if b.clip_pass.as_deref() == Some(secret.as_str()) {
+            b.clip_pass = None;
+        }
         if cx.read_from_clipboard().and_then(|c| c.text()).as_deref() == Some(secret.as_str()) {
             cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
         }

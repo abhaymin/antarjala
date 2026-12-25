@@ -238,9 +238,33 @@
   var CSS = ':host{all:initial;position:fixed;z-index:2147483647}' +
     '.m{background:#fff8ee;color:#1e1e1e;border:1px solid #e9dcc8;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.16);' +
     'padding:4px;font:13px system-ui,sans-serif;min-width:200px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}' +
-    '.r{padding:7px 10px;border-radius:7px;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-    '.r:hover{background:#fedab8}.n{color:#6b6b6b;font-size:12px;padding:4px 10px 2px}' +
+    '.r{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:7px;cursor:default}' +
+    '.r:hover{background:#fedab8}.lbl{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vk{flex:none;font-size:11px;padding:2px 6px;border-radius:5px;border:1px solid rgba(128,128,128,.35);opacity:.85;line-height:1.2}' +
+    '.vk:hover{opacity:1;border-color:currentColor;background:rgba(128,128,128,.12)}' +
+    '.sep{height:1px;margin:4px 8px;background:rgba(128,128,128,.22)}' +
+    '.n{color:#6b6b6b;font-size:12px;padding:4px 10px 2px}' +
     '@media (prefers-color-scheme:dark){.m{background:#1e1e1e;color:#f2f2f2;border-color:#333}.r:hover{background:#254a50}.n{color:#a3a3a3}}';
+  function isPasteBlocked(el) {
+    return !!(el && ((el.hasAttribute && el.hasAttribute('onpaste')) || typeof el.onpaste === 'function'));
+  }
+  function deepActiveElement() {
+    var el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+      el = el.shadowRoot.activeElement;
+    }
+    return el;
+  }
+  function isEditableElement(el) {
+    if (!el || el.disabled || el.readOnly) return false;
+    if (el instanceof HTMLInputElement) {
+      var t = (el.type || 'text').toLowerCase();
+      return ['text', 'password', 'email', 'tel', 'number', 'search', 'url', ''].indexOf(t) >= 0;
+    }
+    var tag = (el.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA') return true;
+    return !!el.isContentEditable;
+  }
   // Each name once (a click fills by name), preferred/typed/page-mentioned account first.
   function inOrder(users, preferUser) {
     var p = field ? password(field.form || document) : null;
@@ -268,7 +292,7 @@
       if (!tf) return;
       field = tf;
     }
-    if (!field || (menuMode !== 'new_pass' && !users.length && !locked)) return;
+    if (!field || (menuMode !== 'new_pass' && !isPasteBlocked(field) && !users.length && !locked)) return;
     var r = field.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return;
     menu = document.createElement('div');
@@ -290,15 +314,31 @@
       n.textContent = text;
       box.appendChild(n);
     }
-    function row(text, message) {
+    var rowCount = 0;
+    function row(text, message, vtypeMessage) {
       var d = document.createElement('div');
       d.className = 'r';
-      d.textContent = text;
+      var lbl = document.createElement('span');
+      lbl.className = 'lbl';
+      lbl.textContent = text;
+      d.appendChild(lbl);
+      if (vtypeMessage) {
+        var vk = document.createElement('span');
+        vk.className = 'vk';
+        vk.textContent = 'Type';
+        vk.title = 'Type via virtual keyboard';
+        vk.addEventListener('mousedown', function (e) {
+          e.preventDefault(); e.stopPropagation();
+          if (e.isTrusted) { post(vtypeMessage); }
+        });
+        d.appendChild(vk);
+      }
       d.addEventListener('mousedown', function (e) {
         e.preventDefault(); e.stopPropagation();
         if (e.isTrusted) { post(message); if (message.kind === 'unlock') close(); }
       });
       box.appendChild(d);
+      rowCount++;
     }
     if (locked) {
       note(locked + ' is locked');
@@ -311,11 +351,17 @@
     }
     inOrder(users, preferUser).forEach(function (u) {
       if (menuMode === 'totp') {
-        row((u || '(no name)') + ' · 2FA', { kind: 'fill_totp', user: u });
+        row((u || '(no name)') + ' · 2FA', { kind: 'fill_totp', user: u }, { kind: 'vtype_totp', user: u });
       } else {
-        row(u || '(no name)', { kind: 'fill', user: u });
+        row(u || '(no name)', { kind: 'fill', user: u }, { kind: 'vtype', user: u });
       }
     });
+    if (rowCount > 0) {
+      var sep = document.createElement('div');
+      sep.className = 'sep';
+      box.appendChild(sep);
+    }
+    row('Type from clipboard…', { kind: 'vtype_clip' });
     document.documentElement.appendChild(menu);
   };
   function set(el, v) {
@@ -371,5 +417,70 @@
       target.focus();
     }
     close();
+  };
+  window.__searchPrepareVType = function (token, user, mode) {
+    close();
+    if (mode === 'pass') {
+      var p = field && field.type === 'password' ? field : password((field && field.form) || document);
+      if (!p || p.disabled || p.readOnly) {
+        post({ kind: 'vtype_ready', token: token, ok: false });
+        return;
+      }
+      var u = userFor(p);
+      if (user && u && !u.value) set(u, user);
+      if (p.focus) p.focus();
+      if (p.value && p.select) p.select();
+      last = (u ? u.value : '') + '\n';
+      post({ kind: 'vtype_ready', token: token, ok: true });
+      return;
+    }
+    if (mode === 'totp') {
+      var tf = (field && isTotpField(field)) ? field : totpField(document);
+      if (!tf || tf.disabled || tf.readOnly) {
+        post({ kind: 'vtype_ready', token: token, ok: false });
+        return;
+      }
+      if (tf.focus) tf.focus();
+      if (tf.value && tf.select) tf.select();
+      post({ kind: 'vtype_ready', token: token, ok: true });
+      return;
+    }
+    var el = deepActiveElement();
+    if (!isEditableElement(el) && !(el && el.tagName === 'IFRAME')) {
+      if (isEditableElement(field)) el = field;
+    }
+    var ok = !!(isEditableElement(el) || (el && el.tagName === 'IFRAME'));
+    if (ok && isEditableElement(el) && el.focus) el.focus();
+    post({ kind: 'vtype_ready', token: token, ok: ok });
+  };
+  window.__searchVTypeChar = function (ch) {
+    if (!ch || ch.length === 0) return false;
+    var code = ch.charCodeAt(0);
+    if (code < 32 || code === 127) return false;
+    var el = deepActiveElement();
+    if (!isEditableElement(el)) return false;
+    var before = (el.value !== undefined) ? String(el.value) : '';
+    var used = false;
+    try {
+      if (document.execCommand) used = !!document.execCommand('insertText', false, ch);
+    } catch (e) {}
+    if (el instanceof HTMLInputElement || (el.tagName || '').toUpperCase() === 'TEXTAREA') {
+      if (!used || String(el.value) === before) {
+        var proto = (el.tagName || '').toUpperCase() === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        var setter = proto && Object.getOwnPropertyDescriptor(proto, 'value');
+        var start = (typeof el.selectionStart === 'number') ? el.selectionStart : before.length;
+        var end = (typeof el.selectionEnd === 'number') ? el.selectionEnd : start;
+        var next = before.slice(0, start) + ch + before.slice(end);
+        if (setter && setter.set) setter.set.call(el, next);
+        else el.value = next;
+        try { if (el.setSelectionRange) el.setSelectionRange(start + ch.length, start + ch.length); } catch (e) {}
+        try {
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ch }));
+        } catch (e) {
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
+    }
+    return true;
   };
 })();

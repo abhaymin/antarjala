@@ -762,5 +762,13 @@
   "Save a passkey for {who} on {site} to your vault?": "Save a passkey for {who} on {site} to your vault?",
   "Replace the passkey for {who} on {site} in your vault?": "Replace the passkey for {who} on {site} in your vault?",
   "{site} wants to be sure it's you. Enter your vault master password.": "{site} wants to be sure it's you. Enter your vault master password.",
-  "Update the password for {who} on {site}?": "Update the password for {who} on {site}?"
+  "Update the password for {who} on {site}?": "Update the password for {who} on {site}?",
+  "Type from clipboard (virtual keyboard)": "Type from clipboard (virtual keyboard)",
+  "Typing securely…": "Typing securely…",
+  "Typed securely": "Typed securely",
+  "Virtual typing cancelled": "Virtual typing cancelled",
+  "Click a password or text field first": "Click a password or text field first",
+  "Clipboard is empty": "Clipboard is empty",
+  "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
+  "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs"
 }
