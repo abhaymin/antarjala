@@ -1,8 +1,9 @@
-// Passwords, as Search does them: a sign-in that was sent is offered for
-// saving once the page moves on, and the saved accounts for the site are
-// listed under the field when it is clicked. Nothing is ever filled on its own, and only a real
-// click (never one a page script makes) fills. Where the browser has script worlds this runs in
-// its own, so the page can't post for it; the menu sits in a closed shadow root it can't read.
+// Passwords and 2FA/TOTP codes, as Search does them: a sign-in that was sent is offered for
+// saving once the page moves on, and saved accounts (or authenticator codes on a second-step 2FA
+// screen) are listed under the field when it is focused. Nothing is ever filled on its own, and
+// only a real click (never one a page script makes) fills. Where the browser has script worlds
+// this runs in its own, so the page can't post for it; the menu sits in a closed shadow root it
+// can't read.
 (function () {
   if (window.__searchForms) return;
   window.__searchForms = true;
@@ -11,12 +12,23 @@
     if (window.__searchPost) window.__searchPost('searchForms', s);
     else window.webkit.messageHandlers.searchForms.postMessage(s);
   }
+  function isVisible(el) {
+    if (!el || el.offsetParent === null) return false;
+    var r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return false;
+    try {
+      var st = window.getComputedStyle(el);
+      if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
+    } catch (e) {}
+    return true;
+  }
   function password(scope) {
     var all = (scope || document).querySelectorAll('input[type=password]');
     for (var i = 0; i < all.length; i++) if (all[i].offsetParent !== null) return all[i];
     return all[0] || null;
   }
   function userFor(p) {
+    if (!p) return null;
     var scope = (p && p.form) || document;
     var inputs = Array.prototype.slice.call(scope.querySelectorAll('input'));
     for (var j = inputs.indexOf(p) - 1; j >= 0; j--) {
@@ -25,6 +37,98 @@
     }
     return scope.querySelector('input[autocomplete=username],input[type=email],input[name*=user i],input[name*=login i],input[name*=email i]');
   }
+
+  // ---- TOTP / 2FA second-screen detection ----
+  var EXCLUDE_RE = /\b(zip|postal|coupon|promo|discount|referral|voucher|gift|search|phone|mobile|card|cvv|cvc|expir|ssn|tax|iban|routing|account.?number|tracking|order|invoice|amount|price|qty|quantity)\b/i;
+  var TOTP_ATTR_RE = /\b(totp|otp|2fa|mfa|two.?factor|multi.?factor|auth(enticator)?\s*code|verification\s*code|security\s*code|one.?time|passcode|app.?code|token.?code|login.?code|mfa.?code|otp.?code)\b/i;
+  var TOTP_NAME_RE = /^(otp|totp|2fa|mfa|code|token|pin|vcode|authcode|otpcode|totpcode|passcode|verification.?code|security.?code|app_otp|totp_code|mfa_code|two_factor_code|otp_attempt)$/i;
+  var TOTP_CTX_RE = /\b(authenticator|two.?factor|2fa|2-step|two.?step|verification code|one.?time (code|password|passcode)|security code|mfa|totp|6.?digit)\b/i;
+  var TOTP_SOFT_RE = /(code|digit|token|verify|auth|otp|2fa|mfa|totp)/i;
+
+  function labelTextFor(el) {
+    var parts = [];
+    if (el.getAttribute('aria-label')) parts.push(el.getAttribute('aria-label'));
+    var lb = el.getAttribute('aria-labelledby');
+    if (lb) {
+      lb.split(/\s+/).forEach(function (id) {
+        var node = id && document.getElementById(id);
+        if (node) parts.push(node.innerText || node.textContent || '');
+      });
+    }
+    if (el.id) {
+      var labels = document.querySelectorAll('label[for]');
+      for (var i = 0; i < labels.length; i++) {
+        if (labels[i].htmlFor === el.id) parts.push(labels[i].innerText || labels[i].textContent || '');
+      }
+    }
+    var wrap = el.closest && el.closest('label');
+    if (wrap) parts.push(wrap.innerText || wrap.textContent || '');
+    if (el.placeholder) parts.push(el.placeholder);
+    if (el.name) parts.push(el.name);
+    if (el.id) parts.push(el.id);
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+  function isTotpCandidateType(el) {
+    if (!(el instanceof HTMLInputElement)) return false;
+    if (el.disabled || el.readOnly) return false;
+    var t = (el.type || 'text').toLowerCase();
+    return t === 'text' || t === 'tel' || t === 'number' || t === '';
+  }
+  function totpGroup(el) {
+    if (!isTotpCandidateType(el) || el.maxLength !== 1) return [];
+    var scope = el.form || el.parentElement;
+    if (!scope) return [];
+    var all = Array.prototype.slice.call(scope.querySelectorAll('input')).filter(function (inp) {
+      return isTotpCandidateType(inp) && inp.maxLength === 1 && isVisible(inp);
+    });
+    if (all.length < 4 || all.length > 8) return [];
+    return all.indexOf(el) >= 0 ? all : [];
+  }
+  function hasTotpContext(scope) {
+    var root = scope || document;
+    var nodes = root.querySelectorAll('h1, h2, h3, label, legend, p');
+    var limit = Math.min(nodes.length, 40);
+    for (var i = 0; i < limit; i++) {
+      var txt = (nodes[i].innerText || nodes[i].textContent || '').trim();
+      if (txt && txt.length < 240 && TOTP_CTX_RE.test(txt)) return true;
+    }
+    return false;
+  }
+  function isTotpField(el) {
+    if (!isTotpCandidateType(el) || !isVisible(el)) return false;
+    var scope = el.form || document;
+    var p = password(scope);
+    if (p && userFor(p) === el) return false;
+    var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    if (ac === 'one-time-code' || ac.split(/\s+/).indexOf('one-time-code') >= 0) return true;
+    var attrs = labelTextFor(el);
+    if (EXCLUDE_RE.test(attrs)) return false;
+    if (TOTP_ATTR_RE.test(attrs)) return true;
+    if (el.name && TOTP_NAME_RE.test(el.name.trim())) return true;
+    if (el.id && TOTP_NAME_RE.test(el.id.trim())) return true;
+    var ctx = hasTotpContext(el.form) || (!p && hasTotpContext(document));
+    if (!ctx) return false;
+    var im = (el.getAttribute('inputmode') || '').toLowerCase();
+    var pat = el.getAttribute('pattern') || '';
+    if (im === 'numeric' || im === 'decimal') return true;
+    if (/\\d|\[0-9\]/.test(pat)) return true;
+    if (el.maxLength >= 1 && el.maxLength <= 8) return true;
+    if (TOTP_SOFT_RE.test(attrs)) return true;
+    if (totpGroup(el).length >= 4) return true;
+    // Sole visible text/tel/number input on a 2FA verification screen.
+    var peers = Array.prototype.slice.call(scope.querySelectorAll('input')).filter(function (inp) {
+      return isTotpCandidateType(inp) && isVisible(inp);
+    });
+    return peers.length === 1 && peers[0] === el;
+  }
+  function totpField(scope) {
+    var all = (scope || document).querySelectorAll('input');
+    for (var i = 0; i < all.length; i++) {
+      if (isTotpField(all[i])) return all[i];
+    }
+    return null;
+  }
+
   var last = '';
   function sent(p) {
     if (!p || !p.value) return;
@@ -42,7 +146,8 @@
     if (e.key === 'Enter' && e.target && e.target.type === 'password') sent(e.target);
   }, true);
 
-  var menu = null, field = null;
+  var menu = null, field = null, menuMode = 'pass';
+  var promptedTotp = typeof WeakSet === 'function' ? new WeakSet() : null;
   function close() { if (menu) { menu.remove(); menu = null; } }
   function signIn(t) {
     if (!(t instanceof HTMLInputElement)) return false;
@@ -53,32 +158,78 @@
   function onPress(e) {
     if (!e.isTrusted) return;
     if (menu && e.composedPath()[0] !== menu && !menu.contains(e.target)) close();
-    if (signIn(e.target)) { field = e.target; post({ kind: 'focus' }); }
+    if (signIn(e.target)) { field = e.target; post({ kind: 'focus', mode: 'pass' }); }
+    else if (isTotpField(e.target)) { field = e.target; post({ kind: 'focus', mode: 'totp' }); }
   }
   document.addEventListener('mousedown', onPress, true);
   document.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'mouse') onPress(e); }, true);
+  document.addEventListener('focusin', function (e) {
+    if (isTotpField(e.target)) {
+      field = e.target;
+      post({ kind: 'focus', mode: 'totp', auto: true });
+    }
+  }, true);
+
+  // Auto-detect second-screen TOTP inputs on both full navigations and SPA transitions.
+  function scanTotp() {
+    if (password(document)) return;
+    var el = totpField(document);
+    if (!el || el.value) return;
+    if (promptedTotp) {
+      if (promptedTotp.has(el)) return;
+      promptedTotp.add(el);
+    }
+    field = el;
+    post({ kind: 'focus', mode: 'totp', auto: true });
+  }
+  setTimeout(scanTotp, 150);
+  var scanTimer = null;
+  try {
+    var obs = new MutationObserver(function () {
+      if (scanTimer) clearTimeout(scanTimer);
+      scanTimer = setTimeout(scanTotp, 200);
+    });
+    if (document.documentElement) {
+      obs.observe(document.documentElement, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+
   var CSS = ':host{all:initial;position:fixed;z-index:2147483647}' +
     '.m{background:#fff8ee;color:#1e1e1e;border:1px solid #e9dcc8;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.16);' +
     'padding:4px;font:13px system-ui,sans-serif;min-width:200px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}' +
     '.r{padding:7px 10px;border-radius:7px;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
     '.r:hover{background:#fedab8}.n{color:#6b6b6b;font-size:12px;padding:4px 10px 2px}' +
     '@media (prefers-color-scheme:dark){.m{background:#1e1e1e;color:#f2f2f2;border-color:#333}.r:hover{background:#254a50}.n{color:#a3a3a3}}';
-  // Each name once (a click fills by name), the one this page asks for first: typed already, else written on it.
-  function inOrder(users) {
-    var p = password(field.form || document), u = userFor(p);
-    var typed = u && u.value.trim().toLowerCase(), page = (document.body.innerText || '').toLowerCase();
+  // Each name once (a click fills by name), preferred/typed/page-mentioned account first.
+  function inOrder(users, preferUser) {
+    var p = field ? password(field.form || document) : null;
+    var u = p ? userFor(p) : null;
+    var typed = u && u.value.trim().toLowerCase();
+    var pref = (preferUser || '').trim().toLowerCase();
+    var page = (document.body && document.body.innerText || '').toLowerCase();
     function rank(n) {
-      n = n.toLowerCase();
-      return n && n === typed ? 0 : n.indexOf('@') > 0 && page.indexOf(n) >= 0 ? 1 : 2;
+      n = (n || '').toLowerCase();
+      if (pref && n === pref) return 0;
+      if (typed && n === typed) return 1;
+      if (n.indexOf('@') > 0 && page.indexOf(n) >= 0) return 2;
+      return 3;
     }
     return users.filter(function (n, i) { return users.indexOf(n) === i; })
       .sort(function (a, b) { return rank(a) - rank(b); });
   }
   // users: the site's sign-ins by name; locked: the password manager's name when it needs unlocking.
-  window.__searchAccounts = function (users, locked) {
+  // mode: 'pass' (default) or 'totp'; preferUser: optional username just used on step 1.
+  window.__searchAccounts = function (users, locked, mode, preferUser) {
     close();
+    menuMode = mode === 'totp' ? 'totp' : 'pass';
+    if (menuMode === 'totp') {
+      var tf = (field && isTotpField(field)) ? field : totpField(document);
+      if (!tf) return;
+      field = tf;
+    }
     if (!field || (!users.length && !locked)) return;
     var r = field.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return;
     menu = document.createElement('div');
     // Under the field, or over it where there is more room; what doesn't fit scrolls.
     var under = innerHeight - r.bottom - 12, over = r.top - 12, up = under < 160 && over > under;
@@ -92,6 +243,12 @@
     style.textContent = CSS;
     root.appendChild(style);
     root.appendChild(box);
+    function note(text) {
+      var n = document.createElement('div');
+      n.className = 'n';
+      n.textContent = text;
+      box.appendChild(n);
+    }
     function row(text, message) {
       var d = document.createElement('div');
       d.className = 'r';
@@ -103,13 +260,18 @@
       box.appendChild(d);
     }
     if (locked) {
-      var n = document.createElement('div');
-      n.className = 'n';
-      n.textContent = locked + ' is locked';
-      box.appendChild(n);
-      row('Unlock ' + locked + '…', { kind: 'unlock' });
+      note(locked + ' is locked');
+      row('Unlock ' + locked + '…', { kind: 'unlock', mode: menuMode });
+    } else if (menuMode === 'totp') {
+      note('Authenticator code');
     }
-    inOrder(users).forEach(function (u) { row(u || '(no name)', { kind: 'fill', user: u }); });
+    inOrder(users, preferUser).forEach(function (u) {
+      if (menuMode === 'totp') {
+        row((u || '(no name)') + ' · 2FA', { kind: 'fill_totp', user: u });
+      } else {
+        row(u || '(no name)', { kind: 'fill', user: u });
+      }
+    });
     document.documentElement.appendChild(menu);
   };
   function set(el, v) {
@@ -125,6 +287,22 @@
     if (u && user) set(u, user);
     set(p, pass);
     last = (u ? u.value : '') + '\n' + pass;
+    close();
+  };
+  window.__searchFillTotp = function (code) {
+    var clean = String(code || '').replace(/\s+/g, '');
+    if (!clean) return;
+    var target = (field && isTotpField(field)) ? field : totpField(document);
+    if (!target) return;
+    var grp = totpGroup(target);
+    if (grp.length >= 4) {
+      var n = Math.min(grp.length, clean.length);
+      for (var i = 0; i < n; i++) set(grp[i], clean[i]);
+      if (n > 0) grp[n - 1].focus();
+    } else {
+      set(target, clean);
+      target.focus();
+    }
     close();
   };
 })();

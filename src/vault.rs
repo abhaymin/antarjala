@@ -569,11 +569,13 @@ fn say_fail(b: &mut Browser, f: Fail, cx: &mut Context<Browser>) {
     }
 }
 
-fn show_accounts(b: &Browser, id: u64, url: &str, users: &[String], locked: Option<&str>) {
+fn show_accounts(b: &Browser, id: u64, url: &str, users: &[String], locked: Option<&str>, mode: &str, prefer: &str) {
     let js = format!(
-        "window.__searchAccounts && window.__searchAccounts({}, {})",
+        "window.__searchAccounts && window.__searchAccounts({}, {}, {}, {})",
         serde_json::to_string(users).unwrap(),
-        serde_json::to_string(&locked).unwrap()
+        serde_json::to_string(&locked).unwrap(),
+        serde_json::to_string(mode).unwrap(),
+        serde_json::to_string(prefer).unwrap(),
     );
     forms_js(b, id, &address::only_at(url, &js));
 }
@@ -588,6 +590,11 @@ fn forms_js(b: &Browser, id: u64, js: &str) {
 
 fn type_in(b: &Browser, id: u64, url: &str, user: &str, pass: &str) {
     let js = format!("window.__searchFill && window.__searchFill({}, {})", serde_json::to_string(user).unwrap(), serde_json::to_string(pass).unwrap());
+    forms_js(b, id, &address::only_at(url, &js));
+}
+
+fn type_totp(b: &Browser, id: u64, url: &str, code: &str) {
+    let js = format!("window.__searchFillTotp && window.__searchFillTotp({})", serde_json::to_string(code).unwrap());
     forms_js(b, id, &address::only_at(url, &js));
 }
 
@@ -827,25 +834,45 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
     }
     let require_https = b.settings.vault_require_https;
     let keeper = keeper(&b.settings);
+    let mode = if get("mode") == "totp" { "totp".to_string() } else { "pass".to_string() };
+    let auto = m.get("auto").and_then(|v| v.as_bool()).unwrap_or(false);
+    let prefer = b
+        .vault_last_user
+        .get(&id)
+        .filter(|(h, _)| same_site(&host, &format!("https://{h}/")))
+        .map(|(_, u)| u.clone())
+        .unwrap_or_default();
     match (get("kind").as_str(), keeper) {
         (_, Keeper::Extension) => {}
-        ("sent", _) if !private => b.vault_pending = Some((id, host, get("user"), get("pass"))),
+        ("sent", _) if !private => {
+            let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
+            b.vault_pending = Some((id, host, user, get("pass")));
+        }
         ("focus", Keeper::Browser) => {
             // Asked again once the keyring has answered, if it is only waiting for that.
             let again = text.to_string();
             if !open_now(cx, move |b, cx| if core_vault::is_unlocked() { message(b, id, &again, cx) }) {
-                show_accounts(b, id, &url, &[], Some("Vault"));
+                if mode != "totp" || !auto || !prefer.is_empty() {
+                    show_accounts(b, id, &url, &[], Some("Vault"), &mode, &prefer);
+                }
                 return;
             }
             let users: Vec<String> = core_vault::list_for_url(&url, require_https)
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|i| mode != "totp" || i.has_totp)
                 .map(|i| i.user)
                 .collect();
-            show_accounts(b, id, &url, &users, None);
+            show_accounts(b, id, &url, &users, None, &mode, &prefer);
         }
         ("fill", Keeper::Browser) => {
             let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
             if ensure_self_vault_open() {
                 if let Ok(items) = core_vault::list_for_url(&url, require_https) {
                     if let Some(hit) = items.into_iter().find(|i| i.user == user) {
@@ -862,15 +889,42 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 }
             }
         }
+        ("fill_totp", Keeper::Browser) => {
+            let user = get("user");
+            if ensure_self_vault_open() {
+                if let Ok(items) = core_vault::list_for_url(&url, require_https) {
+                    if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                        if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
+                            if let Some(code) = sec.totp_code {
+                                if on_page(b, id, &url) {
+                                    type_totp(b, id, &url, &code);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         ("focus", Keeper::Bitwarden) => match bitwarden::list_for_url(&url, require_https) {
             Ok(items) => {
-                let users: Vec<String> = items.iter().map(|i| i.user.clone()).collect();
-                show_accounts(b, id, &url, &users, None);
+                let users: Vec<String> = items
+                    .iter()
+                    .filter(|i| mode != "totp" || i.has_totp)
+                    .map(|i| i.user.clone())
+                    .collect();
+                show_accounts(b, id, &url, &users, None, &mode, &prefer);
             }
-            Err(_) => show_accounts(b, id, &url, &[], Some("Bitwarden")),
+            Err(_) => {
+                if mode != "totp" || !auto || !prefer.is_empty() {
+                    show_accounts(b, id, &url, &[], Some("Bitwarden"), &mode, &prefer);
+                }
+            }
         },
         ("fill", Keeper::Bitwarden) => {
             let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
             if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
                 if let Some(hit) = items.into_iter().find(|i| i.user == user) {
                     if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
@@ -881,25 +935,47 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 }
             }
         }
+        ("fill_totp", Keeper::Bitwarden) => {
+            let user = get("user");
+            if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
+                if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                    if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
+                        if let Some(code) = sec.totp_code {
+                            if on_page(b, id, &url) {
+                                type_totp(b, id, &url, &code);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         ("unlock", Keeper::Bitwarden) | ("unlock", Keeper::Browser) => {
             b.settings_section = "passwords".into();
             b.note("Open Settings › Passwords to unlock your vault", cx);
             cx.notify();
         }
-        ("focus", Keeper::App) => app_list(b, &url.clone(), cx, move |b, r, cx| match r {
-            Ok(items) => {
-                let users: Vec<String> = items.iter().map(|i| i.user.clone().unwrap_or_default()).collect();
-                b.vault_items.insert(id, items);
-                show_accounts(b, id, &url, &users, None);
+        ("focus", Keeper::App) => {
+            if mode == "totp" && auto && prefer.is_empty() {
+                return;
             }
-            Err(Fail::Locked) => {
-                let name = app_name(&b.settings);
-                show_accounts(b, id, &url, &[], Some(&name));
-            }
-            Err(f) => say_fail(b, f, cx),
-        }),
+            app_list(b, &url.clone(), cx, move |b, r, cx| match r {
+                Ok(items) => {
+                    let users: Vec<String> = items.iter().map(|i| i.user.clone().unwrap_or_default()).collect();
+                    b.vault_items.insert(id, items);
+                    show_accounts(b, id, &url, &users, None, &mode, &prefer);
+                }
+                Err(Fail::Locked) => {
+                    let name = app_name(&b.settings);
+                    show_accounts(b, id, &url, &[], Some(&name), &mode, &prefer);
+                }
+                Err(f) => say_fail(b, f, cx),
+            });
+        }
         ("fill", Keeper::App) => {
             let user = get("user");
+            if !user.is_empty() {
+                b.vault_last_user.insert(id, (host.clone(), user.clone()));
+            }
             let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
             if !item.uris.iter().any(|u| same_site(&host, u)) {
                 return;
@@ -913,8 +989,26 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 Err(f) => say_fail(b, f, cx),
             });
         }
+        ("fill_totp", Keeper::App) => {
+            let user = get("user");
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            if !item.uris.iter().any(|u| same_site(&host, u)) {
+                return;
+            }
+            app_do(b, vec!["code".into(), item.id], None, 20, cx, move |b, r, cx| match r {
+                Ok(code) => {
+                    if on_page(b, id, &url) {
+                        let clean = code.lines().next().unwrap_or("").trim();
+                        if !clean.is_empty() {
+                            type_totp(b, id, &url, clean);
+                        }
+                    }
+                }
+                Err(f) => say_fail(b, f, cx),
+            });
+        }
         ("unlock", Keeper::App) => app_do(b, vec!["unlock".into()], None, 300, cx, move |b, r, cx| match r {
-            Ok(_) => message(b, id, r#"{"kind":"focus"}"#, cx),
+            Ok(_) => message(b, id, &serde_json::json!({ "kind": "focus", "mode": mode }).to_string(), cx),
             Err(f) => say_fail(b, f, cx),
         }),
         _ => {}

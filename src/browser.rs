@@ -382,6 +382,8 @@ pub struct Browser {
     pub vault_pending: Option<(u64, String, String, String)>,
     /// What a password manager's app listed for each tab's site, so a pick fills by its id.
     pub vault_items: std::collections::HashMap<u64, Vec<crate::vault::Item>>,
+    /// Last (host, user) sent or filled in each tab, so a second-screen TOTP step prioritizes it.
+    pub vault_last_user: std::collections::HashMap<u64, (String, String)>,
     /// Bitwarden 2FA providers requested during direct sign-in.
     pub bw_two_factor: Vec<antarjala_core::bitwarden::TwoFactorProvider>,
     /// The master password while the server waits for a two-factor code; forgotten once signed in or refused.
@@ -591,6 +593,7 @@ impl Browser {
             floating: None,
             vault_pending: None,
             vault_items: Default::default(),
+            vault_last_user: Default::default(),
             bw_two_factor: vec![],
             bw_held: String::new(),
             bw_busy: false,
