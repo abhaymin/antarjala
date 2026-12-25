@@ -227,8 +227,10 @@
     var top = r.top + (r.height - 22) / 2;
     vkHost.style.cssText = 'left:' + Math.round(left) + 'px;top:' + Math.round(top) + 'px';
   }
+  // A phone has its own keyboard on screen, and its app has no other to open.
+  var PHONE = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (window.matchMedia && matchMedia('(pointer: coarse)').matches);
   function showVkIcon(el) {
-    if (!(el instanceof HTMLInputElement) || el.type !== 'password' || el.disabled || el.readOnly || !isVisible(el)) {
+    if (PHONE || !(el instanceof HTMLInputElement) || el.type !== 'password' || el.disabled || el.readOnly || !isVisible(el)) {
       hideVkIcon();
       return;
     }

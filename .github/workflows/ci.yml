@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   linux-core-and-app:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # as release.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install system dependencies
