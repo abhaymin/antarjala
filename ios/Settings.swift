@@ -68,12 +68,13 @@ final class Sheet: Page {
         all.spacing = 24
         room.keyboardDismissMode = .onDrag
         for (part, home) in [(room, view!), (all, room)] as [(UIView, UIView)] { part.translatesAutoresizingMaskIntoConstraints = false; home.addSubview(part) }
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             room.topAnchor.constraint(equalTo: back.bottomAnchor),
             room.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             room.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            room.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            room.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),   // what is written stays above the keys
             all.topAnchor.constraint(equalTo: room.contentLayoutGuide.topAnchor, constant: 8),
             all.bottomAnchor.constraint(equalTo: room.contentLayoutGuide.bottomAnchor, constant: -24),
             all.leadingAnchor.constraint(equalTo: room.frameLayoutGuide.leadingAnchor, constant: 16),
@@ -534,8 +535,12 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
         }
     }
 
-    private static func plain(_ hint: String, _ text: String) -> (UITextField) -> Void {
-        { $0.placeholder = hint; $0.text = text; $0.autocapitalizationType = .none; $0.autocorrectionType = .no; $0.keyboardType = .URL }
+    /// As typed: no capitals, corrections or curled quotes. The keys for addresses have no space.
+    private static func plain(_ hint: String, _ text: String, _ keys: UIKeyboardType = .URL) -> (UITextField) -> Void {
+        {
+            $0.placeholder = hint; $0.accessibilityLabel = hint; $0.text = text; $0.keyboardType = keys
+            $0.autocapitalizationType = .none; $0.autocorrectionType = .no; $0.smartQuotesType = .no; $0.smartDashesType = .no
+        }
     }
 
     private func ownEngine(_ now: String, _ sheet: Sheet?, _ why: String? = nil) {
@@ -763,14 +768,13 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                 topRows.append(Sheet.block(Core.word("Passwords"), healthParts.joined(separator: " · ")))
                 topRows.append(Row(Look.plus, Core.word("Add login")) { [weak sheet] in
                     let gen = Core.ask("vault_generate", ["length": 20])["password"] as? String ?? ""
-                    let passField: (UITextField) -> Void = { $0.placeholder = Core.word("Password"); $0.text = gen; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
                     sheet?.ask(Core.word("Add login"), nil, fields: [
                         Self.plain("Site URL (https://...)", ""),
-                        Self.plain("Name", ""),
-                        Self.plain("Username", ""),
-                        passField,
-                        Self.plain("TOTP secret (optional)", ""),
-                        Self.plain("Notes", ""),
+                        Self.plain("Name", "", .default),
+                        Self.plain("Username", "", .emailAddress),
+                        Self.plain(Core.word("Password"), gen, .default),
+                        Self.plain("TOTP secret (optional)", "", .default),
+                        Self.plain("Notes", "", .default),
                     ], yes: Core.word("Save")) { said in
                         let url = said[0]
                         let host = Core.ask("host", ["url": url])["text"] as? String ?? ""
@@ -849,6 +853,7 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                     ("weak", Core.word("Weak")),
                     ("reused", Core.word("Reused")),
                     ("totp", "2FA"),
+                    ("passkey", Core.word("Passkey")),
                     ("breached", Core.word("Breached")),
                 ], filter) { [weak sheet] v in
                     filter = v
@@ -863,6 +868,7 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                 let title = host.isEmpty ? (one["name"] as? String ?? "") : host
                 let user = one["user"] as? String ?? ""
                 let hasTotp = one["has_totp"] as? Bool ?? false
+                let hasPasskey = one["has_passkey"] as? Bool ?? false
                 let isWeak = one["is_weak"] as? Bool ?? false
                 let isReused = one["is_reused"] as? Bool ?? false
                 let breachCount = app.vault.breaches[id] ?? 0
@@ -870,18 +876,20 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
                 case "weak": if !isWeak { return nil }
                 case "reused": if !isReused { return nil }
                 case "totp": if !hasTotp { return nil }
+                case "passkey": if !hasPasskey { return nil }
                 case "breached": if breachCount == 0 { return nil }
                 default: break
                 }
                 var badges: [String] = []
                 if !user.isEmpty { badges.append(user) }
                 if hasTotp { badges.append("2FA") }
+                if hasPasskey { badges.append(Core.word("Passkey")) }
                 if isWeak { badges.append(Core.word("Weak")) }
                 if isReused { badges.append(Core.word("Reused")) }
                 if breachCount > 0 { badges.append("Breached (\(breachCount))") }
-                let icon = breachCount > 0 ? Look.shield : Look.lock
+                let icon = breachCount > 0 ? Look.shield : hasPasskey ? Look.key : Look.lock
                 return Row(icon, title, note: badges.isEmpty ? nil : badges.joined(separator: " · "), .chevron) { [weak sheet] in
-                    self.go(self.vaultDetail(id: id, title: title, initialUrl: url, initialUser: user, hasTotp: hasTotp, parent: sheet))()
+                    self.go(self.vaultDetail(id: id, title: title, initialUrl: url, initialUser: user, parent: sheet))()
                 }
             }
             if rows.isEmpty {
@@ -891,7 +899,7 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
         }
     }
 
-    private func vaultDetail(id: String, title: String, initialUrl: String, initialUser: String, hasTotp: Bool, parent: Sheet?) -> Sheet {
+    private func vaultDetail(id: String, title: String, initialUrl: String, initialUser: String, parent: Sheet?) -> Sheet {
         var revealed = false
         return Sheet({ title }, behind: { Core.word("Passwords") }) { [self] detail in
             let sec = Core.ask("vault_entry", ["id": id])
@@ -903,10 +911,23 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
             let notes = (sec["notes"] as? String) ?? ""
             let shownPass = revealed ? pass : String(repeating: "•", count: max(8, min(16, pass.count)))
 
+            /// What was changed, told on the page it was changed on where it can't be kept.
+            @MainActor func save(_ new: [String: String], _ on: Sheet?, then: @escaping () -> Void = {}) {
+                guard !new.isEmpty else { return then() }
+                Core.later("vault_save", ["id": id, "edit": true].merging(new) { $1 }, { $0 }) { [weak detail] r in
+                    guard r["ok"] as? Bool == true else { return self.say((r["error"] as? String) ?? "Could not save", on) }
+                    then()
+                    self.say(Core.word("Saved to your vault"), detail)
+                    detail?.refresh()
+                    parent?.refresh()
+                }
+            }
+
             var info: [UIView] = []
             if !url.isEmpty { info.append(Sheet.block(Core.word("Site"), url)) }
             if !user.isEmpty { info.append(Sheet.block(Core.word("Username"), user)) }
             info.append(Sheet.block(Core.word("Password"), shownPass))
+            if !totp.isEmpty { info.append(Sheet.block("2FA", nil, CodeLeft(id))) }
             if let bc = app.vault.breaches[id] {
                 info.append(Sheet.block("HIBP", bc > 0 ? "Breached (\(bc))" : "Not found in known breaches"))
             }
@@ -927,33 +948,51 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
             actions.append(Row(Look.key, Core.word("Copy Password")) {
                 if !pass.isEmpty { self.app.vault.copySecret(pass) }
             })
-            if hasTotp {
+            if !totp.isEmpty {
                 actions.append(Row(Look.shield, Core.word("Copy TOTP")) {
                     let live = Core.ask("vault_get", ["id": id])
-                    if let code = live["totp"] as? String, !code.isEmpty { self.app.vault.copySecret(code) }
+                    if let code = live["totp"] as? String, !code.isEmpty {
+                        self.app.vault.copySecret(code, saying: Core.fill("Copied. This code works for {n} more seconds.", ["n": "\(live["totp_ttl"] as? Int ?? 0)"]))
+                    }
                 })
             }
             actions.append(Row(Look.brush, Core.word("Edit login")) { [weak detail] in
+                let was = [("url", url), ("name", name), ("user", user), ("pass", pass), ("totp", totp)]
                 detail?.ask(Core.word("Edit login"), nil, fields: [
                     Self.plain("Site URL", url),
-                    Self.plain("Name", name),
-                    Self.plain("Username", user),
-                    Self.plain("Password", pass),
-                    Self.plain("TOTP secret (optional)", totp),
-                    Self.plain("Notes", notes),
+                    Self.plain("Name", name, .default),
+                    Self.plain("Username", user, .emailAddress),
+                    Self.plain("Password", pass, .default),
+                    Self.plain("TOTP secret (optional)", totp, .default),
                 ], yes: Core.word("Save")) { said in
-                    Core.later("vault_save", [
-                        "id": id, "url": said[0], "name": said[1], "user": said[2], "pass": said[3], "totp": said[4], "notes": said[5],
-                    ], { $0 }) { r in
-                        if r["ok"] as? Bool == true {
-                            self.say(Core.word("Saved to your vault"), detail)
-                            detail?.refresh()
-                            parent?.refresh()
-                        } else {
-                            self.say((r["error"] as? String) ?? "Could not save", detail)
-                        }
-                    }
+                    // Only what was changed is said: the rest stays as it is kept, whatever has happened to it since.
+                    // A field of one line shows what it is given without its lines, which is no change.
+                    let shown = UITextField()
+                    save(Dictionary(uniqueKeysWithValues: zip(was, said).compactMap { one, new in
+                        shown.text = one.1
+                        return new == shown.text ?? "" ? nil : (one.0, new)
+                    }), detail)
                 }
+            })
+            // Notes have lines, so they are written on a page of their own.
+            actions.append(Row(Look.reader, Core.word("Notes"), .chevron) { [weak detail] in
+                let text = UITextView()
+                text.text = notes
+                text.font = Look.font(.body)
+                text.adjustsFontForContentSizeCategory = true
+                text.textColor = Look.ink
+                text.backgroundColor = .clear
+                text.isScrollEnabled = false
+                text.textContainerInset = .zero
+                text.textContainer.lineFragmentPadding = 0
+                text.accessibilityLabel = Core.word("Notes")
+                text.heightAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+                self.go(Sheet({ Core.word("Notes") }, behind: { title }) { page in
+                    [Sheet.card([Sheet.block(title, nil, text), Row(Look.check, Core.word("Save")) { [weak page] in
+                        page?.view.endEditing(true)
+                        save(text.text == notes ? [:] : ["notes": text.text ?? ""], page) { self.book?.popViewController(animated: true) }
+                    }])]
+                })()
             })
             actions.append(Row(Look.shield, Core.word("Check breaches (HIBP)")) { [weak detail] in
                 guard !pass.isEmpty else { return }
@@ -1486,5 +1525,54 @@ final class AiChat: Page, UITextFieldDelegate {
             self.app.aiTurns.append(.init(role: "assistant", content: msg, site: site))
             self.setBusy(false); self.renderThread()
         }
+    }
+}
+
+/// The two-factor code and the time it has left. Asking for it keeps the vault from locking itself, so it stops after two minutes.
+final class CodeLeft: UILabel {
+    static var stays: TimeInterval = 120
+    private let id: String
+    private var tick: Timer?, until = Date.distantPast
+    private(set) var late = false
+
+    init(_ id: String) {
+        self.id = id
+        super.init(frame: .zero)
+        adjustsFontForContentSizeCategory = true
+        numberOfLines = 0
+        textColor = Look.ink
+        accessibilityTraits.insert(.updatesFrequently)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        tick?.invalidate()
+        guard window != nil else { return }
+        until = .now.addingTimeInterval(Self.stays)
+        let each = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.show() } }
+        RunLoop.main.add(each, forMode: .common)   // also while the page is scrolled
+        tick = each
+        show()
+    }
+
+    private func show() {
+        let live = Date.now < until ? Core.ask("vault_get", ["id": id]) : [:]
+        // The numbers keep their places from one second to the next.
+        let size = UIFontMetrics(forTextStyle: .title3).scaledFont(for: .monospacedDigitSystemFont(ofSize: 20, weight: .regular), compatibleWith: Look.sized)
+        guard let code = live["totp"] as? String, !code.isEmpty else {
+            tick?.invalidate()
+            late = false
+            attributedText = NSAttributedString(string: "•••••• ", attributes: [.font: size])
+            accessibilityLabel = "2FA"
+            return
+        }
+        let left = live["totp_ttl"] as? Int ?? 0, time = Core.fill("{n} s", ["n": "\(left)"]), half = code.count / 2
+        late = left <= 5
+        // Held left to right: in a language read from the right, the two halves would change places.
+        let all = NSMutableAttributedString(string: "\u{2066}\(code.prefix(half)) \(code.dropFirst(half))\u{2069}   ", attributes: [.font: size, .foregroundColor: Look.ink])
+        all.append(NSAttributedString(string: time, attributes: [.font: size, .foregroundColor: late ? Look.alarm : Look.quiet]))
+        attributedText = all
+        accessibilityLabel = code.map(String.init).joined(separator: " ") + ", " + time
     }
 }

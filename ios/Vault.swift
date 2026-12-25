@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// Unified Self Password Manager & Direct Zero-Plugin Bitwarden/Vaultwarden controller for iOS.
@@ -12,7 +13,6 @@ final class Vault {
     private let keychainAccount = "antarjala_vault_device_key", bitwardenAccount = "antarjala_bitwarden_key"
     private let keychainService = "antarjala.vault"
     private var pending: (tab: Tab, url: String, user: String, pass: String)?
-    private var clearWork: DispatchWorkItem?
     var breaches: [String: Int] = [:]
     static let world = WKContentWorld.world(name: "searchForms")
 
@@ -234,15 +234,11 @@ final class Vault {
         }
     }
 
-    func copySecret(_ secret: String) {
-        UIPasteboard.general.string = secret
+    /// Kept off the person's other devices, and forgotten by iOS itself: also where the app is put away by then.
+    func copySecret(_ secret: String, saying: String? = nil) {
         let secs = max(15, min(60, app.prefs["vault_clipboard_seconds"] as? Int ?? 30))
-        app.note(Core.fill("Copied. The clipboard forgets it in {n} seconds.", ["n": "\(secs)"]))
-        clearWork?.cancel()
-        let work = DispatchWorkItem {
-            if UIPasteboard.general.string == secret { UIPasteboard.general.string = "" }
-        }
-        clearWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(secs), execute: work)
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: secret]],
+                                      options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(TimeInterval(secs))])
+        app.note(saying ?? Core.fill("Copied. The clipboard forgets it in {n} seconds.", ["n": "\(secs)"]))
     }
 }

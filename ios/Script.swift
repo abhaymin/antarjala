@@ -95,6 +95,15 @@ final class Script {
                 let w = what.split(separator: " ").map(String.init)
                 _ = app.vault.ensureSelfOpen()
                 if Core.ask("vault_save", ["url": w[0], "name": "", "user": w[1], "pass": w[2]])["ok"] as? Bool != true { failed += 1; say("FAIL \(step)") }
+            // `login {…}`: one put in the store with all it has. `code-stays 3`: how long a two-factor code is shown.
+            case "login":
+                let one = (try? JSONSerialization.jsonObject(with: Data(what.utf8))) as? [String: Any] ?? [:]
+                _ = app.vault.ensureSelfOpen()
+                if Core.ask("vault_save", one)["ok"] as? Bool != true { failed += 1; say("FAIL \(step)") }
+            case "write":   // over what is in the notes in front, \n for a new line
+                func first(_ v: UIView) -> UITextView? { v as? UITextView ?? v.subviews.lazy.compactMap(first).first }
+                if let text = first(front.view) { text.text = what.replacingOccurrences(of: "\\n", with: "\n") } else { failed += 1; say("FAIL \(step)") }
+            case "code-stays": CodeLeft.stays = TimeInterval(what) ?? 120
             // The Keychain refusing, or without the vault's key, and as it was again.
             case "keys":
                 switch what {
@@ -191,6 +200,8 @@ final class Script {
         return under(front.view)
     }
 
+    private func labels(_ view: UIView) -> [UILabel] { view.subviews.flatMap { one in one.isHidden ? [] : ((one as? UILabel).map { [$0] } ?? []) + labels(one) } }
+
     private func choose(_ name: String) -> Bool {
         let word = Core.word(name)
         if let box = front as? UIAlertController, let action = box.actions.first(where: { $0.title == word }) {
@@ -229,6 +240,24 @@ final class Script {
             let host = want.split(separator: " ").first.map(String.init) ?? ""
             let items = Core.ask("vault_list", ["url": "http://\(host):8765/"])["items"] as? [[String: Any]] ?? []
             return host + " " + items.compactMap { $0["user"] as? String }.sorted().joined(separator: ",")
+        // `expect login ann notes …`: what is kept for the login of that user name.
+        case "login":
+            let w = want.split(separator: " ", maxSplits: 2).map(String.init)
+            let all = Core.ask("vault_search", ["text": ""])["items"] as? [[String: Any]] ?? []
+            guard w.count > 1, let id = all.first(where: { $0["user"] as? String == w[0] })?["id"] as? String else { return "no such login" }
+            return "\(w[0]) \(w[1]) \((Core.ask("vault_entry", ["id": id])[w[1]] as? String ?? "").replacingOccurrences(of: "\n", with: "\\n"))".trimmingCharacters(in: .whitespaces)
+        // Words on the screen in front, in a label of their own.
+        case "shows": return labels(front.view).contains { $0.text == want } ? want : labels(front.view).compactMap(\.text).joined(separator: " | ")
+        case "shows-not": return state("shows", want) == want ? "there" : want
+        case "clipboard": return UIPasteboard.general.string ?? ""
+        case "clipboard-code": return UIPasteboard.general.string?.range(of: "^[0-9]{6}$", options: .regularExpression) != nil ? "yes" : "no"
+        // The two-factor code shown: as the store has it, in its last seconds, or no longer.
+        case "code":
+            guard let label = labels(front.view).compactMap({ $0 as? CodeLeft }).first else { return "none" }
+            let said = label.text ?? ""
+            if said.hasPrefix("•") { return "hidden" }
+            guard said.range(of: "^\u{2066}[0-9]{3} [0-9]{3}\u{2069}   [0-9]+ s$", options: .regularExpression) != nil else { return said }
+            return want == "late" ? (label.late ? "late" : "live") : "live"
         case "saved": return (Core.ask("tabs")["tabs"] as? [[String: Any]] ?? []).compactMap { ($0["url"] as? String).flatMap(URL.init)?.fragment ?? "-" }.joined(separator: ",")
         case "screen": return (front as? Page)?.heading.text ?? (front is Menu ? "menu" : front === app ? "page" : "\(type(of: front))")
         case "entries": return (front as? Shelf)?.names.joined(separator: ",") ?? "no list"
