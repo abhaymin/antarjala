@@ -291,7 +291,7 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
 name = "antarjala"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "antarjala-core",
  "async-channel",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "antarjala-core"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "aes 0.8.4",
  "argon2",

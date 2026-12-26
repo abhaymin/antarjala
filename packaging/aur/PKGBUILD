@@ -1,6 +1,6 @@
 # Maintainer: Abhay Menon <3757227+abhaymin@users.noreply.github.com>
 pkgname=antarjala-bin
-pkgver=0.4.3
+pkgver=0.4.4
 pkgrel=1
 pkgdesc="Web browser with side tabs, split view and its own password vault"
 arch=(x86_64)
