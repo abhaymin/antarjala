@@ -17,6 +17,8 @@ frames = [  # what the page says, what reading mode should show (None: the frame
     ("data-src=\"data:text/html,<script>parent.ran=1</script>youtube\"", None),
     ('data-src="http://[bad/youtube"', None),
     ('data-src="https://ads.example/"', None),
+    ('data-src="  "', None),  # on a page whose own address names a player
+    ('data-src="https://vimeo.com/it\'s?a=%20b"', "https://vimeo.com/it%27s?a=%20b"),
     ("", None),
 ]
 page = "<h1>Title</h1><article>" + text + "".join("<iframe %s></iframe>" % f for f, _ in frames) + "</article>"
@@ -29,11 +31,12 @@ def answer(v, r):
 def look():
     view.evaluate_javascript(ask, -1, None, None, None, answer)
 def loaded(v, e):
-    if e == WebKit2.LoadEvent.COMMITTED: GLib.timeout_add(500, lambda: v.evaluate_javascript(js, -1, None, None, None, None))
-    if e == WebKit2.LoadEvent.COMMITTED: GLib.timeout_add(1500, look)
+    if e != WebKit2.LoadEvent.COMMITTED: return
+    GLib.timeout_add(500, lambda: v.evaluate_javascript(js, -1, None, None, None, None))
+    GLib.timeout_add(1500, look)
 view.connect("load-changed", loaded)
 win = Gtk.OffscreenWindow(); win.set_default_size(900, 700); win.add(view); win.show_all()
-view.load_html(page, "http://127.0.0.1:9/")  # nothing answers there: no address is really fetched from it
+view.load_html(page, "http://127.0.0.1:9/youtube")  # nothing answers there: no address is really fetched from it
 GLib.timeout_add_seconds(20, Gtk.main_quit); Gtk.main()
 ok = result == [[True, False, want]]
 print("ok" if ok else "FAIL", result, "" if ok else "want %s" % [True, False, want]); sys.exit(not ok)

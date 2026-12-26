@@ -271,11 +271,12 @@ function present(wrap, title, from, sheet) {
   var players = /youtube|youtu\.be|vimeo|dailymotion|loom\.com|streamable|wistia|ted\.com/i;
   var charts = /flourish|flo\.uri\.sh|datawrapper|dwcdn\.net|infogram|tableau|ig\.ft\.com|google\.com\/maps/i;
   // Only ever a web address: a javascript: one naming YouTube would run in
-  // the page. Built again from its parts, so nothing else gets through.
+  // the page. Quotes and angle brackets are escaped, as an address may.
   function address(said) {
-    try { var u = new URL(said || '', document.baseURI); } catch (_) { return ''; }
+    said = (said || '').trim();
+    try { var u = new URL(said, document.baseURI); } catch (_) { return ''; }
     if (!said || !/^https?:$/.test(u.protocol)) return '';
-    return (u.protocol === 'http:' ? 'http://' : 'https://') + u.host + u.pathname + u.search + u.hash;
+    return u.href.replace(/[<>"']/g, function (c) { return '%' + c.charCodeAt(0).toString(16); });
   }
   var frames = wrap.querySelectorAll('iframe');
   for (var f = 0; f < frames.length; f++) {
