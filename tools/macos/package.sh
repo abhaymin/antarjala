@@ -1,16 +1,18 @@
 #!/bin/bash
-# tools/macos/package.sh <repo> <out-dir> [ID=<bundle id>]: wraps target/release/antarjala in Antarjala.app and signs it
-# ad hoc in the App Sandbox (no Apple account), to try the app as the Mac App Store would run it. Not a store build.
+# tools/macos/package.sh <repo> <out-dir> [ID=<bundle id>] [BUILD=<build number>]: wraps target/release/antarjala in Antarjala.app and signs it
+# ad hoc in the App Sandbox (no Apple account), to try the app as the Mac App Store would run it. The store's own: store.sh
 set -eu
 R=$1; O=$2; H=$(cd "$(dirname "$0")" && pwd); A="$O/Antarjala.app"
 V=$(sed -n 's/^MARKETING_VERSION = //p' "$R/os/app.properties"); : "${V:?no MARKETING_VERSION in os/app.properties}"
 rm -rf "$A"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
-cp "$R/target/release/antarjala" "$A/Contents/MacOS/antarjala"
+cp "${CARGO_TARGET_DIR:-$R/target}/release/antarjala" "$A/Contents/MacOS/antarjala"
 I=$(mktemp -d)/a.iconset; mkdir -p "$I"
 for s in 16 32 128 256 512; do cp "$R/icons/antarjala-$s.png" "$I/icon_${s}x${s}.png"; done
 cp "$R/icons/antarjala-32.png" "$I/icon_16x16@2x.png"; cp "$R/icons/antarjala-64.png" "$I/icon_32x32@2x.png"
 cp "$R/icons/antarjala-256.png" "$I/icon_128x128@2x.png"; cp "$R/icons/antarjala-512.png" "$I/icon_256x256@2x.png"
-iconutil -c icns "$I" -o "$A/Contents/Resources/Antarjala.icns" || true
+# The store wants the largest one too, 1024 across.
+sips -s format png -z 1024 1024 "$R/icons/antarjala-full.svg" --out "$I/icon_512x512@2x.png" > /dev/null
+iconutil -c icns "$I" -o "$A/Contents/Resources/Antarjala.icns"
 cat > "$A/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -22,10 +24,12 @@ cat > "$A/Contents/Info.plist" <<PL
 <key>CFBundleIconFile</key><string>Antarjala</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$V</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>${BUILD:-1}</string>
+<key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
 </dict></plist>
 PL
 codesign --force --sign - --entitlements "$H/entitlements.plist" --options runtime "$A"
