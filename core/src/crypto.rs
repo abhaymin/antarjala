@@ -594,6 +594,10 @@ mod tests {
         assert!(!same_site("https://www.com/", "https://com/", 0, true));
         assert!(same_site("https://example.com/", "https://www.example.com/login", 0, true));
         assert!(!same_site("https://a.github.io/", "https://b.github.io/", 0, true));
+        for mode in [0, 1] {
+            assert!(!same_site("https://[2001:db8::1]/", "https://[2001:db8::2]/", mode, true));
+            assert!(same_site("https://[2001:db8::1]/a", "https://[2001:db8::1]:443/", mode, true));
+        }
         assert!(same_site("https://a.github.io/sub", "https://a.github.io/", 0, true));
         assert!(!same_site("https://evil.co.uk/", "https://bank.co.uk/", 0, true));
         assert!(!same_site("https://example.com.evil.net/", "https://example.com/", 0, true));

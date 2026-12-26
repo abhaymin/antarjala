@@ -242,7 +242,12 @@ pub fn host(url: &str) -> String {
     let end = s.find(['/', '?', '#']).unwrap_or(s.len());
     let h = &s[..end];
     let h = h.rsplit_once('@').map_or(h, |(_, h)| h);
-    h.split(':').next().unwrap_or("").to_lowercase()
+    // `[2001:db8::1]:443`: the port is after the bracket.
+    let h = match h.find(']') {
+        Some(i) if h.starts_with('[') => &h[..=i],
+        _ => h.split(':').next().unwrap_or(""),
+    };
+    h.to_lowercase()
 }
 
 /// Address.editable: what the field shows for a page, the scheme left off when typing it back gives the same page.
@@ -494,6 +499,9 @@ mod tests {
         assert_eq!(editable("http://localhost:3000/"), "localhost:3000");
         assert_eq!(bare("https://www.github.com/"), "github.com");
         assert_eq!(host("https://user@Docs.RS:443/x"), "docs.rs");
+        // An IPv6 address keeps its colons: cut at the first, different machines would be one site.
+        assert_eq!(host("http://[2001:DB8::1]:8080/x"), "[2001:db8::1]");
+        assert_eq!(host("https://user@[::1]/"), "[::1]");
         assert_eq!(letter("", "https://www.arena.na/x"), "A");
         assert_eq!(letter("hello", ""), "H");
     }
