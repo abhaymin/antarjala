@@ -270,9 +270,16 @@ function present(wrap, title, from, sheet) {
   // had. Any other frame is not: an advertisement, a widget.
   var players = /youtube|youtu\.be|vimeo|dailymotion|loom\.com|streamable|wistia|ted\.com/i;
   var charts = /flourish|flo\.uri\.sh|datawrapper|dwcdn\.net|infogram|tableau|ig\.ft\.com|google\.com\/maps/i;
+  // Only ever a web address: a javascript: one naming YouTube would run in
+  // the page. Built again from its parts, so nothing else gets through.
+  function address(said) {
+    try { var u = new URL(said || '', document.baseURI); } catch (_) { return ''; }
+    if (!said || !/^https?:$/.test(u.protocol)) return '';
+    return (u.protocol === 'http:' ? 'http://' : 'https://') + u.host + u.pathname + u.search + u.hash;
+  }
   var frames = wrap.querySelectorAll('iframe');
   for (var f = 0; f < frames.length; f++) {
-    var where = frames[f].getAttribute('src') || frames[f].getAttribute('data-src') || '';
+    var where = address(frames[f].getAttribute('src') || frames[f].getAttribute('data-src'));
     if (players.test(where)) {
       frames[f].setAttribute('src', where);
       frames[f].removeAttribute('height');
