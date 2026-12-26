@@ -1,6 +1,6 @@
 [package]
 name = "antarjala-core"
-version = "0.4.1"
+version = "0.4.3"
 edition = "2021"
 description = "What every Antarjāla shares, desktop and phone: addresses, languages, block rules, saved files"
 license = "MIT"

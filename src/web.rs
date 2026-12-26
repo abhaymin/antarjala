@@ -36,6 +36,15 @@ const SENT: &str = r#"(function () {
     } catch (e) {}
   }
   addEventListener('submit', function (e) { note(e.target, e.submitter); }, true);
+  // Whether something typed is still there, so the page isn't put to sleep under it.
+  var typed = false, boxes = new Set();
+  addEventListener('input', function (e) {
+    if (!e.isTrusted) return;
+    boxes.add(e.composedPath()[0] || e.target);
+    var now = false;
+    boxes.forEach(function (el) { if (!el.isConnected) boxes.delete(el); else if ((el.value || el.textContent || '').trim()) now = true; });
+    if (now !== typed && window.__searchPost) { typed = now; window.__searchPost('searchTyped', now ? '1' : ''); }
+  }, true);
   var send = HTMLFormElement.prototype.submit;
   HTMLFormElement.prototype.submit = function () { note(this); return send.apply(this, arguments); };
 })();"#;
@@ -331,6 +340,7 @@ fn loaded(b: &mut Browser, id: u64, ev: wry::PageLoadEvent, url: String, cx: &mu
         match ev {
             wry::PageLoadEvent::Started => {
                 t.read = 0.;
+                t.typed = 0;
                 t.loaded = url.clone();
             }
             wry::PageLoadEvent::Finished => t.loads += 1,
@@ -399,6 +409,12 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
         "searchForms" if !native::NATIVE_FORMS => crate::vault::message(b, id, &m, cx),
         "searchPasskey" if !native::NATIVE_PASSKEYS => crate::vault::passkey_message(b, id, &m, w, cx),
         "searchExt" => crate::ext::message(b, crate::ext::Ctx::Tab(id), &m, w, cx),
+        "searchTyped" => {
+            if let Some(t) = b.tab_mut(id) {
+                // Each frame says it once when it has something, and once when it has nothing left.
+                t.typed = if m == "1" { t.typed.saturating_add(1) } else { t.typed.saturating_sub(1) };
+            }
+        }
         "searchDown" => {
             b.stop_editing(cx);
             // A press in another page of the split puts the keyboard there.

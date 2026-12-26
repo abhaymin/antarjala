@@ -41,6 +41,9 @@
 //   expect storebar on|off     the store bar shows for the page in front
 //   expect glass whole|inset   what is blurred behind the window: all of it, or all but its shadow
 //   js <expression> => <text>  the page's answer to <expression> contains <text>
+//   endpage                    the page's process ends, as when the system takes it (Linux)
+//   lowmemory                  as when memory runs low: the tab left longest ago sleeps
+//   expect awake <n>           n tabs have their page
 //   quit                       end (the report is written as steps run)
 
 use crate::browser::{Browser, Mode, SETTINGS_URL};
@@ -59,6 +62,14 @@ pub struct SelfTest {
     failed: usize,
     /// Half-seconds a "mark" has waited for its picture.
     held: u32,
+    /// Keys and mouse events still to be given to the window, in this order.
+    queue: std::collections::VecDeque<Given>,
+    giving: bool,
+}
+
+enum Given {
+    Event(PlatformInput),
+    Key(Keystroke),
 }
 
 /// Starts the script named by SEARCH_TEST, if any, once the window is up.
@@ -71,7 +82,7 @@ pub fn start(b: &mut Browser, cx: &mut Context<Browser>) {
     let steps = text.lines().map(|l| l.split('#').next().unwrap_or("").trim().to_string()).filter(|l| !l.is_empty()).collect();
     let report = crate::store::home().join("test-report.txt");
     let _ = std::fs::write(&report, format!("Antarjāla self-test on {} ({})\n", std::env::consts::OS, std::env::consts::ARCH));
-    b.selftest = Some(SelfTest { steps, next: 0, report, answer: None, passed: 0, failed: 0, held: 0 });
+    b.selftest = Some(SelfTest { steps, next: 0, report, answer: None, passed: 0, failed: 0, held: 0, queue: Default::default(), giving: false });
     b.link.later(Duration::from_millis(1500), |b, w, cx| step(b, w, cx));
     cx.notify();
 }
@@ -129,6 +140,10 @@ fn cmd(name: &str) -> Option<Cmd> {
 
 /// Runs the next step, then schedules the one after.
 fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
+    // Not before the last step's keys and clicks have all been given.
+    if b.selftest.as_ref().is_some_and(|t| t.giving) {
+        return b.link.later(Duration::from_millis(100), |b, w, cx| step(b, w, cx));
+    }
     let Some((line, i, total)) = b.selftest.as_ref().map(|t| (t.steps.get(t.next).cloned(), t.next, t.steps.len())) else { return };
     let Some(line) = line else { return finish(b, cx) };
     if let Some(t) = b.selftest.as_mut() {
@@ -282,15 +297,7 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             if let Some(k) = bad {
                 judge(b, &line, false, format!("can't read the key {k:?}"));
             } else {
-                // Each key in its own turn, so the field can update between them.
-                for (i, k) in strokes.into_iter().enumerate() {
-                    b.link.later(Duration::from_millis(30 * i as u64), move |_, w, cx| w.defer(cx, move |w, cx| {
-                        w.dispatch_keystroke(k.clone(), cx);
-                        // A button is worked as Enter or Space is let go.
-                        w.dispatch_event(PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke: k }), cx);
-                    }));
-                }
-                pause = 400 + 30 * keys.len() as u64;
+                give(b, strokes.into_iter().map(Given::Key));
                 // Return in the field opens a page: wait for it as `go` does.
                 settle = verb == "press" && rest == "enter";
             }
@@ -348,6 +355,11 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                 "storebar" => {
                     let shows = tab.map_or(false, |t| crate::ext::store_page(&t.url).is_some());
                     (shows == (want == "on"), if shows { "on" } else { "off" }.into())
+                }
+                // How many tabs have their page.
+                "awake" => {
+                    let n = b.tabs_all().filter(|t| t.view.is_some()).count();
+                    (n.to_string() == want, n.to_string())
                 }
                 "part" => (part(want).is_some(), String::new()),
                 "nopart" => (part(want).is_none(), String::new()),
@@ -451,6 +463,13 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             if verb == "dlpause" { crate::fetch::pause(b, &path, cx) } else { crate::fetch::resume(b, &path, cx) }
             pause = 800;
         }
+        // The page's process ended, as when the system takes it; and memory running low.
+        #[cfg(target_os = "linux")]
+        "endpage" => {
+            crate::native::end_page(b, id);
+            pause = 2500;
+        }
+        "lowmemory" => b.sleep_oldest(0, cx),
         "quit" => return finish(b, cx),
         _ => judge(b, &line, false, "unknown step".into()),
     }
@@ -476,15 +495,39 @@ fn mv(position: Point<Pixels>, pressed_button: Option<MouseButton>) -> PlatformI
     PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button, modifiers: Modifiers::default() })
 }
 
-/// Delivers mouse events to the window one per 40 ms, each outside the browser's own update,
-/// as the system would, so a frame is drawn between them (hover, drag-over) and handlers that
-/// update the browser can.
-fn send(b: &Browser, evs: Vec<PlatformInput>) {
-    for (i, ev) in evs.into_iter().enumerate() {
-        b.link.later(Duration::from_millis(40 * i as u64 + 20), move |_, w, cx| w.defer(cx, move |w, cx| {
-            w.dispatch_event(ev, cx);
-        }));
+/// Mouse events for the window (see `give`).
+fn send(b: &mut Browser, evs: Vec<PlatformInput>) {
+    give(b, evs.into_iter().map(Given::Event));
+}
+
+/// Gives the window its keys and mouse events one per 40 ms, each outside the browser's own update, as the
+/// system would, so a frame is drawn between them (hover, drag-over) and handlers that update the browser can.
+/// Each waits for the one before: a timer apiece came out of order on a busy machine, and typed letters swapped.
+fn give(b: &mut Browser, more: impl Iterator<Item = Given>) {
+    let Some(t) = b.selftest.as_mut() else { return };
+    t.queue.extend(more);
+    if !std::mem::replace(&mut t.giving, true) {
+        b.link.later(Duration::from_millis(20), |b, w, cx| give_next(b, w, cx));
     }
+}
+
+fn give_next(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
+    let Some(t) = b.selftest.as_mut() else { return };
+    let Some(next) = t.queue.pop_front() else {
+        t.giving = false;
+        return;
+    };
+    w.defer(cx, move |w, cx| match next {
+        Given::Event(ev) => {
+            w.dispatch_event(ev, cx);
+        }
+        Given::Key(k) => {
+            w.dispatch_keystroke(k.clone(), cx);
+            // A button is worked as Enter or Space is let go.
+            w.dispatch_event(PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke: k }), cx);
+        }
+    });
+    b.link.later(Duration::from_millis(40), |b, w, cx| give_next(b, w, cx));
 }
 
 /// Polls every 250 ms until `tab` has finished one more load than `before`, or `tries` run out.

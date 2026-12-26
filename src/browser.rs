@@ -42,6 +42,13 @@ pub struct Tab {
     pub agent_owned: bool,
     /// Set to true if the user selects an agent-owned tab directly.
     pub human_took_over: bool,
+    /// How many frames of its page still hold something typed: it isn't put to sleep under them.
+    pub typed: u32,
+    /// Its page's process went (the system took it, or it crashed); the page opens again when next shown.
+    pub died: bool,
+    /// Times in a row that has happened, and when it last did.
+    pub deaths: u32,
+    pub fell: u64,
 }
 
 impl Tab {
@@ -65,6 +72,10 @@ impl Tab {
             loads: 0,
             agent_owned: false,
             human_took_over: false,
+            typed: 0,
+            died: false,
+            deaths: 0,
+            fell: 0,
         }
     }
 
@@ -670,6 +681,14 @@ impl Browser {
             }
         })
         .detach();
+        // While memory runs low, one tab at a time gives its page back.
+        cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            if native::low_memory() && this.update(cx, |b, cx| b.sleep_oldest(0, cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
         // Tabs not looked at for a while give their page back; also auto-sync & clean idle agent tabs.
         cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(60)).await;
@@ -941,6 +960,12 @@ impl Browser {
         if self.floating.as_ref().map_or(false, |f| f.0 == id) {
             native::unfloat(self, cx);
         }
+        // A tab is last used when it is left, not when it was opened (a second less, so the one now in front is first).
+        if changed {
+            if let Some(t) = self.tab_mut(prev) {
+                t.used = t.used.max(store::now() - 1);
+            }
+        }
         self.space = space;
         let s = self.cur_mut();
         s.active = id;
@@ -1002,11 +1027,17 @@ impl Browser {
     /// The tab's page, made now if it has none (a restored or sleeping tab).
     pub fn ensure_view(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<WebView>> {
         if let Some(v) = self.view(id) {
+            if self.tab(id).is_some_and(|t| t.died) {
+                self.revive(id);
+            }
             return Some(v);
         }
         let (url, private) = self.tab(id).map(|t| (t.url.clone(), t.private))?;
         if own_page(&url) {
             return None;
+        }
+        if native::low_memory() {
+            self.sleep_oldest(id, cx);
         }
         let v = web::make(self, id, private, window, cx)?;
         let handle = v.read(cx).handle();
@@ -2834,37 +2865,95 @@ impl Browser {
 
     // ---- sleep ----
 
-    /// Tabs not looked at for a while give their page back, as Search's do;
-    /// a site kept awake, one playing sound, or the floating one never does.
+    /// Whether a tab may give its page back: not one in front in its space, playing sound, floating,
+    /// private, of a site kept awake, with something typed in it, or one an agent is working in.
+    fn can_sleep(&self, t: &Tab) -> bool {
+        t.view.is_some()
+            && !t.private
+            && t.typed == 0
+            && (!t.agent_owned || t.human_took_over)
+            && self.floating.as_ref().map(|f| f.0) != Some(t.id)
+            && !self.spaces.iter().any(|s| s.shown().contains(&t.id))
+            && !(self.settings.keep_awake && web::paused(&self.settings.awake_sites, &address::host(&t.url)))
+            && !t.handle.as_ref().map_or(false, native::playing)
+    }
+
+    fn put_to_sleep(&mut self, ids: &[u64], cx: &mut Context<Self>) {
+        for id in ids {
+            if let Some(t) = self.tab_mut(*id) {
+                t.view = None;
+                t.handle = None;
+            }
+        }
+        if !ids.is_empty() {
+            cx.notify();
+        }
+    }
+
+    /// Tabs not looked at for a while give their page back, as Search's do.
     pub fn sleep_idle(&mut self, cx: &mut Context<Self>) {
         let minutes = self.settings.sleep_minutes as u64;
         if minutes == 0 {
             return;
         }
         let now = store::now();
-        let live: Vec<u64> = self
+        let ids: Vec<u64> = self
             .spaces
             .iter()
-            .flat_map(|s| s.shown())
+            .flat_map(|s| s.tabs.iter())
+            .filter(|t| now.saturating_sub(t.used) > minutes * 60 && self.can_sleep(t))
+            .map(|t| t.id)
             .collect();
-        let floating = self.floating.as_ref().map(|f| f.0);
-        let keep = self.settings.keep_awake;
-        let awake = self.settings.awake_sites.clone();
-        let mut slept = false;
-        for t in self.spaces.iter_mut().flat_map(|s| s.tabs.iter_mut()) {
-            let idle = now.saturating_sub(t.used) > minutes * 60;
-            let kept = keep && web::paused(&awake, &address::host(&t.url));
-            if t.view.is_some() && idle && !kept && !live.contains(&t.id) && Some(t.id) != floating && !t.private {
-                let playing = t.handle.as_ref().map_or(false, native::playing);
-                if !playing {
-                    t.view = None;
-                    t.handle = None;
-                    slept = true;
-                }
-            }
+        self.put_to_sleep(&ids, cx);
+    }
+
+    /// Memory is low: the tab left longest ago gives its page back, before the system takes one. Never one
+    /// left in the last ten seconds, or `keep`; and none at all when tabs are set never to sleep.
+    pub fn sleep_oldest(&mut self, keep: u64, cx: &mut Context<Self>) {
+        if self.settings.sleep_minutes == 0 {
+            return;
         }
-        if slept {
-            cx.notify();
+        let now = store::now();
+        let oldest = self
+            .spaces
+            .iter()
+            .flat_map(|s| s.tabs.iter())
+            .filter(|t| t.id != keep && now.saturating_sub(t.used) >= 10 && self.can_sleep(t))
+            .min_by_key(|t| t.used)
+            .map(|t| t.id);
+        if let Some(id) = oldest {
+            self.put_to_sleep(&[id], cx);
+        }
+    }
+
+    // ---- a page whose process went ----
+
+    /// One on screen, or an agent's, is opened again at once, twice; the third time in a row it is said, as on
+    /// the phones. Any other opens again when it is next shown.
+    pub fn page_died(&mut self, id: u64, cx: &mut Context<Self>) {
+        let now = store::now();
+        let seen = self.shown().contains(&id) || self.peek.as_ref().is_some_and(|p| p.tab.id == id) || self.floating.as_ref().is_some_and(|f| f.0 == id);
+        let Some(t) = self.tab_mut(id) else { return };
+        t.deaths = if now.saturating_sub(t.fell) > 60 { 1 } else { t.deaths + 1 };
+        t.fell = now;
+        t.died = true;
+        let again = t.deaths < 3;
+        if again && (seen || t.agent_owned) {
+            self.revive(id);
+        } else if !again && seen {
+            let text = format!("{}. {}", tr("This page stopped"), tr("It stopped three times in a row, so it wasn't opened again. Your other tabs are fine."));
+            self.offer(&text, Some(("Reload", Rc::new(move |b: &mut Browser, _: &mut Window, _: &mut Context<Browser>| b.revive(id)))), cx);
+        }
+        cx.notify();
+    }
+
+    /// The page opened again in the web view it had, which keeps its way back.
+    pub fn revive(&mut self, id: u64) {
+        let Some(t) = self.tab_mut(id) else { return };
+        t.died = false;
+        let (url, handle) = (t.url.clone(), t.handle.clone());
+        if let Some(h) = handle {
+            web::open(self, &h, &url);
         }
     }
 
@@ -2953,7 +3042,9 @@ impl Browser {
             Passwords => self.open_panel("passwords", window, cx),
             Ai => self.open_panel("ai", window, cx),
             Reload => {
-                if let Some(p) = page {
+                if self.tab(id).is_some_and(|t| t.died) {
+                    self.revive(id);
+                } else if let Some(p) = page {
                     let _ = p.raw().reload();
                 }
             }

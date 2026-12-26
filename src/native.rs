@@ -358,6 +358,8 @@ mod imp {
         });
         let l = link.clone();
         p.connect_close(move |_| l.send(move |b, w, cx| b.close(id, w, cx)));
+        let l = link.clone();
+        p.connect_web_process_terminated(move |_, _| l.send(move |b, _, cx| b.page_died(id, cx)));
         p.connect_decide_policy(|_, d, kind| {
             if kind == PolicyDecisionType::Response {
                 if let Some(r) = d.downcast_ref::<ResponsePolicyDecision>() {
@@ -488,6 +490,66 @@ mod imp {
 
     pub fn playing(h: &gpui_webview::WebViewHandle) -> bool {
         h.raw().webview().is_playing_audio()
+    }
+
+    /// The self-test's: the page's process ended, as when the system takes it.
+    pub fn end_page(b: &Browser, id: u64) {
+        if let Some(p) = page(b, id) {
+            p.terminate_web_process();
+        }
+    }
+
+    /// Whether so little memory is left that a tab should give its page back.
+    pub fn low_memory() -> bool {
+        let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+        let (mut total, mut free) = {
+            let m = read("/proc/meminfo");
+            (field(&m, "MemTotal:") * 1024, field(&m, "MemAvailable:") * 1024)
+        };
+        // A limit set on this program (a container, a service) can be tighter than the machine's own.
+        let own = read("/proc/self/cgroup");
+        let mut dir = own.lines().find_map(|l| l.strip_prefix("0::")).unwrap_or("").to_string();
+        if dir == "/" {
+            dir.clear();
+        }
+        // Up to the top itself: inside a container that is where its limit is.
+        loop {
+            let at = format!("/sys/fs/cgroup{dir}");
+            if let Ok(max) = read(&format!("{at}/memory.max")).trim().parse::<u64>() {
+                let used: u64 = read(&format!("{at}/memory.current")).trim().parse().unwrap_or(0);
+                let stat = read(&format!("{at}/memory.stat"));
+                // Files kept in memory are given up when it is needed.
+                let files = field(&stat, "inactive_file") + field(&stat, "active_file");
+                total = total.min(max);
+                free = free.min(max.saturating_sub(used.saturating_sub(files)));
+            }
+            let Some(up) = dir.rfind('/') else { break };
+            dir.truncate(up);
+        }
+        too_little(total, free)
+    }
+
+    /// The number after `name` in the kernel's "name value" lines; 0 when it isn't there.
+    fn field(text: &str, name: &str) -> u64 {
+        text.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse().ok()).unwrap_or(0)
+    }
+
+    /// Under an eighth of the memory, but at least 256 MB and at most 1 GB. Nothing known is not low.
+    fn too_little(total: u64, free: u64) -> bool {
+        total > 0 && free < (total / 8).clamp(256 << 20, 1 << 30)
+    }
+
+    // By its whole name: gpui has a `test` of its own.
+    #[cfg(test)]
+    #[core::prelude::v1::test]
+    fn memory_is_low_under_an_eighth() {
+        let m = "MemTotal:        4000000 kB\nMemFree: 1 kB\nMemAvailable:     400000 kB\n";
+        assert_eq!((field(m, "MemTotal:"), field(m, "MemAvailable:"), field(m, "Gone:")), (4_000_000, 400_000, 0));
+        assert_eq!(field("inactive_file 7\nactive_file 5\n", "active_file"), 5);
+        let gb = 1u64 << 30;
+        assert!(too_little(4 * gb, gb / 2 - 1) && !too_little(4 * gb, gb / 2));
+        assert!(too_little(2 * gb, gb / 4 - 1) && !too_little(2 * gb, gb / 4));
+        assert!(!too_little(64 * gb, gb) && !too_little(0, 0));
     }
 
     /// A picture of what a tab's page shows, and of nothing else, drawn by the engine: (width, height, RGBA).
@@ -774,6 +836,10 @@ mod imp {
     pub fn playing(_: &gpui_webview::WebViewHandle) -> bool {
         false
     }
+    // ponytail: the 30-minute sleep only; ask this system what memory is left when its build is next worked on.
+    pub fn low_memory() -> bool {
+        false
+    }
     pub fn picture(_: &Browser, _: u64, done: impl FnOnce(Result<(u32, u32, Vec<u8>), String>) + 'static) {
         done(Err("browser_screenshot works on Linux only, for now.".into()))
     }
@@ -908,6 +974,10 @@ mod imp {
     pub fn sheets_all(_: &Browser) {}
     pub fn stored_icons(_: &mut Browser) {}
     pub fn playing(_: &gpui_webview::WebViewHandle) -> bool {
+        false
+    }
+    // ponytail: the 30-minute sleep only; ask this system what memory is left when its build is next worked on.
+    pub fn low_memory() -> bool {
         false
     }
     pub fn picture(_: &Browser, _: u64, done: impl FnOnce(Result<(u32, u32, Vec<u8>), String>) + 'static) {
