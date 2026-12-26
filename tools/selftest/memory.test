@@ -1,0 +1,72 @@
+# Tabs give their page back when memory runs low, and a page whose process went opens again.
+# Leaves by itself; takes about two minutes. (`endpage` and `lowmemory` are the self-test's own.)
+go example.com
+expect url example.com
+expect awake 1
+
+# The page in front goes: opened again at once, twice; the third time it is said, with a way back.
+endpage
+js document.title => Example Domain
+endpage
+js document.title => Example Domain
+endpage
+mark stopped
+expect offer This page stopped
+accept
+wait 1500
+js document.title => Example Domain
+
+# A tab left more than ten seconds ago sleeps; one just left, and the one in front, do not.
+key NewTab
+go example.org
+expect awake 2
+lowmemory
+expect awake 2
+wait 11000
+lowmemory
+expect awake 1
+lowmemory
+expect awake 1
+expect tabs 2
+key PrevTab
+expect url example.com
+expect awake 2
+wait 1000
+js document.title => Example Domain
+
+# Something typed keeps its tab; once it is taken out the tab may sleep.
+key NextTab
+wait 300
+js !!(document.body.innerHTML = '<textarea id=t></textarea><input id=u>') => true
+js (document.getElementById('t').focus(), document.execCommand('insertText', false, 'half a letter')) => true
+js document.getElementById('t').value => half a letter
+key PrevTab
+wait 11000
+lowmemory
+expect awake 2
+
+# Emptying one box doesn't forget the other.
+key NextTab
+js (document.getElementById('u').focus(), document.execCommand('insertText', false, 'x'), document.execCommand('delete')) => true
+key PrevTab
+wait 11000
+lowmemory
+expect awake 2
+
+# Taken out of both, it may.
+key NextTab
+js (document.getElementById('t').select(), document.execCommand('delete')) => true
+key PrevTab
+wait 11000
+lowmemory
+expect awake 1
+
+# Tabs set never to sleep don't.
+key NextTab
+wait 500
+key PrevTab
+set sleep_minutes 0
+wait 11000
+lowmemory
+expect awake 2
+quit
