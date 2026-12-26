@@ -505,7 +505,7 @@ An adapter is a program run with arguments (never through a shell), the browser 
 
 Exit 0 is done, 3 locked (the menu under the field offers "Unlock …"), 4 not set up, anything else an
 error whose last stderr line is shown. The browser keeps only the entries whose `uris` belong to the
-page's host (the same host, or one under the other), and checks again before filling.
+page's host (the same host, `www.` aside), and checks again before filling.
 
 ## Settings is a tab
 
