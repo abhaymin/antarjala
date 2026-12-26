@@ -340,7 +340,7 @@ fn loaded(b: &mut Browser, id: u64, ev: wry::PageLoadEvent, url: String, cx: &mu
         match ev {
             wry::PageLoadEvent::Started => {
                 t.read = 0.;
-                t.typed = false;
+                t.typed = 0;
                 t.loaded = url.clone();
             }
             wry::PageLoadEvent::Finished => t.loads += 1,
@@ -411,7 +411,8 @@ fn message(b: &mut Browser, id: u64, body: &str, w: &mut Window, cx: &mut Contex
         "searchExt" => crate::ext::message(b, crate::ext::Ctx::Tab(id), &m, w, cx),
         "searchTyped" => {
             if let Some(t) = b.tab_mut(id) {
-                t.typed = m == "1";
+                // Each frame says it once when it has something, and once when it has nothing left.
+                t.typed = if m == "1" { t.typed.saturating_add(1) } else { t.typed.saturating_sub(1) };
             }
         }
         "searchDown" => {

@@ -42,8 +42,8 @@ pub struct Tab {
     pub agent_owned: bool,
     /// Set to true if the user selects an agent-owned tab directly.
     pub human_took_over: bool,
-    /// Something typed in its page is still there: it isn't put to sleep to free memory.
-    pub typed: bool,
+    /// How many frames of its page still hold something typed: it isn't put to sleep under them.
+    pub typed: u32,
     /// Its page's process went (the system took it, or it crashed); the page opens again when next shown.
     pub died: bool,
     /// Times in a row that has happened, and when it last did.
@@ -72,7 +72,7 @@ impl Tab {
             loads: 0,
             agent_owned: false,
             human_took_over: false,
-            typed: false,
+            typed: 0,
             died: false,
             deaths: 0,
             fell: 0,
@@ -2866,10 +2866,12 @@ impl Browser {
     // ---- sleep ----
 
     /// Whether a tab may give its page back: not one in front in its space, playing sound, floating,
-    /// private, or of a site kept awake.
+    /// private, of a site kept awake, with something typed in it, or one an agent is working in.
     fn can_sleep(&self, t: &Tab) -> bool {
         t.view.is_some()
             && !t.private
+            && t.typed == 0
+            && (!t.agent_owned || t.human_took_over)
             && self.floating.as_ref().map(|f| f.0) != Some(t.id)
             && !self.spaces.iter().any(|s| s.shown().contains(&t.id))
             && !(self.settings.keep_awake && web::paused(&self.settings.awake_sites, &address::host(&t.url)))
@@ -2906,8 +2908,7 @@ impl Browser {
     }
 
     /// Memory is low: the tab left longest ago gives its page back, before the system takes one. Never one
-    /// left in the last ten seconds, one with something typed in it, one an agent is working in, or `keep`;
-    /// and none at all when tabs are set never to sleep.
+    /// left in the last ten seconds, or `keep`; and none at all when tabs are set never to sleep.
     pub fn sleep_oldest(&mut self, keep: u64, cx: &mut Context<Self>) {
         if self.settings.sleep_minutes == 0 {
             return;
@@ -2917,8 +2918,7 @@ impl Browser {
             .spaces
             .iter()
             .flat_map(|s| s.tabs.iter())
-            .filter(|t| t.id != keep && !t.typed && (!t.agent_owned || t.human_took_over))
-            .filter(|t| now.saturating_sub(t.used) >= 10 && self.can_sleep(t))
+            .filter(|t| t.id != keep && now.saturating_sub(t.used) >= 10 && self.can_sleep(t))
             .min_by_key(|t| t.used)
             .map(|t| t.id);
         if let Some(id) = oldest {

@@ -509,7 +509,11 @@ mod imp {
         // A limit set on this program (a container, a service) can be tighter than the machine's own.
         let own = read("/proc/self/cgroup");
         let mut dir = own.lines().find_map(|l| l.strip_prefix("0::")).unwrap_or("").to_string();
-        while dir.len() > 1 {
+        if dir == "/" {
+            dir.clear();
+        }
+        // Up to the top itself: inside a container that is where its limit is.
+        loop {
             let at = format!("/sys/fs/cgroup{dir}");
             if let Ok(max) = read(&format!("{at}/memory.max")).trim().parse::<u64>() {
                 let used: u64 = read(&format!("{at}/memory.current")).trim().parse().unwrap_or(0);
@@ -519,7 +523,8 @@ mod imp {
                 total = total.min(max);
                 free = free.min(max.saturating_sub(used.saturating_sub(files)));
             }
-            dir.truncate(dir.rfind('/').unwrap_or(0));
+            let Some(up) = dir.rfind('/') else { break };
+            dir.truncate(up);
         }
         too_little(total, free)
     }

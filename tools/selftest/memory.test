@@ -53,6 +53,16 @@ wait 11000
 lowmemory
 expect awake 2
 
+# Nor does emptying a box in a frame forget the page's own.
+key NextTab
+js !!document.body.appendChild(document.createElement('iframe')) => true
+wait 800
+js (f = document.querySelector('iframe').contentWindow, d = f.document, d.body.innerHTML = '<input id=v>', d.getElementById('v').focus(), d.execCommand('insertText', false, 'x'), d.execCommand('delete')) => true
+key PrevTab
+wait 11000
+lowmemory
+expect awake 2
+
 # Taken out of both, it may.
 key NextTab
 js (document.getElementById('t').select(), document.execCommand('delete')) => true
