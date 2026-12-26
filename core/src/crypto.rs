@@ -436,8 +436,18 @@ pub fn is_safe_server_url(server_url: &str) -> bool {
     false
 }
 
-/// PSL-safe URI matching supporting Bitwarden match modes:
-/// 0 = Domain (eTLD+1), 1 = Host exact, 2 = StartsWith, 3 = Exact, 4 = Regex, 5 = Never.
+/// A host without its leading `www.`: `www.example.com` and `example.com` are one site.
+fn bare_host(host: &str) -> String {
+    let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    match h.strip_prefix("www.") {
+        Some(rest) if rest.contains('.') => rest.to_string(),
+        _ => h,
+    }
+}
+
+/// Whether a saved sign-in belongs to a page, by Bitwarden's match modes. 0, the default, is stricter here than
+/// in Bitwarden: a sign-in saved on `one.example.com` is never offered on `two.example.com` or `example.com`.
+/// 0 = The same host, `www.` aside, 1 = Host exact, 2 = StartsWith, 3 = Exact, 4 = Regex, 5 = Never.
 pub fn same_site(page_url: &str, saved_uri: &str, match_mode: u8, require_https: bool) -> bool {
     let page = page_url.trim();
     let saved = saved_uri.trim();
@@ -462,13 +472,8 @@ pub fn same_site(page_url: &str, saved_uri: &str, match_mode: u8, require_https:
         crate::address::host(&format!("https://{saved}"))
     };
     match match_mode {
-        // Domain (registrable eTLD+1)
-        0 => {
-            if saved_host.is_empty() {
-                return false;
-            }
-            registrable_domain(&page_host) == registrable_domain(&saved_host)
-        }
+        // The same host, `www.` aside
+        0 => !saved_host.is_empty() && bare_host(&page_host) == bare_host(&saved_host),
         // Host exact
         1 => !saved_host.is_empty() && page_host == saved_host,
         // StartsWith
@@ -581,9 +586,18 @@ mod tests {
 
     #[test]
     fn psl_safe_uri_matching_and_https_enforcement() {
-        assert!(same_site("https://login.example.com/auth", "https://example.com/", 0, true));
+        // Each subdomain has its own sign-ins; only `www.` is the site itself.
+        assert!(!same_site("https://two.example.com/", "https://one.example.com/", 0, true));
+        assert!(!same_site("https://login.example.com/auth", "https://example.com/", 0, true));
+        assert!(!same_site("https://example.com/", "https://one.example.com/", 0, true));
+        assert!(same_site("https://one.example.com/b", "https://ONE.example.com/a", 0, true));
+        assert!(!same_site("https://www.com/", "https://com/", 0, true));
         assert!(same_site("https://example.com/", "https://www.example.com/login", 0, true));
         assert!(!same_site("https://a.github.io/", "https://b.github.io/", 0, true));
+        for mode in [0, 1] {
+            assert!(!same_site("https://[2001:db8::1]/", "https://[2001:db8::2]/", mode, true));
+            assert!(same_site("https://[2001:db8::1]/a", "https://[2001:db8::1]:443/", mode, true));
+        }
         assert!(same_site("https://a.github.io/sub", "https://a.github.io/", 0, true));
         assert!(!same_site("https://evil.co.uk/", "https://bank.co.uk/", 0, true));
         assert!(!same_site("https://example.com.evil.net/", "https://example.com/", 0, true));

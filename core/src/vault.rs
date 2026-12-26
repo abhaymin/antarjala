@@ -893,7 +893,10 @@ mod tests {
         .unwrap();
         assert!(prev.is_none());
 
-        let hits = list_for_url("https://login.example.com/", true).unwrap();
+        // Another subdomain has its own sign-ins, and is neither offered this one nor given it by its id.
+        assert!(list_for_url("https://login.example.com/", true).unwrap().is_empty());
+        assert!(get_secret(&id, Some("https://login.example.com/"), true).is_err());
+        let hits = list_for_url("https://www.example.com/", true).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].user, "alice@example.com");
         assert!(hits[0].has_totp);

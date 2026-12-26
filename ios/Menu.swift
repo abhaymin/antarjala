@@ -60,7 +60,7 @@ final class Menu: UIViewController {
             all.addArrangedSubview(Row(Look.lock, Core.word("Passwords"), .none, then { [app] in app.showPasswords() }))
         }
         if app.prefs["ai_enabled"] as? Bool == true {
-            all.addArrangedSubview(Row(UIImage(systemName: "sparkles"), Core.word("AI Assistant"), .none, then { [app] in app.showAiChat() }))
+            all.addArrangedSubview(Row(Look.spark, Core.word("AI Assistant"), .none, then { [app] in app.showAiChat() }))
         }
         all.addArrangedSubview(Row(Look.settings, Core.word("Settings"), .none, then { [app] in app.showSettings() }))
     }

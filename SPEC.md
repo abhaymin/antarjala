@@ -437,24 +437,33 @@ servers only:
 Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
 - `browser` (default): Built-in encrypted self-vault (`vault.enc`, Argon2id + CipherString Type 2 AES-256-CBC + HMAC-SHA256 Encrypt-then-MAC) in `antarjala-core`, shared across Desktop, Android, iOS, and Jñānadvāra (via `libantarjala_core.so`). Supports device-key wrapping in OS keyring / Android Keystore / iOS Keychain, optional master password, auto-lock (`vault_lock_minutes`), clipboard auto-clear (`vault_clipboard_seconds`), HTTPS-only autofill (`vault_require_https`), password generator, health check, TOTP (RFC 6238), and Bitwarden JSON / CSV import & export.
 - `bitwarden`: Direct zero-plugin Bitwarden / Vaultwarden integration in `antarjala-core` (US `vault.bitwarden.com`, EU `vault.bitwarden.eu`, or any self-hosted Vaultwarden URL + optional custom CA PEM via `bitwarden_ca_pem`). Supports PBKDF2-SHA256 & Argon2id, HKDF-Expand-only stretch, 2FA/TOTP, RSA-OAEP org keys, encrypted offline cache (`bitwarden_cache.enc`), and full cipher create/update (`encryptedFor`)/delete for Undo. Zero extensions and zero external `rbw` CLI required.
-  **Passkeys** (`shared/passkeys.js`, `core/src/passkey.rs`; Linux and Android, where the web view has none of its own): with
+  **Passkeys** (`shared/passkeys.js`, `core/src/passkey.rs`; Linux, Android and iPhone, where the web view offers a
+  browser none of its own): with
   `bitwarden` chosen, pages get `navigator.credentials` and `PublicKeyCredential`, and passkeys are made, kept and used
   from the vault in Bitwarden's own form (`login.fido2Credentials`). Each time the browser's own card asks: Save or
   Replace, Sign in, or one button per account; Not now, Close, Escape, the page giving up or being left all say no. A
   locked vault, a site that requires verification, or a login marked "master password re-prompt" (unless it was given in
   the last 5 minutes) puts the master password's box in the card. A new one replaces the same site and account's, else
   goes into your login for that account, else a new login; never an organization's. Whose page it is comes from the
-  address the engine loaded, never from the page, and a request counts only once the top frame has said back a code
+  address the engine loaded (iPhone: of the frame that wrote), never from the page, and a request counts only once the top frame has said back a code
   frames can't hear. ES256, no attestation, https (or localhost) only, not from a frame, no list under the field.
   With `passkey_password` off (Settings › "Ask for the master password for passkeys", on by default) the yes on the card
   is enough: also where a site requires verification, which is then told it was done, and while the vault is locked. Its
-  key is then kept in the system's keyring (Android: wrapped by the Keystore), opens the vault for that one passkey and
-  nothing else, and is removed when the setting goes back on, on signing out, or when another keeper is chosen. A login
+  key is then kept in the system's keyring (Android: wrapped by the Keystore; iPhone: the Keychain, for this
+  device alone), opens the vault for that one passkey and nothing else, and is removed when the setting goes back on, on signing out, or when another keeper is chosen. A login
   marked "master password re-prompt" still asks.
   With any other keeper but an extension, passkeys are kept in the browser's own vault under the same rules. A site is
   told the person was checked only if the vault's master password was given in the last 5 minutes (or the setting is
   off); a vault without one never asks for it, and says so to a site that requires it. In Jñānadvāra, whose own
   passwords are in the keyring, that vault holds the passkeys alone, its key in the keyring.
+- Which page a saved sign-in is for: the same host, `www.` aside (`crypto::same_site`, mode 0). One saved on
+  `one.example.com` is not offered on `two.example.com` or `example.com`. This holds for `browser`, `bitwarden` and `app`, and is
+  stricter than Bitwarden's own base-domain match; its host, starts-with, exact, pattern and never matches are kept.
+- iPhone: sign-ins are looked up by the page that asked (`WKFrameInfo.securityOrigin`, top frame), never by the
+  tab's address, and are written only where `location.origin` is still that site.
+- iPhone: a new key for the built-in vault is made only where the Keychain says there is none and there is no vault
+  file. Where it can't be read, or the vault won't open, the vault stays closed and Settings offers no master password.
+  Taking the master password away keeps the key first, and stops if that fails (`phone-vault.test`).
 - `system` (mobile): Hands autofill off to the OS password manager service.
 - `app`: a password manager's app, through an adapter (setting `password_app`): `rbw` (Bitwarden, any
   server, Vaultwarden included, through [rbw](https://github.com/doy/rbw)), `pass` (browserpass's layout,

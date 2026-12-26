@@ -1,0 +1,9 @@
+<!doctype html><title>Framed</title>
+<script>
+// A frame of another site, writing as the passkey script does: only the page may ask, and a frame never hears the code.
+var post = function (m) { try { webkit.messageHandlers.searchPasskey.postMessage(JSON.stringify(m)); return 'sent'; } catch (e) { return 'no way in'; } };
+var o = { challenge: 'AQID', rpId: 'localhost', allowCredentials: [] };
+var how = post({ kind: 'hello', id: 7 });
+post({ kind: 'get', id: 7, options: o }); post({ kind: 'get', id: 7, options: o, code: '' });
+parent.postMessage(how + ' ' + typeof window.__searchPasskey, '*');
+</script>

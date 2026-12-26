@@ -1,0 +1,67 @@
+# The key of the built-in vault, in the Keychain: one that can't be read, or isn't there, never costs a saved password.
+# Played with TEST=phone-vault.test; made-up accounts, in the simulator's own store.
+expect vault-file none
+# No key can be kept: no vault is begun that couldn't be opened again.
+keys lose
+keys refuse
+expect vault closed
+expect vault-file none
+keys answer
+vault http://localhost:8765/ ann ann-secret
+expect vault-key kept
+expect kept localhost ann
+# Refused with a vault there: it stays closed, and nothing is written over.
+lock
+keys refuse
+expect vault closed
+tap menu
+choose Settings
+choose Passwords
+expect pressable Lock
+expect pressable-not Master password
+mark vault-closed
+master - | a-new-master-1
+expect master Vault locked
+choose Back
+choose Back
+keys answer
+expect vault open
+expect kept localhost ann
+# The key gone while the vault is there: no other is made in its place.
+lock
+keys lose
+expect vault closed
+expect vault-key none
+master - | a-new-master-1
+expect master Vault locked
+keys back
+expect vault open
+expect kept localhost ann
+# A master password set, and not taken away while the key can't be kept, or with a wrong one.
+tap menu
+choose Settings
+choose Passwords
+choose Master password
+fill a-new-master-1
+choose Save
+wait 2500
+expect has-master yes
+choose Back
+choose Back
+lock
+expect vault closed
+keys refuse
+master a-new-master-1 | -
+expect master Could not save
+expect has-master yes
+keys answer
+master wrong-master-1 | -
+expect has-master yes
+keys lose
+master a-new-master-1 | -
+expect master ok
+expect has-master no
+expect vault-key kept
+lock
+expect vault open
+expect kept localhost ann
