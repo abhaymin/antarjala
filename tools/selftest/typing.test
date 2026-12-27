@@ -14,6 +14,8 @@ js (document.getElementById('p').focus(), 'ok') => ok
 vault {"kind":"focus","mode":"pass"}
 wait 1000
 js said() => selftest-dave | Type | Type from clipboard…
+# It and the keyboard mark stay with the field.
+js (function () { var f = document.getElementById('p').getBoundingClientRect(), m = roots.map(function (r) { return r.host }).filter(function (h) { return h.isConnected }).map(function (h) { return h.getBoundingClientRect() }).sort(function (a, b) { return b.width - a.width }); return m.length === 2 && Math.abs(m[0].left - f.left) < 2 && Math.abs(m[0].top - f.bottom - 4) < 2 && m[1].left > f.left && m[1].right <= f.right && m[1].top >= f.top - 2 ? 'in place' : JSON.stringify([f, m]) })() => in place
 set language "de"
 vault {"kind":"focus","mode":"pass"}
 wait 1000
