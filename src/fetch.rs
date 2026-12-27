@@ -107,7 +107,7 @@ fn agent() -> &'static ureq::Agent {
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(30)))
-            .user_agent(concat!("Antarjala/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("{}/{}", antarjala_core::brand::DEVICE, env!("CARGO_PKG_VERSION")))
             .build()
             .new_agent()
     })

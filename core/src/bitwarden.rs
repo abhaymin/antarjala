@@ -271,7 +271,7 @@ pub fn prelogin(server: &str, email: &str, ca_pem: &str) -> Result<Prelogin, Str
     let agent = build_agent(ca_pem)?;
     let mut resp = agent
         .post(&format!("{identity}/accounts/prelogin"))
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .header("Bitwarden-Client-Name", "desktop")
         .header("Bitwarden-Client-Version", "2026.1.0")
         .send_json(json!({ "email": email.trim().to_ascii_lowercase() }))
@@ -374,7 +374,7 @@ pub fn login(
     let mut resp = agent
         .post(&format!("{identity}/connect/token"))
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .header("Bitwarden-Client-Name", "desktop")
         .header("Bitwarden-Client-Version", "2026.1.0")
         .send(body_str.as_str())
@@ -456,7 +456,7 @@ fn refresh_access_token(meta: &BwMeta) -> Result<(Zeroizing<String>, u64, String
     let mut resp = agent
         .post(&format!("{identity}/connect/token"))
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .send(body_str.as_str())
         .map_err(|e| format!("token refresh failed: {e}"))?;
     let (status, val) = read_json_body(&mut resp)?;
@@ -791,7 +791,7 @@ pub fn sync() -> Result<usize, String> {
     let mut resp = agent
         .get(&format!("{api}/sync"))
         .header("Authorization", &format!("Bearer {}", token.as_str()))
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .header("Bitwarden-Client-Name", "desktop")
         .header("Bitwarden-Client-Version", "2026.1.0")
         .call()
@@ -1128,7 +1128,7 @@ fn save_login(entry: VaultEntry, passkey: Option<&Passkey>, edit: bool) -> Resul
         let mut resp = agent
             .get(&format!("{api}/ciphers/{}", prev.id))
             .header("Authorization", &format!("Bearer {}", token.as_str()))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .call()
             .map_err(|e| format!("update failed: {e}"))?;
         let (status, body) = read_json_body(&mut resp)?;
@@ -1191,14 +1191,14 @@ fn save_login(entry: VaultEntry, passkey: Option<&Passkey>, edit: bool) -> Resul
         agent
             .put(&format!("{api}/ciphers/{}", prev.id))
             .header("Authorization", &format!("Bearer {}", token.as_str()))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .send_json(payload)
             .map_err(|e| format!("update failed: {e}"))?
     } else {
         agent
             .post(&format!("{api}/ciphers"))
             .header("Authorization", &format!("Bearer {}", token.as_str()))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .send_json(payload)
             .map_err(|e| format!("create failed: {e}"))?
     };
@@ -1252,7 +1252,7 @@ pub fn delete_cipher(id: &str) -> Result<(), String> {
     let mut resp = agent
         .put(&format!("{api}/ciphers/{id}/delete"))
         .header("Authorization", &format!("Bearer {}", token.as_str()))
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .send_empty()
         .map_err(|e| format!("delete failed: {e}"))?;
     let (status, body) = read_json_body(&mut resp)?;
@@ -1420,7 +1420,7 @@ mod tests {
         let agent = build_agent(&ca_pem).unwrap();
         let mut ver_resp = agent
             .post(&format!("{identity}/accounts/register/send-verification-email"))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .send_json(json!({ "email": email, "name": "Test User", "receiveMarketingEmails": false }))
             .unwrap();
         assert!(ver_resp.status().as_u16() < 300, "send-verification-email failed: {}", ver_resp.status());
@@ -1434,7 +1434,7 @@ mod tests {
         let pub_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, pub_der.as_bytes());
         let mut reg = agent
             .post(&format!("{identity}/accounts/register/finish"))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .send_json(json!({
                 "email": email,
                 "name": "Test User",
