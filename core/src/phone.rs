@@ -338,6 +338,8 @@ fn answer(request: &str) -> Result<Value, String> {
         // What stands for a site with no picture of its own.
         "letter" => json!({ "text": address::letter(arg("title")?, arg("url")?) }),
         "word" => json!({ "text": lang::tr(arg("text")?) }),
+        // What the menu under a sign-in field says: the last argument of its `__searchAccounts`.
+        "menu_words" => lang::menu_words(),
         // What goes into every page: the bridge, the page's scripts, ease.js, forms.js, and the ad blocker's rules for WebKit.
         "page" => json!({
             "bridge": include_str!("../../shared/bridge.js"),

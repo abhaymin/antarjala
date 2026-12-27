@@ -1,0 +1,47 @@
+<!doctype html><meta name=viewport content="width=device-width"><title>Passkeys</title>
+<h1>Passkeys</h1>
+<script>
+// A site that takes passkeys, and checks them as one should: `r` says how the last request ended.
+var early = typeof PublicKeyCredential + ' ' + typeof navigator.credentials.create, r = '', framed = '';
+var b = function (s) { return new TextEncoder().encode(s); }, hex = function (a) { return Array.from(new Uint8Array(a)).join(); };
+var b64 = function (a) { return btoa(String.fromCharCode.apply(null, new Uint8Array(a))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+async function told(c, kind, challenge) {
+  var said = JSON.parse(new TextDecoder().decode(c.response.clientDataJSON)), auth = new Uint8Array(c.response.getAuthenticatorData ? c.response.getAuthenticatorData() : c.response.authenticatorData);
+  if (said.type !== kind || said.challenge !== b64(challenge) || said.origin !== location.origin) throw new Error('wrong client data');
+  if (hex(auth.slice(0, 32)) !== hex(await crypto.subtle.digest('SHA-256', b(location.hostname)))) throw new Error('wrong site');
+  if (!(auth[32] & 1)) throw new Error('nobody there');
+  return { auth: auth, uv: auth[32] >> 2 & 1 };
+}
+// ECDSA as a passkey writes it, to the 64 bytes WebCrypto reads.
+function raw(der) {
+  var d = new Uint8Array(der), out = new Uint8Array(64), at = 2;
+  for (var i = 0; i < 2; i++) { var n = d[at + 1], v = d.slice(at + 2, at + 2 + n); while (v.length > 32) v = v.slice(1); out.set(v, 32 * (i + 1) - v.length); at += 2 + n; }
+  return out;
+}
+async function go(kind, o) {
+  o = o || {}; r = 'asked';
+  try {
+    var challenge = crypto.getRandomValues(new Uint8Array(32)), keys = JSON.parse(localStorage.keys || '{}');
+    if (kind === 'create') {
+      var c = await navigator.credentials.create({ publicKey: { challenge: challenge, rp: { id: o.rp, name: 'Test' }, user: { id: b(o.user), name: o.user, displayName: o.user },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { residentKey: 'required', userVerification: o.uv },
+        excludeCredentials: o.exclude ? Object.keys(keys).map(function (id) { return { type: 'public-key', id: Uint8Array.from(atob(id.replace(/-/g, '+').replace(/_/g, '/')), function (x) { return x.charCodeAt(0); }) }; }) : [] } });
+      var t = await told(c, 'webauthn.create', challenge);
+      if (!(c instanceof PublicKeyCredential)) throw new Error('not a credential');
+      keys[c.id] = Array.from(new Uint8Array(c.response.getPublicKey())); localStorage.keys = JSON.stringify(keys);
+      r = 'made uv=' + t.uv;
+    } else {
+      var c = await navigator.credentials.get(Object.assign({ publicKey: { challenge: challenge, rpId: o.rp, userVerification: o.uv } }, o.top));
+      var t = await told(c, 'webauthn.get', challenge);
+      var key = await crypto.subtle.importKey('spki', new Uint8Array(keys[c.id]), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+      var hash = new Uint8Array(await crypto.subtle.digest('SHA-256', c.response.clientDataJSON)), signed = new Uint8Array(t.auth.length + 32);
+      signed.set(t.auth); signed.set(hash, t.auth.length);
+      if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, raw(c.response.signature), signed)) throw new Error('wrong signature');
+      r = 'in as ' + new TextDecoder().decode(c.response.userHandle) + ' uv=' + t.uv;
+    }
+  } catch (e) { r = e.name + (e.name === 'Error' || e.name === 'TypeError' ? ' ' + e.message : ''); }
+}
+async function seen() { window.has = 'has ' + (await (await fetch('/api/seen')).json()).join(); }
+addEventListener('message', function (e) { framed = e.data; });
+if (location.search === '?framed') document.write('<iframe src="http://127.0.0.1:8765/framed.html"></iframe>');
+</script>

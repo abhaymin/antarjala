@@ -1219,13 +1219,19 @@ impl Browser {
     /// One tab's row: its mark, its title, and × on hover; dragged to move it.
     fn row(&self, t: &Tab, live: bool, group: Option<&Group>, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let id = t.id;
-        let hover_group = SharedString::from(format!("row{id}"));
+        // The buttons are drawn only where they show, so that a title has the whole row until then.
+        let over = self.row_over == Some(id);
         let name: SharedString = t.name().into();
         let pal = *p;
         let bar = group.filter(|g| g.colour != 0).map(|g| rgb(GROUP_COLOURS[g.colour].0));
         div()
             .id(("tab", id))
-            .group(hover_group.clone())
+            .on_hover(cx.listener(move |b, on: &bool, _, cx| {
+                if *on || b.row_over == Some(id) {
+                    b.row_over = on.then_some(id);
+                    cx.notify();
+                }
+            }))
             .relative()
             .child(probe(format!("row {} {}", address::bare(&t.url), t.title)))
             .h(px(28.))
@@ -1258,7 +1264,7 @@ impl Browser {
             })
             .when(self.cur().split_of(id).is_some(), |d| d.child(div().flex_none().text_color(p.muted).child(icon("split", 12.))))
             // What a right-click does, in sight: beside the page in front, and the menu. Shown on hover; the menu also on the open tab.
-            .when(!live && !t.pinned && t.url != crate::browser::SETTINGS_URL && self.cur().split_of(id).is_none(), |d| {
+            .when(over && !live && !t.pinned && t.url != crate::browser::SETTINGS_URL && self.cur().split_of(id).is_none(), |d| {
                 d.child(
                     div()
                         .id(("beside", id))
@@ -1268,8 +1274,7 @@ impl Browser {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(transparent_black())
-                        .group_hover(hover_group.clone(), |st| st.text_color(p.muted))
+                        .text_color(p.muted)
                         .hover(|st| st.bg(p.faint))
                         .tooltip(named("Show Beside This Page"))
                         .child(icon("split", 12.))
@@ -1280,7 +1285,7 @@ impl Browser {
                         })),
                 )
             })
-            .child(
+            .when(over || live, |d| d.child(
                 div()
                     .id(("more", id))
                     .child(probe(format!("more {} {}", address::bare(&t.url), t.title)))
@@ -1289,8 +1294,7 @@ impl Browser {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(if live { p.muted } else { transparent_black() })
-                    .group_hover(hover_group.clone(), |st| st.text_color(p.muted))
+                    .text_color(p.muted)
                     .hover(|st| st.bg(p.faint))
                     .tooltip(named("More options"))
                     .child(icon("more", 12.))
@@ -1310,13 +1314,12 @@ impl Browser {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(if live { p.muted } else { transparent_black() })
-                    .group_hover(hover_group, |st| st.text_color(p.muted))
+                    .text_color(p.muted)
                     .hover(|st| st.bg(p.faint))
                     .child(icon("close", 9.))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |b, _, w, cx| b.close(id, w, cx))),
-            )
+            ))
             .on_drag(Dragged(id), move |_, at, _, cx| cx.new(|_| DragChip(name.clone(), pal, at)))
             .when(cx.has_active_drag(), |d| d.children(self.drop_zones(id, false, p, cx)))
             .on_click(cx.listener(move |b, _, w, cx| b.tab_clicked(id, w, cx)))
@@ -2105,7 +2108,10 @@ impl Browser {
             row = row.child(button(("passkey-yes", i), label, p, cx, move |b, w, cx| crate::vault::passkey_yes(b, &id, w, cx)).when(a.busy, |d| d.opacity(0.5)));
         }
         let no = if a.choices.is_empty() { "Close" } else { "Not now" };
-        row = row.child(button("passkey-ext", "Use external", p, cx, |b, _, cx| crate::vault::passkey_fallback(b, cx)));
+        // The system's own passkeys, where the engine has any: WebKitGTK has none.
+        if !cfg!(target_os = "linux") {
+            row = row.child(button("passkey-ext", "Use external", p, cx, |b, _, cx| crate::vault::passkey_fallback(b, cx)));
+        }
         row = row.child(button("passkey-no", no, p, cx, |b, _, cx| crate::vault::passkey_decline(b, cx)));
         Some(
             div().absolute().bottom(px(if self.offer.is_some() { 64. } else { 12. })).left_0().right_0().flex().justify_center().child(

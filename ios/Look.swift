@@ -26,6 +26,12 @@ enum Look {
 
     static let bar: CGFloat = 56, strip: CGFloat = 32, side: CGFloat = 8, touch: CGFloat = 44, corner: CGFloat = 16
 
+    /// iOS draws a row of choices too low for a finger, and its words at one size.
+    static func fit(_ choices: UISegmentedControl) {
+        choices.heightAnchor.constraint(greaterThanOrEqualToConstant: touch).isActive = true
+        choices.setTitleTextAttributes([.font: UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: min(size, .extraExtraExtraLarge)))], for: .normal)
+    }
+
     /// Strokes on the desktop's 16 by 16 sheet.
     static func icon(_ size: CGFloat, _ strokes: [[(CGFloat, CGFloat)]], filled: Bool = false) -> UIImage {
         drawn(size, filled: filled) { path in strokes.forEach(path.line) }
@@ -71,6 +77,14 @@ enum Look {
     static let globe = drawn(24) { $0.circle(8, 8, 5.5); $0.line([(2.5, 8), (13.5, 8)]); $0.append(UIBezierPath(ovalIn: CGRect(x: 5.5, y: 2.5, width: 5, height: 11))) }
     static let about = drawn(24) { $0.circle(8, 8, 5.5); $0.line([(8, 7.5), (8, 11)]); $0.circle(8, 5.2, 0.2) }
     static let lock = drawn(24, locked), smallLock = drawn(16, locked)
+    static let cloud = drawn(24) {
+        $0.line([(4.5, 12.5), (11.5, 12.5)]); $0.arc(11.5, 10, 2.5, 90, -90, clockwise: false, join: true)
+        $0.arc(8, 8, 3.5, 0, 180, clockwise: false, join: true); $0.arc(4.5, 10.25, 2.25, 270, 90, clockwise: false, join: true)
+    }
+    static let spark = icon(24, [[(8, 2), (9.2, 6.8), (14, 8), (9.2, 9.2), (8, 14), (6.8, 9.2), (2, 8), (6.8, 6.8), (8, 2)]])
+    static let key = drawn(24) { $0.circle(5, 11, 2.5); $0.line([(6.8, 9.2), (13, 3)]); $0.line([(11, 5), (13, 7)]) }
+    static let halves = icon(24, [[(2.5, 3.5), (13.5, 3.5), (13.5, 12.5), (2.5, 12.5), (2.5, 3.5)], [(8, 3.5), (8, 12.5)]])
+    static let squares = drawn(24) { path in for x in [3, 9] as [CGFloat] { for y in [3, 9] as [CGFloat] { path.append(UIBezierPath(rect: CGRect(x: x, y: y, width: 4, height: 4))) } } }
     static let moon = drawn(24) { $0.arc(7.63, 8.37, 5, 13, 257); $0.arc(9.5, 6.5, 4.243, 225, 45, clockwise: false, join: true) }
     static let shield = drawn(24) {
         $0.move(to: CGPoint(x: 8, y: 2)); $0.addLine(to: CGPoint(x: 13, y: 4)); $0.addLine(to: CGPoint(x: 13, y: 8))

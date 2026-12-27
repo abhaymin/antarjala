@@ -1474,7 +1474,8 @@ mod tests {
         assert!(list_for_url("https://example.com/", true).is_err());
         let cached_count = unlock_cached(password).unwrap();
         assert_eq!(cached_count, 1);
-        let hits = list_for_url("https://login.example.com/", true).unwrap();
+        assert!(list_for_url("https://login.example.com/", true).unwrap().is_empty(), "another subdomain is another site");
+        let hits = list_for_url("https://example.com/", true).unwrap();
         assert_eq!(hits.len(), 1);
         let sec = get_secret(&cid, Some("https://example.com/"), true).unwrap();
         assert_eq!(sec.pass.as_str(), "Secret#12345");

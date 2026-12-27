@@ -14,6 +14,8 @@ final class Tab {
     var way: Any?                      // WebKit's own note of the page and its history, while there is no view
     var waiting = false                // for the ad blocker, before the first load
     var shown = false                  // the page has something to show
+    var asked: WKNavigation?           // the page the person asked for, not one a page sent them to
+    var starting: WKNavigation?        // a page on its way; until it is here the tab is still the one before
     var lost: URL?, why = ""           // the address that could not be opened, and the reason
     var died = false
     var posing = false                 // its picture is being taken

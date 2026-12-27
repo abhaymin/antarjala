@@ -1,0 +1,61 @@
+# Bitwarden's logins on the iPhone: the passkey mark, and every field changed with the passkey left alone. serve.py plays
+# Bitwarden, with a made-up account. Played with TEST=phone-logins-kept.test.
+# Kept in Bitwarden, where only the user name and password could be changed from here before.
+tap field
+type http://localhost:8765/keys.html
+press
+expect title Passkeys
+set passwords bitwarden
+js typeof window.__searchPasskey => function
+tap menu
+choose Settings
+choose Passwords
+choose Custom
+fill http://localhost:8765
+choose Save
+choose Sign in
+fill keys@example.local | Correct-Horse-7
+choose Sign in
+expect pressable Sync
+choose Back
+choose Back
+js void go('create', {user: 'cat'}) => undefined
+expect passkey Save a passkey for cat on localhost to Bitwarden?
+choose Save
+js r => made uv=1
+login {"url":"https://two.example/","name":"Two","user":"bob","pass":"bob-Secret-2x"}
+tap menu
+choose Settings
+choose Passwords
+choose Show
+expect pressable two.example
+mark list
+choose Passkey
+expect pressable-not two.example
+expect pressable localhost
+mark passkey
+choose localhost
+expect code none
+choose Edit login
+fill http://localhost:8765/in | Cat's own | cat2 | cat-Secret-9x | JBSWY3DPEHPK3PXP
+choose Save
+expect login cat2 pass cat-Secret-9x
+expect login cat2 url http://localhost:8765/in
+expect login cat2 name Cat's own
+expect login cat2 totp JBSWY3DPEHPK3PXP
+expect login cat2 notes keep me
+expect code live
+choose Notes
+write new notes\nin two lines
+choose Save
+expect login cat2 notes new notes\nin two lines
+expect screen localhost
+expect login cat2 pass cat-Secret-9x
+# Its passkey is still there, on the server too.
+choose Back
+expect pressable localhost
+choose Back
+choose Back
+choose Back
+js void seen() => undefined
+js window.has => has 1n

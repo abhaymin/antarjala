@@ -11,6 +11,8 @@ choose Bookmarks
 shot 03-bookmarks-empty
 choose Back
 tap field
+# Before a letter: the pages last seen, and your sites.
+expect offers example.com
 shot 04-typing
 type 127.0.0.1:8765/article.html
 press enter

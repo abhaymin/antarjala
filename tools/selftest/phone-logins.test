@@ -1,0 +1,74 @@
+# A login's page on the iPhone: the two-factor code and its time, every field changed, and copies that are forgotten.
+# Played with TEST=phone-logins.test; made-up accounts.
+login {"url":"https://one.example/","name":"One","user":"ann","pass":"ann-Secret-1x","totp":"JBSWY3DPEHPK3PXP","notes":"first\nsecond"}
+login {"url":"https://two.example/","name":"Two","user":"bob","pass":"bob-Secret-2x"}
+tap menu
+choose Settings
+choose Passwords
+choose 15 s
+expect pref vault_clipboard_seconds 15
+choose Show
+expect pressable one.example
+choose Passkey
+expect pressable-not one.example
+choose All
+choose two.example
+expect shows bob
+expect code none
+expect pressable-not Copy TOTP
+choose Back
+choose one.example
+expect code live
+expect room ok
+mark code
+# In its last seconds it says so, and then the next one is there.
+expect code late
+mark late
+expect code live
+choose Copy TOTP
+expect clipboard-code yes
+# A copy is forgotten.
+choose Copy Password
+expect note Copied. The clipboard forgets it in 15 seconds.
+expect clipboard ann-Secret-1x
+wait 16000
+expect clipboard
+# Every field; what isn't touched stays as it was, lines and all.
+choose Edit login
+fill https://one.example/ | One | ann | ann-Secret-1x
+choose Save
+expect login ann notes first\nsecond
+choose Edit login
+fill https://new.example/in | New name | amy | amy "Secret" 3x | GEZDGNBVGY3TQOJQ
+choose Save
+expect login amy pass amy "Secret" 3x
+expect login amy url https://new.example/in
+expect login amy name New name
+expect login amy totp GEZDGNBVGY3TQOJQ
+expect login amy notes first\nsecond
+expect shows amy
+expect code live
+# The secret taken away: no code. (What is after the last field goes nowhere; without it the empty one would be trimmed.)
+choose Edit login
+fill https://new.example/in | New name | amy | amy "Secret" 3x |  | -
+choose Save
+expect login amy totp
+expect code none
+# Notes are written with their lines.
+choose Notes
+expect screen Notes
+expect room ok
+mark notes
+write one\ntwo\n\nfour
+choose Save
+expect login amy notes one\ntwo\n\nfour
+expect screen one.example
+expect shows amy
+# Shown for so long, and then no more.
+code-stays 3
+choose Edit login
+fill https://new.example/in | New name | amy | amy "Secret" 3x | JBSWY3DPEHPK3PXP
+choose Save
+expect code hidden
+mark hidden
+code-stays 120

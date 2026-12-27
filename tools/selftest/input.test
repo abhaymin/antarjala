@@ -32,6 +32,7 @@ expect order example.org example.com
 mark drag
 
 # The close button closes its tab.
+hover row example.org
 click close example.org
 expect tabs 1
 expect url example.com

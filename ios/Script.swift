@@ -11,6 +11,7 @@ final class Script {
     private let app: Screen
     private var steps: ArraySlice<String>
     private var passed = 0, failed = 0
+    private var master = ""
 
     static func start(_ app: Screen) {
         guard let path = ProcessInfo.processInfo.environment["SCRIPT"], let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
@@ -89,6 +90,37 @@ final class Script {
             case "back": NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil); await rest(800)
             // Words in the field of a list (bookmarks, history, downloads), as typed.
             case "find": if let shelf = front as? Shelf { shelf.field.text = what == "-" ? "" : what; shelf.field.sendActions(for: .editingChanged) }; await rest(500)
+            // `vault address user password`: a sign-in put in the store. `form {…}`: what the sign-in script would say.
+            case "vault":
+                let w = what.split(separator: " ").map(String.init)
+                _ = app.vault.ensureSelfOpen()
+                if Core.ask("vault_save", ["url": w[0], "name": "", "user": w[1], "pass": w[2]])["ok"] as? Bool != true { failed += 1; say("FAIL \(step)") }
+            // `login {…}`: one put in the store with all it has. `code-stays 3`: how long a two-factor code is shown.
+            case "login":
+                let one = (try? JSONSerialization.jsonObject(with: Data(what.utf8))) as? [String: Any] ?? [:]
+                _ = app.vault.ensureSelfOpen()
+                if Core.ask("vault_save", one)["ok"] as? Bool != true { failed += 1; say("FAIL \(step)") }
+            case "write":   // over what is in the notes in front, \n for a new line
+                func first(_ v: UIView) -> UITextView? { v as? UITextView ?? v.subviews.lazy.compactMap(first).first }
+                if let text = first(front.view) { text.text = what.replacingOccurrences(of: "\\n", with: "\n") } else { failed += 1; say("FAIL \(step)") }
+            case "code-stays": CodeLeft.stays = TimeInterval(what) ?? 120
+            // The Keychain refusing, or without the vault's key, and as it was again.
+            case "keys":
+                switch what {
+                case "refuse": app.vault.refuses = errSecInteractionNotAllowed
+                case "answer": app.vault.refuses = nil
+                case "lose": app.vault.lose()
+                default: app.vault.find()
+                }
+            case "lock": _ = Core.ask("vault_lock")
+            // `master now | next`: past the sheet, as one left open while the vault locked itself would.
+            case "master":
+                let two = what.components(separatedBy: " | ")
+                app.vault.setMaster(two[0] == "-" ? "" : two[0], two[1] == "-" ? "" : two[1]) { self.master = $0 ?? "ok" }
+                await rest(2500)
+            case "form":
+                app.page?.evaluateJavaScript("window.webkit.messageHandlers.searchForms.postMessage(\(String(reflecting: what)))", in: nil, in: Vault.world)
+                await rest(700)
             case "measure": await Measure.run(what, app)
             case "many": Measure.many(Int(what) ?? 0, app)
             case "site": _ = Core.ask("add tile", ["text": what]); app.newTab.fill()
@@ -103,7 +135,7 @@ final class Script {
                 if !choose(what) { failed += 1; say("FAIL \(step) (there is: \(controls().compactMap(\.accessibilityLabel).joined(separator: " | ")))") }
                 await rest(1200)
             case "fill":   // the fields of a question, with | between
-                for (field, text) in zip((front as? UIAlertController)?.textFields ?? [], what.components(separatedBy: " | ")) { field.text = text }
+                for (field, text) in zip((front as? UIAlertController)?.textFields ?? (front as? Passkeys.Card).map { [$0.box] } ?? [], what.components(separatedBy: " | ")) { field.text = text }
             case "look": (front as? Shelf).map { $0.field.text = what; $0.fill() }; await rest(500)
             case "entry": (front as? Shelf)?.open(Int(what) ?? 1); await rest(1200)
             case "remove": (front as? Shelf)?.remove(Int(what) ?? 1); await rest(800)
@@ -143,7 +175,7 @@ final class Script {
                 let want = pair.count > 1 ? pair[1] : ""
                 await check(step) {
                     let has = self.state(pair[0], want)
-                    return (has, pair[0] == "url" ? has.contains(want) : has == want)
+                    return (has, ["url", "passkey-has"].contains(pair[0]) ? has.contains(want) : has == want)
                 }
             default: failed += 1; say("FAIL \(step) (no such step)")
             }
@@ -167,6 +199,8 @@ final class Script {
         func under(_ view: UIView) -> [UIControl] { view.subviews.flatMap { one in one.isHidden ? [] : ((one as? UIControl).map { [$0] } ?? []) + under(one) } }
         return under(front.view)
     }
+
+    private func labels(_ view: UIView) -> [UILabel] { view.subviews.flatMap { one in one.isHidden ? [] : ((one as? UILabel).map { [$0] } ?? []) + labels(one) } }
 
     private func choose(_ name: String) -> Bool {
         let word = Core.word(name)
@@ -201,6 +235,29 @@ final class Script {
         case "place": return Measure.place(app)
         case "live": return "\(app.tabs.filter { $0.view != nil }.count)"
         case "title": return app.front.name
+        // The names kept for a site, in order.
+        case "kept":
+            let host = want.split(separator: " ").first.map(String.init) ?? ""
+            let items = Core.ask("vault_list", ["url": "http://\(host):8765/"])["items"] as? [[String: Any]] ?? []
+            return host + " " + items.compactMap { $0["user"] as? String }.sorted().joined(separator: ",")
+        // `expect login ann notes …`: what is kept for the login of that user name.
+        case "login":
+            let w = want.split(separator: " ", maxSplits: 2).map(String.init)
+            let all = Core.ask("vault_search", ["text": ""])["items"] as? [[String: Any]] ?? []
+            guard w.count > 1, let id = all.first(where: { $0["user"] as? String == w[0] })?["id"] as? String else { return "no such login" }
+            return "\(w[0]) \(w[1]) \((Core.ask("vault_entry", ["id": id])[w[1]] as? String ?? "").replacingOccurrences(of: "\n", with: "\\n"))".trimmingCharacters(in: .whitespaces)
+        // Words on the screen in front, in a label of their own.
+        case "shows": return labels(front.view).contains { $0.text == want } ? want : labels(front.view).compactMap(\.text).joined(separator: " | ")
+        case "shows-not": return state("shows", want) == want ? "there" : want
+        case "clipboard": return UIPasteboard.general.string ?? ""
+        case "clipboard-code": return UIPasteboard.general.string?.range(of: "^[0-9]{6}$", options: .regularExpression) != nil ? "yes" : "no"
+        // The two-factor code shown: as the store has it, in its last seconds, or no longer.
+        case "code":
+            guard let label = labels(front.view).compactMap({ $0 as? CodeLeft }).first else { return "none" }
+            let said = label.text ?? ""
+            if said.hasPrefix("•") { return "hidden" }
+            guard said.range(of: "^\u{2066}[0-9]{3} [0-9]{3}\u{2069}   [0-9]+ s$", options: .regularExpression) != nil else { return said }
+            return want == "late" ? (label.late ? "late" : "live") : "live"
         case "saved": return (Core.ask("tabs")["tabs"] as? [[String: Any]] ?? []).compactMap { ($0["url"] as? String).flatMap(URL.init)?.fragment ?? "-" }.joined(separator: ",")
         case "screen": return (front as? Page)?.heading.text ?? (front is Menu ? "menu" : front === app ? "page" : "\(type(of: front))")
         case "entries": return (front as? Shelf)?.names.joined(separator: ",") ?? "no list"
@@ -208,6 +265,15 @@ final class Script {
         case "offers": return app.offers.isHidden ? "off" : app.offers.rows.map(\.title).joined(separator: ",")
         case "small": return app.small ? "on" : "off"
         case "note": return Note.said
+        case "pressable": return controls().contains { $0.isEnabled && ($0.accessibilityLabel == Core.word(want) || ($0 as? Row)?.title == Core.word(want)) } ? want : "not there"
+        case "pressable-not": return state("pressable", want) == want ? "there" : want
+        case "passkey", "passkey-has": return (front as? Passkeys.Card).map { "\($0.asks) \($0.box.isHidden ? "" : "[password] ")\($0.says)".trimmingCharacters(in: .whitespaces) } ?? "no card"
+        case "keychain": return app.vault.passkeyKey == nil ? "empty" : "key"
+        case "vault": return app.vault.ensureSelfOpen() ? "open" : "closed"
+        case "vault-key": return app.vault.hasKey ? "kept" : "none"
+        case "vault-file": return Core.ask("vault_status")["has_file"] as? Bool == true ? "there" : "none"
+        case "has-master": return Core.ask("vault_status")["has_master"] as? Bool == true ? "yes" : "no"
+        case "master": return master
         case "room": return Measure.room(front, app)
         case "back": return app.back.isEnabled ? "on" : "off"
         case "shield": return app.filter == nil ? "none" : "ready"
