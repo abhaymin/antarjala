@@ -4437,8 +4437,10 @@ impl Browser {
         let input = |key: &str| self.settings_inputs.iter().find(|(k, _)| k == key).map(|(_, i)| i.clone());
         let box_row = |i: Entity<gpui_kit::component::input::InputState>| div().mt(px(8.)).h(px(32.)).px(px(8.)).rounded(px(8.)).bg(p.ground).border_1().border_color(p.faint).flex().items_center().child(Input::new(&i).appearance(false).small()).into_any_element();
         let mut out: Vec<SettingEntry> = vec![];
+        // The program as this build calls it.
+        let program = &format!("{} --mcp", antarjala_core::brand::ID);
         let mut add = |section, group, title: &str, desc: &str, below: bool, control: AnyElement| {
-            out.push(SettingEntry { section, group, title: tr(title).into(), desc: fill(desc, &[]), words: format!("{title} {desc} {group} {}", tr(group)), below, control: Some(control), lead: None });
+            out.push(SettingEntry { section, group, title: tr(title).into(), desc: fill(desc, &[]).replace("antarjala --mcp", program), words: format!("{title} {desc} {group} {}", tr(group)), below, control: Some(control), lead: None });
         };
 
         // General
