@@ -198,7 +198,7 @@ class Vault(private val app: MainActivity) {
         val lJson = if (locked == null) "null" else JSONObject.quote(locked)
         val mJson = JSONObject.quote(mode)
         val pJson = JSONObject.quote(prefer)
-        tell(tab, url, "window.__searchAccounts && window.__searchAccounts($uJson, $lJson, $mJson, $pJson)")
+        tell(tab, url, "window.__searchAccounts && window.__searchAccounts($uJson, $lJson, $mJson, $pJson, ${Core.ask("menu_words")})")
     }
 
     /** Called when a page moves on after a sign-in form was submitted: auto-save with Undo or ask. */

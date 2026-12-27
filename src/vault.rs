@@ -572,11 +572,12 @@ fn say_fail(b: &mut Browser, f: Fail, cx: &mut Context<Browser>) {
 
 fn show_accounts(b: &Browser, id: u64, url: &str, users: &[String], locked: Option<&str>, mode: &str, prefer: &str) {
     let js = format!(
-        "window.__searchAccounts && window.__searchAccounts({}, {}, {}, {})",
+        "window.__searchAccounts && window.__searchAccounts({}, {}, {}, {}, {})",
         serde_json::to_string(users).unwrap(),
         serde_json::to_string(&locked).unwrap(),
         serde_json::to_string(mode).unwrap(),
         serde_json::to_string(prefer).unwrap(),
+        antarjala_core::lang::menu_words(),
     );
     forms_js(b, id, &address::only_at(url, &js));
 }

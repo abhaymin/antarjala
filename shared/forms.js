@@ -187,7 +187,7 @@
   }, true);
 
   var menu = null, field = null, menuMode = 'pass';
-  var vkHost = null, vkField = null, vkTimer = null;
+  var vkHost = null, vkField = null, vkTimer = null, vkButton = null;
   var VK_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<rect x="2" y="4" width="20" height="16" rx="3"/>' +
     '<path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>' +
@@ -248,7 +248,8 @@
       style.textContent = VK_CSS;
       var btn = document.createElement('div');
       btn.className = 'b';
-      btn.title = 'Type password via virtual keyboard';
+      vkButton = btn;
+      btn.title = word('Type with the virtual keyboard');
       btn.innerHTML = VK_SVG;
       btn.addEventListener('mousedown', function (e) {
         e.preventDefault();
@@ -386,8 +387,15 @@
   }
   // users: the site's sign-ins by name; locked: the password manager's name when it needs unlocking.
   // mode: 'pass' (default), 'new_pass', or 'totp'; preferUser: optional username just used on step 1.
-  window.__searchAccounts = function (users, locked, mode, preferUser) {
+  // The menu's words in the reader's language, as the browser gives them; English where it gives none.
+  var words = {};
+  function word(en, name) {
+    return (words[en] || en).replace('{name}', function () { return name; });
+  }
+  window.__searchAccounts = function (users, locked, mode, preferUser, said) {
     close();
+    words = said || words;
+    if (vkButton) vkButton.title = word('Type with the virtual keyboard');
     menuMode = mode === 'totp' ? 'totp' : (mode === 'new_pass' ? 'new_pass' : 'pass');
     if (menuMode === 'totp') {
       var tf = (field && isTotpField(field)) ? field : totpField(document);
@@ -435,8 +443,9 @@
       if (vtypeMessage) {
         var vk = document.createElement('span');
         vk.className = 'vk';
-        vk.innerHTML = VK_SM + '<span>Type</span>';
-        vk.title = 'Type via virtual keyboard';
+        vk.innerHTML = VK_SM + '<span></span>';
+        vk.lastChild.textContent = word('Type');
+        vk.title = word('Type with the virtual keyboard');
         vk.addEventListener('mousedown', function (e) {
           e.preventDefault(); e.stopPropagation();
           if (e.isTrusted) { post(vtypeMessage); }
@@ -451,19 +460,21 @@
       rowCount++;
     }
     if (locked) {
-      note(locked + ' is locked');
-      row('Unlock ' + locked + '…', { kind: 'unlock', mode: menuMode });
+      // The browser's own vault, or a password manager by its name.
+      var own = locked === 'Vault';
+      note(own ? word('Vault is locked') : word('{name} is locked', locked));
+      row(own ? word('Unlock vault') : word('Unlock {name}…', locked), { kind: 'unlock', mode: menuMode });
     } else if (menuMode === 'totp') {
-      note('Authenticator code');
+      note(word('Authenticator code'));
     }
     if (menuMode === 'new_pass') {
-      row('Generate strong password…', { kind: 'generate' });
+      row(word('Generate strong password…'), { kind: 'generate' });
     }
     inOrder(users, preferUser).forEach(function (u) {
       if (menuMode === 'totp') {
-        row((u || '(no name)') + ' · 2FA', { kind: 'fill_totp', user: u }, { kind: 'vtype_totp', user: u });
+        row((u || word('(no name)')) + ' · 2FA', { kind: 'fill_totp', user: u }, { kind: 'vtype_totp', user: u });
       } else {
-        row(u || '(no name)', { kind: 'fill', user: u }, { kind: 'vtype', user: u });
+        row(u || word('(no name)'), { kind: 'fill', user: u }, { kind: 'vtype', user: u });
       }
     });
     if (rowCount > 0) {
@@ -471,7 +482,7 @@
       sep.className = 'sep';
       box.appendChild(sep);
     }
-    row('Type from clipboard…', { kind: 'vtype_clip' }, null, VK_SM);
+    row(word('Type from clipboard…'), { kind: 'vtype_clip' }, null, VK_SM);
     document.documentElement.appendChild(menu);
   };
   function set(el, v) {

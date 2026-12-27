@@ -751,7 +751,7 @@
   "!@# ✓": "!@# ✓",
   "A–z": "A–z",
   "A–z ✓": "A–z ✓",
-  "Generate strong password…": "Generate strong password…",
+  "Generate strong password…": "Buat kata sandi kuat…",
   "1Password": "1Password",
   "KeePassXC": "KeePassXC",
   "Through the 1Password CLI (op). Sign in with op signin first": "Through the 1Password CLI (op). Sign in with op signin first",
@@ -772,5 +772,11 @@
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
   "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
   "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "{site} ingin memastikan ini memang Anda, dan brankas Anda tidak punya kata sandi utama. Ubah di Setelan › Kata Sandi.",
-  "Off, your yes on the card is enough": "Jika mati, persetujuan Anda di kartu sudah cukup"
+  "Off, your yes on the card is enough": "Jika mati, persetujuan Anda di kartu sudah cukup",
+  "Unlock {name}…": "Buka kunci {name}…",
+  "Authenticator code": "Kode autentikasi",
+  "Type from clipboard…": "Ketik dari papan klip…",
+  "Type": "Ketik",
+  "Type with the virtual keyboard": "Ketik dengan papan ketik virtual",
+  "(no name)": "(tanpa nama)"
 }

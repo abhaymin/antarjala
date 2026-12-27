@@ -751,7 +751,7 @@
   "!@# ✓": "!@# ✓",
   "A–z": "A–z",
   "A–z ✓": "A–z ✓",
-  "Generate strong password…": "Generate strong password…",
+  "Generate strong password…": "Güçlü parola oluştur…",
   "1Password": "1Password",
   "KeePassXC": "KeePassXC",
   "Through the 1Password CLI (op). Sign in with op signin first": "Through the 1Password CLI (op). Sign in with op signin first",
@@ -772,5 +772,11 @@
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
   "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
   "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "{site} bunun siz olduğunuzdan emin olmak istiyor, ancak kasanızın ana parolası yok. Bunu Ayarlar › Parolalar bölümünden değiştirin.",
-  "Off, your yes on the card is enough": "Kapalıyken karttaki onayınız yeterlidir"
+  "Off, your yes on the card is enough": "Kapalıyken karttaki onayınız yeterlidir",
+  "Unlock {name}…": "{name} kilidini aç…",
+  "Authenticator code": "Kimlik doğrulama kodu",
+  "Type from clipboard…": "Panodan yaz…",
+  "Type": "Yaz",
+  "Type with the virtual keyboard": "Sanal klavyeyle yaz",
+  "(no name)": "(adsız)"
 }

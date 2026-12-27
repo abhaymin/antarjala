@@ -441,7 +441,8 @@ Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
   browser none of its own): with
   `bitwarden` chosen, pages get `navigator.credentials` and `PublicKeyCredential`, and passkeys are made, kept and used
   from the vault in Bitwarden's own form (`login.fido2Credentials`). Each time the browser's own card asks: Save or
-  Replace, Sign in, or one button per account; Not now, Close, Escape, the page giving up or being left all say no. A
+  Replace, Sign in, or one button per account; Not now, Close, Escape, the page giving up or being left all say no. "Use external", which
+  hands the request to the engine's own passkeys, is offered only on the Mac and Windows: WebKitGTK has none. A
   locked vault, a site that requires verification, or a login marked "master password re-prompt" (unless it was given in
   the last 5 minutes) puts the master password's box in the card. A new one replaces the same site and account's, else
   goes into your login for that account, else a new login; never an organization's. Whose page it is comes from the
@@ -476,7 +477,8 @@ Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
 The sign-in script runs in the top frame only, in a script world of its own where the engine has worlds
 (Linux: `search-forms`), so the page can't post for it or call it; its handler is registered only in that
 world and the page's bridge is refused for it. It fills only on a real click (`isTrusted`), and draws
-the accounts in a closed shadow root.
+the accounts in a closed shadow root. Its words come with the accounts, as `__searchAccounts`'s last argument, in the
+language chosen (`lang::MENU`); English without it.
 Whatever is said back to a page (accounts, a password, a passkey) runs only if `location.origin` is the site it is
 for: the engine can give the address of a page still on its way while the one before is there.
 What the script says of a password: `sent` (a form submitted, its button, Enter), which is saved or offered when the
@@ -505,7 +507,7 @@ An adapter is a program run with arguments (never through a shell), the browser 
 
 Exit 0 is done, 3 locked (the menu under the field offers "Unlock …"), 4 not set up, anything else an
 error whose last stderr line is shown. The browser keeps only the entries whose `uris` belong to the
-page's host (the same host, or one under the other), and checks again before filling.
+page's host (the same host, `www.` aside), and checks again before filling.
 
 ## Settings is a tab
 

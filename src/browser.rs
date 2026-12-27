@@ -450,6 +450,8 @@ pub struct Browser {
     pub stage_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     pub full: bool,
     pub menu: Option<(MenuFor, Point<Pixels>)>,
+    /// The tab row the pointer is over, which shows its buttons.
+    pub row_over: Option<u64>,
     /// The group whose name is being typed, in `rename`.
     pub renaming: Option<u64>,
     pub rename: Entity<InputState>,
@@ -616,6 +618,7 @@ impl Browser {
             find_count: String::new(),
             offer: None,
             passkey: None,
+            row_over: None,
             passkey_code: Default::default(),
             offer_keeper: Default::default(),
             stamp: 0,
