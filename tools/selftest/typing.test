@@ -1,0 +1,28 @@
+# The menu under a sign-in field in the reader's language, and a password typed letter by letter from it.
+# Run with tools/selftest/login served on 127.0.0.1:8766, and the window in front: typing stops when it isn't.
+go http://127.0.0.1:8766/login.html
+wait 1500
+expect title Sign in
+vault {"kind":"sent","user":"selftest-dave","pass":"pw one \"2\""}
+go http://127.0.0.1:8766/done.html
+wait 1500
+go http://127.0.0.1:8766/login.html
+wait 1500
+# The menu is closed to scripts, so its roots are kept as they are made.
+js (window.roots = [], window.make = Element.prototype.attachShadow, Element.prototype.attachShadow = function (o) { var r = make.call(this, o); roots.push(r); return r }, window.said = function () { return roots.filter(function (r) { return r.host.isConnected }).map(function (r) { return Array.from(r.querySelectorAll('.n, .lbl, .vk')).map(function (e) { return e.textContent }).join(' | ') }).join('') }, 'ok') => ok
+js (document.getElementById('p').focus(), 'ok') => ok
+vault {"kind":"focus","mode":"pass"}
+wait 1000
+js said() => selftest-dave | Type | Type from clipboard…
+set language "de"
+vault {"kind":"focus","mode":"pass"}
+wait 1000
+js said() => selftest-dave | Tippen | Aus der Zwischenablage tippen…
+set language ""
+# Letter by letter.
+vault {"kind":"vtype","user":"selftest-dave"}
+wait 2500
+js document.getElementById('u').value + ' ' + document.getElementById('p').value => selftest-dave pw one "2"
+# A space in an email field, whose value leaves it out until a letter follows, keeps the order.
+js (window.u = document.getElementById('u'), u.type = 'email', u.value = '', u.focus(), Array.from('one two').forEach(function (c) { __searchVTypeChar(c) }), u.value) => one two
+quit

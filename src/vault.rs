@@ -677,7 +677,8 @@ pub fn virtual_type_start(
         }
         return;
     }
-    let origin = passkey::page_origin(url).unwrap_or_default();
+    // Any page may be typed into that got past the check above: a passkey's own rule would refuse all of plain http.
+    let origin = address::place(url).unwrap_or_default();
     if origin.is_empty() {
         return;
     }
@@ -766,7 +767,7 @@ fn vtype_step(b: &mut Browser, serial: u64, window: &mut Window, cx: &mut Contex
         return;
     };
 
-    let tab_ok = b.tab(tab).is_some_and(|t| !t.agent_owned && passkey::page_origin(&t.loaded).as_deref() == Some(origin.as_str()));
+    let tab_ok = b.tab(tab).is_some_and(|t| !t.agent_owned && address::place(&t.loaded).as_deref() == Some(origin.as_str()));
     if !window.is_window_active() || b.active() != tab || b.web.overlay.get() || !tab_ok {
         virtual_type_cancel(b, true, cx);
         return;
@@ -1479,7 +1480,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             let token = get("token");
             let ok = m.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
             let serial = b.vtype.as_ref().and_then(|v| {
-                if v.tab == id && v.token == token && passkey::page_origin(&url).as_deref() == Some(v.origin.as_str()) {
+                if v.tab == id && v.token == token && address::place(&url).as_deref() == Some(v.origin.as_str()) {
                     Some(v.serial)
                 } else {
                     None
