@@ -118,11 +118,15 @@ js framed => sent
 expect screen page
 
 # The sign-in form: the accounts of the site there is, and no password for a page that says it is on its way to it.
-js void (window.got = '', window.__searchFill = function(u, p){ got += u + '/' + p }, webkit.messageHandlers.searchForms.postMessage(JSON.stringify({kind: 'fill', user: 'ann'}))) => undefined
-js got => ann/pw
+js void (document.body.insertAdjacentHTML('beforeend', '<form><input id=lu autocomplete=username><input id=lp type=password></form>')) => undefined
+vault {"kind":"fill","user":"ann"}
+wait 1500
+js lu.value + '/' + lp.value => ann/pw
 js void (location.href = 'http://fay.localhost:8792/') => undefined
 expect url fay.localhost:8792
 wait 2000
-js void (window.got = 'none', window.__searchFill = function(u, p){ got += u + '/' + p }, location.href = 'http://localhost:8792/slow', setInterval(function(){ webkit.messageHandlers.searchForms.postMessage(JSON.stringify({kind: 'fill', user: 'ann'})) }, 200)) => undefined
+js void (document.body.insertAdjacentHTML('beforeend', '<form><input id=lu autocomplete=username><input id=lp type=password></form>'), location.href = 'http://localhost:8792/slow') => undefined
 expect url localhost:8792/slow
-js location.host + ' ' + got => fay.localhost:8792 none
+vault {"kind":"fill","user":"ann"}
+wait 1000
+js location.host + ' [' + lp.value + ']' => fay.localhost:8792 []

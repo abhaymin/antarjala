@@ -25,6 +25,11 @@ import org.json.JSONObject
  * Device key wrapping uses the Android Keystore (AES-256-GCM) with zero extra dependencies.
  */
 class Vault(private val app: MainActivity) {
+    companion object {
+        /** The sign-in script's own world: a page can neither post as it nor reach what it is given (src/native.rs). */
+        const val WORLD = "search-forms"
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private var pending: Triple<Tab, String, Pair<String, String>>? = null // tab, url, (user, pass)
     private val lastUserByTab = HashMap<Tab, Pair<String, String>>() // tab -> (host, user)
@@ -127,6 +132,11 @@ class Vault(private val app: MainActivity) {
         return Core.ask("vault_unlock", "device_key" to dk).optBoolean("ok")
     }
 
+    /** The same in the sign-in script's own world, where what is filled is out of the page's reach on its way. */
+    private fun fill(tab: Tab, url: String, js: String) {
+        tab.content?.run(Core.ask("only_at", "url" to url, "js" to js).getString("text"), WORLD)
+    }
+
     /** Handles messages posted by `shared/forms.js` (`searchForms`). */
     fun onFormMessage(tab: Tab, raw: String) {
         val keeper = app.prefs.optString("passwords", "browser")
@@ -171,7 +181,7 @@ class Vault(private val app: MainActivity) {
                 val id = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("user") == user }?.optString("id") ?: return
                 val sec = Core.ask("vault_get", "id" to id, "url" to url)
                 val pass = sec.optString("pass")
-                if (sec.has("pass")) tell(tab, url, "window.__searchFill && window.__searchFill(${JSONObject.quote(user)}, ${JSONObject.quote(pass)})")
+                if (sec.has("pass")) fill(tab, url, "window.__searchFill && window.__searchFill(${JSONObject.quote(user)}, ${JSONObject.quote(pass)})")
             }
             "fill_totp" -> {
                 val user = m.optString("user")
@@ -184,7 +194,7 @@ class Vault(private val app: MainActivity) {
                 val sec = Core.ask("vault_get", "id" to id, "url" to url)
                 val code = sec.optString("totp")
                 if (code.isNotEmpty() && code != "null") {
-                    tell(tab, url, "window.__searchFillTotp && window.__searchFillTotp(${JSONObject.quote(code)})")
+                    fill(tab, url, "window.__searchFillTotp && window.__searchFillTotp(${JSONObject.quote(code)})")
                 }
             }
             "vtype", "vtype_totp" -> {
@@ -208,7 +218,7 @@ class Vault(private val app: MainActivity) {
                 val t = typing?.takeIf { it.tab === tab && it.url == url && it.token == m.optString("token") } ?: return
                 typing = null
                 if (!m.optBoolean("ok")) return app.note(Core.word("Click a password or text field first"))
-                tell(tab, url, "window.__searchVTypeChar && Array.from(${JSONObject.quote(t.text)}).forEach(function (c) { window.__searchVTypeChar(c); })")
+                fill(tab, url, "window.__searchVTypeChar && Array.from(${JSONObject.quote(t.text)}).forEach(function (c) { window.__searchVTypeChar(c); })")
             }
             "unlock" -> {
                 Settings(app).open()
@@ -228,7 +238,7 @@ class Vault(private val app: MainActivity) {
         val t = Typing(tab, url, java.util.UUID.randomUUID().toString(), text)
         typing = t
         main.postDelayed({ if (typing === t) typing = null }, 3000)
-        tell(tab, url, "window.__searchPrepareVType && window.__searchPrepareVType(${JSONObject.quote(t.token)}, ${JSONObject.quote(user)}, ${JSONObject.quote(mode)})")
+        fill(tab, url, "window.__searchPrepareVType && window.__searchPrepareVType(${JSONObject.quote(t.token)}, ${JSONObject.quote(user)}, ${JSONObject.quote(mode)})")
     }
 
     private fun showAccounts(tab: Tab, url: String, users: List<String>, locked: String?, mode: String, prefer: String) {
@@ -236,7 +246,7 @@ class Vault(private val app: MainActivity) {
         val lJson = if (locked == null) "null" else JSONObject.quote(locked)
         val mJson = JSONObject.quote(mode)
         val pJson = JSONObject.quote(prefer)
-        tell(tab, url, "window.__searchAccounts && window.__searchAccounts($uJson, $lJson, $mJson, $pJson, ${Core.ask("menu_words")})")
+        fill(tab, url, "window.__searchAccounts && window.__searchAccounts($uJson, $lJson, $mJson, $pJson, ${Core.ask("menu_words")})")
     }
 
     /** Called when a page moves on after a sign-in form was submitted: auto-save with Undo or ask. */
