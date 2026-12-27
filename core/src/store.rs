@@ -41,10 +41,10 @@ pub fn home() -> PathBuf {
         } else {
             std::env::var("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|_| user_home().join(".local/share"))
         };
-        let dir = data.join("antarjala");
+        let dir = data.join(crate::brand::FOLDER);
         // Before the rename the folder was "search-rs": move it once, so nothing is left behind.
         let old = data.join("search-rs");
-        if !dir.exists() && old.is_dir() {
+        if crate::brand::FOLDER == "antarjala" && !dir.exists() && old.is_dir() {
             let _ = std::fs::rename(&old, &dir);
         }
         dir
@@ -83,7 +83,7 @@ pub fn downloads() -> PathBuf {
 
 /// A phone's own first settings: site tiles, a background, and dark pages at night.
 pub fn phone_settings() -> Settings {
-    Settings { tiles: true, wall: "gradient".into(), wall_value: "wheat".into(), dusk: true, ..Default::default() }
+    Settings { tiles: true, wall: "gradient".into(), wall_value: crate::brand::WALL.into(), dusk: true, ..Default::default() }
 }
 
 pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
@@ -367,8 +367,8 @@ impl Default for Settings {
             awake_sites: vec![],
             dusk: false,
             dusk_off: vec![],
-            wall: "none".into(),
-            wall_value: String::new(),
+            wall: crate::brand::DESKTOP_WALL.0.into(),
+            wall_value: crate::brand::DESKTOP_WALL.1.into(),
             sleep_minutes: 30,
             glass: true,
             glass_clear: 0.5,

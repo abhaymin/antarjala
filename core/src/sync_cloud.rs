@@ -187,7 +187,8 @@ fn write_callback_html(stream: &mut TcpStream, ok: bool, title: &str, body: &str
          <body style='font-family:system-ui,sans-serif;max-width:460px;margin:18vh auto;padding:24px;text-align:center;color:#111'>\
          <h2 style='color:{color};margin-bottom:8px'>{title}</h2>\
          <p style='color:#555;line-height:1.5'>{body}</p>\
-         <p style='color:#888;font-size:13px'>You can close this tab and return to Antarjāla.</p></body></html>"
+         <p style='color:#888;font-size:13px'>You can close this tab and return to {}.</p></body></html>",
+        crate::brand::NAME
     );
     let resp = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",

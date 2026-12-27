@@ -109,7 +109,7 @@ pub fn fill(en: &str, with: &[(&str, &str)]) -> String {
     while let Some(i) = rest.find('{') {
         out += &rest[..i];
         let tail = &rest[i + 1..];
-        let value = |k: &str| if k == "app" { Some("Antarjāla") } else { with.iter().find(|w| w.0 == k).map(|w| w.1) };
+        let value = |k: &str| if k == "app" { Some(crate::brand::NAME) } else { with.iter().find(|w| w.0 == k).map(|w| w.1) };
         match tail.find('}').and_then(|e| value(&tail[..e]).map(|v| (e, v))) {
             Some((e, v)) => {
                 out += v;
@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn sentences_fill_in_one_pass_and_regions_find_their_language() {
-        assert_eq!(fill("Added {name} to {app}", &[("name", "{app}")]), "Added {app} to Antarjāla");
+        assert_eq!(fill("Added {name} to {app}", &[("name", "{app}")]), format!("Added {{app}} to {}", crate::brand::NAME));
         assert_eq!(find("pt-BR").unwrap().0, "pt");
         assert_eq!(find("zh-TW").unwrap().0, "zh-CN");
         assert!(find("en").is_none() && find("xx").is_none());
