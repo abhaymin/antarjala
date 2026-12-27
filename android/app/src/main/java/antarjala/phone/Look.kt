@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.util.TypedValue
@@ -12,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -28,14 +30,24 @@ object Look {
     val sizes = mapOf("large" to 1.15f, "larger" to 1.35f, "largest" to 1.6f)
     /** How long something moves: not at all while the app keeps still, or the phone's motion is off. */
     fun moving(ms: Long) = if (calm || !android.animation.ValueAnimator.areAnimatorsEnabled()) 0L else ms
-    private fun grey(light: Int, night: Int) = (if (dark) night else light).let { 0xff shl 24 or (it * 0x010101) }
-    val ground get() = grey(0xff, 0x1c)
-    val ink get() = grey(0x17, 0xed)
-    val wash get() = grey(0xe7, 0x2d)
-    val frame get() = grey(0xf4, 0x13)
-    val card get() = grey(0xf6, 0x26)
-    val line get() = grey(0xe8, 0x33)
-    val quiet get() = grey(0x5c, 0xa6)
+    /** Jñānadvāra: laid out around its door, in the lamp's green and cream (icons/jnanadvara-full.svg). Antarjāla: greys. */
+    const val door = BuildConfig.DOOR
+    private fun tone(light: Int, night: Int, doorLight: Int, doorNight: Int): Int {
+        val it = if (door) (if (dark) doorNight else doorLight) else (if (dark) night else light) * 0x010101
+        return 0xff shl 24 or it
+    }
+    val ground get() = tone(0xff, 0x1c, 0xfbf8f1, 0x122a2e)
+    val ink get() = tone(0x17, 0xed, 0x10312a, 0xe8efed)
+    val wash get() = tone(0xe7, 0x2d, 0xe9dfca, 0x254a50)
+    val frame get() = tone(0xf4, 0x13, 0xf3ebd9, 0x0e1f22)
+    val card get() = tone(0xf6, 0x26, 0xf6f0e3, 0x173438)
+    val line get() = tone(0xe8, 0x33, 0xded2b8, 0x35585d)
+    val quiet get() = tone(0x5c, 0xa6, 0x4c5f58, 0xa3b8b5)
+    /** The door in the middle of the row, and what stands on it: cream by night, green by day. */
+    val leaf get() = if (dark) CREAM else GREEN
+    val onLeaf get() = if (dark) GREEN else CREAM
+    val CREAM = 0xfff3e5c8.toInt()
+    val GREEN = 0xff0f3d33.toInt()
     val alarm get() = if (dark) 0xffff6b60.toInt() else 0xffb3261e.toInt()
 
     /** The letter chips' colours, from the palette: tide, seaweed, lagoon, rust, moss, amber. */
@@ -66,6 +78,26 @@ object Look {
         imageTintList = ColorStateList.valueOf(colour)
         layoutParams = LinearLayout.LayoutParams(c.dp(size), c.dp(size))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    /** The shape of a door: an arch above, small corners below. */
+    fun arch(c: Context, colour: Int, wide: Number, foot: Number = 6) = GradientDrawable().apply {
+        val (a, b) = c.dp(wide) / 2f to c.dp(foot).toFloat()
+        cornerRadii = floatArrayOf(a, a, a, a, b, b, b, b)
+        setColor(colour)
+    }
+
+    /** The door as a button: 38 by 42 to see, 48 to touch. */
+    fun leaf(c: Context, picture: Int, word: String, act: () -> Unit) = ImageButton(c).apply {
+        setImageResource(picture)
+        contentDescription = word
+        setOnClickListener { act() }
+        dressLeaf(this)
+    }
+
+    fun dressLeaf(b: ImageButton) = with(b.context) {
+        b.imageTintList = ColorStateList.valueOf(onLeaf)
+        b.background = InsetDrawable(RippleDrawable(ColorStateList.valueOf(wash), arch(this, leaf, 38), null), dp(5), dp(3), dp(5), dp(3))
     }
 
     /** A site's letter on its colour, as the tab rows and tiles have it. */

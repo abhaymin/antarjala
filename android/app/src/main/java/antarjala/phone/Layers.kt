@@ -47,6 +47,9 @@ open class Sheet(protected val app: MainActivity, name: String) : FrameLayout(ap
     /** The room the system's bars take, once it is known. */
     open fun inset() {}
 
+    /** Room beside or below for the card of what is chosen in it. */
+    open fun spare(side: Int, below: Int) {}
+
     /** Light or dark again, or another language: what it shows is made anew. */
     open fun wear() {
         setBackgroundColor(Look.ground)
@@ -59,7 +62,11 @@ open class Sheet(protected val app: MainActivity, name: String) : FrameLayout(ap
  * show has changed. As the iPhone's Sheet (ios/Settings.swift).
  */
 @SuppressLint("ViewConstructor")
-class Page(app: MainActivity, private val title: () -> String, private val build: (Page) -> List<View>) : Sheet(app, title()) {
+class Page(app: MainActivity, private val title: () -> String, val low: Boolean = false, private val build: (Page) -> List<View>) : Sheet(app, title()) {
+    // Jñānadvāra: a low page is the card of what is chosen in a list, under it; held sideways, beside it. The list stays in use.
+    var under: Sheet? = null
+    var gone: () -> Unit = {}
+    private var room = 0 to 0
     private val cards = LinearLayout(app).apply { orientation = LinearLayout.VERTICAL }
     private val columnView = LinearLayout(app)
     val scroll = android.widget.ScrollView(app)
@@ -68,20 +75,58 @@ class Page(app: MainActivity, private val title: () -> String, private val build
         val inside = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(app.dp(16), 0, app.dp(16), app.dp(24))
-            addView(heading, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(8); bottomMargin = app.dp(16) })
+            if (!low) addView(heading, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(8); bottomMargin = app.dp(16) })
             addView(cards, MATCH_PARENT, WRAP_CONTENT)
         }
         scroll.addView(inside, MATCH_PARENT, WRAP_CONTENT)
         addView(columnView.apply {
             orientation = LinearLayout.VERTICAL
-            addView(head, LinearLayout.LayoutParams(MATCH_PARENT, app.dp(56)))
+            addView(head, LinearLayout.LayoutParams(MATCH_PARENT, if (low) WRAP_CONTENT else app.dp(56)))
             addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }, MATCH_PARENT, MATCH_PARENT)
+        if (low) lower()
         inset()
         refresh()
     }
 
-    override fun inset() = columnView.setPadding(0, app.top, 0, app.navigation)
+    override fun inset() {
+        if (!low) return columnView.setPadding(0, app.top, room.first, app.navigation + room.second)
+        val (w, h) = app.resources.displayMetrics.run { widthPixels to heightPixels }
+        val beside = w > h
+        val tall = (h * 0.52f).toInt()
+        columnView.layoutParams = if (beside) LayoutParams(w / 2, MATCH_PARENT, Gravity.END) else LayoutParams(MATCH_PARENT, tall, Gravity.BOTTOM)
+        columnView.setPadding(0, if (beside) app.top else 0, 0, app.navigation)
+        under?.spare(if (beside) w / 2 else 0, if (beside) 0 else tall - app.navigation)
+    }
+
+    override fun spare(side: Int, below: Int) { room = side to below; inset() }
+
+    /** The name and what closes the card, on a card of its own; above it the list is seen, and pressed. */
+    private fun lower() {
+        isClickable = false
+        setBackgroundColor(0)
+        columnView.isClickable = true
+        val r = app.dp(20).toFloat()
+        columnView.background = android.graphics.drawable.GradientDrawable().apply { setColor(Look.wash); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+        head.removeAllViews()
+        heading.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18f * Look.scale)
+        heading.maxLines = 2
+        heading.ellipsize = android.text.TextUtils.TruncateAt.END
+        head.addView(heading, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL).apply { marginStart = app.dp(16); marginEnd = app.dp(64); topMargin = app.dp(14); bottomMargin = app.dp(10) })
+        head.addView(android.widget.ImageButton(app).apply {
+            setImageResource(R.drawable.close)
+            imageTintList = android.content.res.ColorStateList.valueOf(Look.ink)
+            background = Look.pressable(app, 0, 24)
+            contentDescription = Core.word("Close")
+            setOnClickListener { leave() }
+        }, FrameLayout.LayoutParams(app.dp(48), app.dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = app.dp(8) })
+    }
+
+    override fun leave() {
+        super.leave()
+        under?.spare(0, 0)
+        gone()
+    }
 
     fun refresh() {
         val at = scroll.scrollY
@@ -95,6 +140,7 @@ class Page(app: MainActivity, private val title: () -> String, private val build
 
     override fun wear() {
         super.wear()
+        if (low) { lower(); return refresh() }
         head.removeAllViews()
         (back.parent as? ViewGroup)?.removeView(back)
         (back.getChildAt(1) as TextView).apply { text = Core.word("Back"); setTextColor(Look.ink) }
@@ -281,7 +327,7 @@ object Measure {
             if (v.isClickable && v !is EditText && v !== root && v !is Layer && v.height > 0) {
                 val name = v.contentDescription ?: (v as? TextView)?.text ?: "?"
                 if (v.width < least || v.height < least) bad += "$name is ${v.width} by ${v.height}"
-                if (at[0] < whole.left - 1 || at[0] + v.width > whole.right + 1) bad += "$name is past the side"
+                if (generateSequence(v.parent) { it.parent }.none { it is android.widget.HorizontalScrollView } && (at[0] < whole.left - 1 || at[0] + v.width > whole.right + 1)) bad += "$name is past the side"
             }
             if (v is TextView && v !is EditText && v.maxLines == Int.MAX_VALUE && v.layout != null && v.text.isNotEmpty()) {
                 if (v.layout.height > v.height - v.totalPaddingTop - v.totalPaddingBottom + 1) bad += "“${v.text}” is cut"
@@ -292,11 +338,31 @@ object Measure {
         return if (bad.isEmpty()) "ok" else bad.joinToString("; ")
     }
 
+    /** Jñānadvāra's row of five: big enough, on one line, in order, the door in the middle; the address above the page. */
+    private fun row(app: MainActivity, box: (View) -> Rect): String {
+        val bad = ArrayList<String>()
+        val least = app.dp(44) - 1
+        val line = box(app.foot)
+        val all = listOf("back" to app.back, "forward" to app.ahead, "door" to app.door, "tabs" to app.count, "menu" to app.menu).map { it.first to box(it.second) }
+            .let { if (app.foot.layoutDirection == View.LAYOUT_DIRECTION_RTL) it.reversed() else it }
+        for ((i, one) in all.withIndex()) {
+            val (name, f) = one
+            if (f.width() < least || f.height() < least) bad += "$name is ${f.width()} by ${f.height()}"
+            if (f.left < line.left + app.dp(8) - 1 || f.right > line.right - app.dp(8) + 1) bad += "$name is too near the side"
+            if (kotlin.math.abs(f.centerY() - line.centerY()) > 1) bad += "$name is off the line"
+            if (i > 0 && f.left < all[i - 1].second.right) bad += "$name is over ${all[i - 1].first}"
+        }
+        if (kotlin.math.abs(all[2].second.centerX() - line.centerX()) > app.dp(5)) bad += "the door is not in the middle"
+        if (app.field.isShown && box(app.field).bottom > box(app.newTab.parent as View).top + app.dp(57)) bad += "the address is not above the page"
+        return if (bad.isEmpty()) "ok" else bad.joinToString("; ")
+    }
+
     /** The bar's buttons where they belong: big enough, apart, on one line, Back at the start and the count at the end. */
     fun place(app: MainActivity): String {
         val bad = ArrayList<String>()
         fun box(v: View) = IntArray(2).also(v::getLocationOnScreen).let { Rect(it[0], it[1], it[0] + v.width, it[1] + v.height) }
         val least = app.dp(44) - 1
+        if (Look.door) return row(app, ::box)
         val shown = listOf("back" to app.back, "address" to app.field, "count" to app.count).filter { it.second.isShown }.map { it.first to box(it.second) }
         val width = app.resources.displayMetrics.widthPixels
         val line = box(app.bar).centerY()

@@ -94,7 +94,7 @@ class Shelf(app: MainActivity, private val kind: Kind) : Sheet(app, Core.word(ki
         list.addHeaderView(header, null, false)
         list.divider = null
         list.adapter = rows
-        list.setOnItemClickListener { _, _, at, _ -> (items.getOrNull(at - 1) as? Entry)?.let(::open) }
+        list.setOnItemClickListener { _, _, at, _ -> (items.getOrNull(at - 1) as? Entry)?.let { if (Look.door && kind == Kind.Downloads) choose(it, at) else open(it) } }
         list.setOnItemLongClickListener { _, view, at, _ -> (items.getOrNull(at - 1) as? Entry)?.let { more(view, it) }; true }
         if (kind == Kind.History || kind == Kind.Downloads) {
             head.addView(clear, FrameLayout.LayoutParams(WRAP_CONTENT, app.dp(48), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = app.dp(8) })
@@ -107,7 +107,7 @@ class Shelf(app: MainActivity, private val kind: Kind) : Sheet(app, Core.word(ki
         }
         addView(whole, MATCH_PARENT, MATCH_PARENT)
         addView(empty, LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { topMargin = app.top + app.dp(300); marginStart = app.dp(32); marginEnd = app.dp(32) })
-        if (kind == Kind.Downloads) app.downloads.onChange = { fill() }
+        if (kind == Kind.Downloads) app.downloads.onChange = { fill(); card?.refresh() }
         fill()
     }
 
@@ -182,6 +182,54 @@ class Shelf(app: MainActivity, private val kind: Kind) : Sheet(app, Core.word(ki
         }
     }
 
+    // Jñānadvāra: a file is chosen, and its card has what can be done with it.
+
+    private var chosen: String? = null
+    private var card: Page? = null
+
+    private fun choose(one: Entry, at: Int) {
+        val made = Page(app, { one.title }, true) { page -> about(one.file, page) }
+        made.gone = { if (card === made) { card = null; chosen = null; rows.notifyDataSetChanged() } }
+        app.card(made)
+        card = made
+        chosen = one.file
+        rows.notifyDataSetChanged()
+        list.post { list.smoothScrollToPosition(at) }
+    }
+
+    private fun about(name: String, page: Page): List<View> {
+        val all = Core.ask("downloads").optJSONArray("files")
+        val one = (0 until (all?.length() ?: 0)).map { all!!.getJSONObject(it) }.firstOrNull { it.optString("path") == name }
+        if (one == null) { page.post { if (page === card) page.leave() }; return listOf() }   // taken away meanwhile
+        val file = File(app.downloads.folder, name)
+        val part = app.downloads.part(name)
+        val done = part == null && one.optBoolean("done") && file.exists()
+        val url = one.optString("url")
+        val state = part?.let { "${(it * 100).toInt()}%" } ?: if (done) android.text.format.Formatter.formatShortFileSize(app, file.length()) else Core.word("Stopped")
+        val info = arrayListOf(Page.block(app, state, url.ifEmpty { null }))
+        if (part != null) info += android.widget.ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progress = (part * 100).toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(Look.ink)
+            setPadding(app.dp(16), 0, app.dp(16), app.dp(8))
+        }
+        val acts = ArrayList<View>()
+        if (done) acts += Row(app, R.drawable.open, Core.word("Open")) { app.downloads.open(name) }
+        if (url.isNotEmpty()) acts += Row(app, R.drawable.copy, Core.word("Copy link")) {
+            app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(name, url))
+            page.say(Core.word("Copied"))
+        }
+        if (part == null) acts += Row(app, R.drawable.close, Core.word("Remove from list")) { app.downloads.removeRecordOnly(name) }
+        acts += Row(app, R.drawable.trash, Core.word(if (part == null) "Delete" else "Cancel"), destructive = part == null) { app.downloads.remove(name) }
+        return listOf(antarjala.phone.card(app, info), antarjala.phone.card(app, acts))
+    }
+
+    override fun inset() { getChildAt(0).setPadding(0, app.top, 0, 0) }   // the phone was turned
+
+    override fun spare(side: Int, below: Int) {
+        list.clipToPadding = false
+        list.setPadding(0, 0, side, below)
+    }
+
     // Taking away, and opening
 
     private fun forget(vararg what: Pair<String, Any?>) = app.forget(*what) { fill() }
@@ -234,6 +282,7 @@ class Shelf(app: MainActivity, private val kind: Kind) : Sheet(app, Core.word(ki
 
     /** For the test: the nth from the top. */
     fun remove(n: Int) { items.filterIsInstance<Entry>().getOrNull(n - 1)?.let(::remove) }
+    fun pick(n: Int) { items.indexOfFirst { it === items.filterIsInstance<Entry>().getOrNull(n - 1) }.takeIf { it >= 0 }?.let { choose(items[it] as Entry, it + 1) } }
     fun open(n: Int) { items.filterIsInstance<Entry>().getOrNull(n - 1)?.let(::open) }
 
     // The list
@@ -271,7 +320,9 @@ class Shelf(app: MainActivity, private val kind: Kind) : Sheet(app, Core.word(ki
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = app.dp(56)
         setPadding(app.dp(16), app.dp(8), app.dp(16), app.dp(8))
-        background = Look.pressable(app, 0)
+        val on = one.file.isNotEmpty() && one.file == chosen
+        background = Look.pressable(app, if (on) Look.wash else 0)
+        isSelected = on
         if (kind == Kind.Downloads) addView(Look.icon(app, R.drawable.download), LinearLayout.LayoutParams(app.dp(24), app.dp(24)))
         else addView(Look.chip(app, Core.ask("letter", "title" to one.title, "url" to one.url).optString("text"), Core.ask("host", "url" to one.url).optString("text")))
         val head = LinearLayout(app).apply {

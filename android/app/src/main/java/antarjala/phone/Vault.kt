@@ -346,6 +346,7 @@ class Vault(private val app: MainActivity) {
         }.joinToString(" · ")
 
         val actionRows = ArrayList<View>()
+        var add: View? = null
         if (!locked) {
             actionRows += Page.block(app, Core.word("Passwords"), healthText)
             actionRows += Row(app, R.drawable.plus, Core.word("Add login")) {
@@ -379,6 +380,7 @@ class Vault(private val app: MainActivity) {
                     }.start()
                 })
             }
+            if (Look.door) add = actionRows.removeAt(actionRows.size - 1)   // it heads the list
             actionRows += Row(app, R.drawable.shield, Core.word("Check breaches (HIBP)"), Core.word("Uses k-anonymity (only a 5-char SHA-1 prefix is sent)")) {
                 page.say(Core.word("Thinking…"))
                 Thread {
@@ -543,13 +545,48 @@ class Vault(private val app: MainActivity) {
                 if (breachCount > 0) add("Breached ($breachCount)")
             }.joinToString(" · ")
             rows += Row(app, if (breachCount > 0) R.drawable.shield else if (hasPasskey) R.drawable.passkey else R.drawable.key, title, badges.ifEmpty { null }, Row.End.Chevron) {
-                app.lay(detailPage(id, title, url, user, hasTotp, page))
+                if (!Look.door) return@Row app.lay(detailPage(id, title, url, user, hasTotp, page))
+                val card = detailPage(id, title, url, user, hasTotp, page)
+                card.gone = { if (chosen == id) chosen = null; page.refresh() }
+                app.card(card)   // the one before goes first
+                chosen = id
+                page.refresh()
+            }.apply {
+                if (id != chosen) return@apply
+                background = Look.pressable(app, Look.wash, 12)
+                isSelected = true
+                // Into sight, above its card.
+                post { requestRectangleOnScreen(android.graphics.Rect(0, 0, width, height), Look.moving(1) == 0L) }
             }
         }
         if (rows.isEmpty()) {
             rows += Page.block(app, Core.word("No saved passwords yet"), Core.word("Sign in to a site or add logins in your vault"))
         }
-        listOf(top, searchCard, card(app, rows))
+        if (!Look.door) return@Page listOf(top, searchCard, card(app, rows))
+        // The list first, and what is done with all of it below.
+        listOf(searchCard, card(app, listOfNotNull(add) + rows), top)
+    }
+
+    private var chosen: String? = null   // whose card is open, in Jñānadvāra's list
+
+    /** A line of the card: what it is, what it says, and buttons at its end. */
+    private fun line(name: String, said: String?, body: View? = null, vararg acts: Triple<Int, String, () -> Unit>): View = android.widget.LinearLayout(app).apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        minimumHeight = app.dp(56)
+        setPadding(app.dp(16), app.dp(6), app.dp(4), app.dp(6))
+        addView(android.widget.LinearLayout(app).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            addView(Look.text(app, name, 13f, Look.quiet))
+            if (said != null) addView(Look.text(app, said, 16f).apply { textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+            if (body != null) addView(body)
+        }, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        for ((icon, word, act) in acts) addView(android.widget.ImageButton(app).apply {
+            setImageResource(icon)
+            imageTintList = android.content.res.ColorStateList.valueOf(Look.ink)
+            background = Look.pressable(app, 0, 24)
+            contentDescription = word
+            setOnClickListener { act() }
+        }, android.widget.LinearLayout.LayoutParams(app.dp(48), app.dp(48)))
     }
 
     /** The two-factor code and the time it has left. Asking for it keeps the vault from locking itself, so it stops after two minutes. */
@@ -579,7 +616,7 @@ class Vault(private val app: MainActivity) {
 
     private fun detailPage(id: String, title: String, initialUrl: String, initialUser: String, hasTotp: Boolean, parent: Page): Page {
         var revealed = false
-        return Page(app, { title }) { detail ->
+        return Page(app, { title }, Look.door) { detail ->
             val sec = Core.ask("vault_entry", "id" to id)
             val url = sec.optString("url", initialUrl)
             val name = sec.optString("name", title).ifEmpty { title }
@@ -589,38 +626,44 @@ class Vault(private val app: MainActivity) {
             val notes = sec.optString("notes")
             val breachCount = breaches[id]
             val shownPass = if (revealed) pass else "•".repeat(pass.length.coerceIn(8, 16))
+            val reveal = { revealed = !revealed; detail.refresh() }
+            val copyUser = {
+                val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("username", user))
+                detail.say(Core.word("Copied"))
+            }
+            val copyPass = { if (pass.isNotEmpty()) copySecret(pass) }
+            val copyCode = {
+                val live = Core.ask("vault_get", "id" to id)
+                val code = live.optString("totp")
+                if (code.isNotEmpty() && code != "null")
+                    copySecret(code, Core.fill("Copied. This code works for {n} more seconds.", "n" to live.optInt("totp_ttl").toString()))
+            }
             val info = ArrayList<View>()
+            if (Look.door) {
+                // Each line with what is done with it at its end.
+                val hide = Core.word(if (revealed) "Hide password" else "Reveal password")
+                if (url.isNotEmpty()) info += line(Core.word("Site"), url)
+                if (user.isNotEmpty()) info += line(Core.word("Username"), user, null, Triple(R.drawable.copy, Core.word("Copy Username"), copyUser))
+                info += line(Core.word("Password"), shownPass, null, Triple(R.drawable.eye, hide, reveal), Triple(R.drawable.copy, Core.word("Copy Password"), copyPass))
+                if (hasTotp) info += line("2FA", null, codeLeft(id), Triple(R.drawable.copy, Core.word("Copy TOTP"), copyCode))
+            } else {
             if (url.isNotEmpty()) info += Page.block(app, Core.word("Site"), url)
             if (user.isNotEmpty()) info += Page.block(app, Core.word("Username"), user)
             info += Page.block(app, Core.word("Password"), shownPass)
             if (hasTotp) info += Page.block(app, "2FA", null, codeLeft(id))
+            }
             if (breachCount != null) {
                 info += Page.block(app, "HIBP", if (breachCount > 0) "Breached ($breachCount)" else "Not found in known breaches")
             }
             if (notes.isNotEmpty()) info += Page.block(app, Core.word("Notes"), notes)
 
             val actions = ArrayList<View>()
-            actions += Row(app, R.drawable.lock, if (revealed) Core.word("Hide password") else Core.word("Reveal password")) {
-                revealed = !revealed
-                detail.refresh()
-            }
-            if (user.isNotEmpty()) {
-                actions += Row(app, R.drawable.globe, Core.word("Copy Username")) {
-                    val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("username", user))
-                    detail.say(Core.word("Copied"))
-                }
-            }
-            actions += Row(app, R.drawable.key, Core.word("Copy Password")) {
-                if (pass.isNotEmpty()) copySecret(pass)
-            }
-            if (hasTotp) {
-                actions += Row(app, R.drawable.shield, Core.word("Copy TOTP")) {
-                    val live = Core.ask("vault_get", "id" to id)
-                    val code = live.optString("totp")
-                    if (code.isNotEmpty() && code != "null")
-                        copySecret(code, Core.fill("Copied. This code works for {n} more seconds.", "n" to live.optInt("totp_ttl").toString()))
-                }
+            if (!Look.door) {
+                actions += Row(app, R.drawable.lock, if (revealed) Core.word("Hide password") else Core.word("Reveal password")) { reveal() }
+                if (user.isNotEmpty()) actions += Row(app, R.drawable.globe, Core.word("Copy Username")) { copyUser() }
+                actions += Row(app, R.drawable.key, Core.word("Copy Password")) { copyPass() }
+                if (hasTotp) actions += Row(app, R.drawable.shield, Core.word("Copy TOTP")) { copyCode() }
             }
             actions += Row(app, R.drawable.pen, Core.word("Edit login")) {
                 app.lay(Ask(app, Core.word("Edit login"), Core.word("Save"), false, null, listOf(

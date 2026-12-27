@@ -29,6 +29,7 @@ android {
         versionCode = os.VERSION_CODE as int   // each upload to the store needs a higher one
         versionName = os.MARKETING_VERSION
         manifestPlaceholders = [name: jnanadvara ? "Jñānadvāra" : "Antarjāla"]
+        buildConfigField "boolean", "DOOR", "$jnanadvara"   // Jñānadvāra's own layout and colours
         ndk { abiFilters abi }
     }
 

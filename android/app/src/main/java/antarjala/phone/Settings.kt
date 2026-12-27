@@ -95,8 +95,8 @@ class Settings(private val app: MainActivity) {
                     Page.choices(app, listOf("system" to Core.word("System"), "light" to Core.word("Light"), "dark" to Core.word("Dark")), prefs.optString("theme", "system")) { set("theme", it, page) }),
                 toggle(Core.word("Darken pages that stay light"), Core.word("In dark mode, pages with no dark look of their own are darkened"), "dusk", page),
             )),
-            card(app, listOf(
-                Page.block(app, Core.word("Address bar"), Core.word("Where the bar sits"),
+            card(app, listOfNotNull(
+                if (Look.door) null else Page.block(app, Core.word("Address bar"), Core.word("Where the bar sits"),
                     Page.choices(app, listOf("bottom" to Core.word("Bottom"), "top" to Core.word("Top")), prefs.optString("bar", "bottom")) { set("bar", it, page) }),
                 Page.block(app, Core.word("The page"), Core.word("As a card leaves a little room around the page, with rounded corners"),
                     Page.choices(app, listOf("card" to Core.word("As a card"), "edge" to Core.word("Edge to edge")), if (prefs.optBoolean("page_card", true)) "card" else "edge") {
@@ -724,7 +724,8 @@ object Speech {
         val code = kept(base) ?: phone   // back to the phone's: the default set before must go too
         val locale = java.util.Locale.forLanguageTag(code)
         java.util.Locale.setDefault(locale)
-        val config = android.content.res.Configuration(base.resources.configuration).apply { setLocale(locale); setLayoutDirection(locale) }
+        // The language alone: a copy of everything would keep the screen's size, and light or dark, as they were at the start.
+        val config = android.content.res.Configuration().apply { setLocale(locale); setLayoutDirection(locale) }
         return base.createConfigurationContext(config)
     }
 }

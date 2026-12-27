@@ -55,10 +55,10 @@ class Offers(private val app: MainActivity) : FrameLayout(app) {
         titles = made.map { it.first }
         rows = made.map { it.second }
         all.removeAllViews()
-        // Nearest the bar, below them, is the best.
-        for (row in rows.reversed()) all.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        // Nearest the bar is the best: below them, or above.
+        for (row in if (app.above) rows else rows.reversed()) all.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         visibility = if (rows.isEmpty()) GONE else VISIBLE
-        room.post { room.scrollTo(0, all.height) }   // not fullScroll, which takes the focus from the field
+        room.post { room.scrollTo(0, if (app.above) 0 else all.height) }   // not fullScroll, which takes the focus from the field
     }
 
     fun hide() { visibility = GONE; titles = listOf(); rows = listOf() }

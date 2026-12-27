@@ -24,6 +24,7 @@ while IFS= read -r line; do
     TAP*) $A shell input tap ${line#TAP } </dev/null;;
     TYPE*) $A shell input text "'${line#TYPE }'" </dev/null;;
     "KEY enter") $A shell input keyevent 66 </dev/null;;
+    "KEY back") $A shell input keyevent 4 </dev/null;;
     KILL*) $A shell "kill -9 \$(ps -A -o PID,NAME | grep -i webprocess | awk '{print \$1}')" </dev/null;;   # private tabs have a process of their own
     MARK*) m=${line#MARK }
       # The plain page is white by day and by night, and black once darkened: the pixel itself, for up to 3 seconds.
