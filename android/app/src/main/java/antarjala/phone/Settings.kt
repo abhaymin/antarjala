@@ -685,7 +685,7 @@ class Settings(private val app: MainActivity) {
     private fun about(): Page = Page(app, { Core.word("About") }) {
         val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
         listOf(card(app, listOf(
-            Page.block(app, "Antarjāla $version"),
+            Page.block(app, "${app.applicationInfo.loadLabel(app.packageManager)} $version"),
             Page.block(app, Core.word("Credits"), Core.word("Reader script and ad-block rules come from Search by Office Commun, MIT licence.")),
         )))
     }

@@ -1,6 +1,7 @@
 #!/bin/bash
 # The Android app, once wpe.sh has made WebKit: the Rust core, then the app.
 #   android/build.sh [arm64-v8a|x86_64] [Debug|Release|Proof]
+#   APP_BRAND=jnanadvara android/build.sh ...   Jñānadvāra instead
 #   android/build.sh arm64-v8a Bundle     what Google Play takes; its name and number are in os/android.properties
 set -e
 H=$(cd "$(dirname "$0")" && pwd); ABI=${1:-arm64-v8a}; T=${2:-Release}; export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
@@ -13,7 +14,7 @@ export AR_$R_US="$NDK_BIN/llvm-ar"
 (cd "$H/.." && cargo rustc -q --release -p antarjala-core --lib --target $R --crate-type cdylib)
 L=$H/app/src/main/jniLibs; rm -rf "$L"; mkdir -p "$L/$ABI" "$H/app/src/main/res/drawable-nodpi"
 cp "$H/../target/$R/release/libantarjala_core.so" "$L/$ABI/"
-cp "$H/../icons/antarjala-256.png" "$H/app/src/main/res/drawable-nodpi/icon.png"
+cp "$H/../icons/${APP_BRAND:-antarjala}-256.png" "$H/app/src/main/res/drawable-nodpi/icon.png"
 export JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true ${JAVA_TOOL_OPTIONS:-}"
 G=("${WPE:-$H/../../wpe-android}/gradlew" -p "$H" -Pabi=$ABI -q)
 if [ "$T" = Bundle ]; then

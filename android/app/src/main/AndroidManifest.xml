@@ -4,7 +4,7 @@
     <application
         android:name=".App"
         tools:replace="android:name"
-        android:label="Antarjāla"
+        android:label="${name}"
         android:icon="@drawable/icon"
         android:allowBackup="false"
         android:supportsRtl="true"

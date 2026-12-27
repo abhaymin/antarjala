@@ -1,4 +1,4 @@
-//! Which browser this build is: Antarjāla, or Jñānadvāra for iPhone and Mac when built with `APP_BRAND=jnanadvara`.
+//! Which browser this build is: Antarjāla, or Jñānadvāra for iPhone, Mac and Android when built with `APP_BRAND=jnanadvara`.
 //! Only what a person sees, and where the system keeps their passwords, differs. Names the two sync by stay the same.
 
 const JNANADVARA: bool = match option_env!("APP_BRAND") {
