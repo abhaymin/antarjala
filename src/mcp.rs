@@ -897,7 +897,7 @@ pub fn handle_rpc(req: &Value, live: bool) -> Option<Value> {
                     // The client's own version where this server speaks it: they differ in nothing it uses.
                     "protocolVersion": req["params"]["protocolVersion"].as_str().filter(|v| matches!(*v, "2025-03-26" | "2025-06-18")).unwrap_or("2024-11-05"),
                     "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "antarjala", "version": env!("CARGO_PKG_VERSION") }
+                    "serverInfo": { "name": antarjala_core::brand::ID, "version": env!("CARGO_PKG_VERSION") }
                 }),
             ))
         }
@@ -911,7 +911,7 @@ pub fn handle_rpc(req: &Value, live: bool) -> Option<Value> {
                 called_by(cname.chars().take(32).collect());
             }
             if !live {
-                return Some(mcp_ok(id_v, tool_text("Antarjāla desktop window is not running.".into(), true)));
+                return Some(mcp_ok(id_v, tool_text(format!("{} desktop window is not running.", antarjala_core::brand::NAME), true)));
             }
             match run_single_tool(name, args) {
                 Ok(val) => Some(mcp_ok(id_v, tool_text(val.to_string(), false))),
@@ -932,7 +932,7 @@ pub fn http_address() -> Option<String> {
 /// What such a program is given to connect with.
 pub fn http_config() -> Option<String> {
     let (port, key) = HTTP.lock().ok()?.clone()?;
-    serde_json::to_string_pretty(&json!({ "mcpServers": { "antarjala": {
+    serde_json::to_string_pretty(&json!({ "mcpServers": { antarjala_core::brand::ID: {
         "type": "http",
         "url": format!("http://127.0.0.1:{port}/mcp"),
         "headers": { "Authorization": format!("Bearer {key}") }
@@ -1143,12 +1143,12 @@ pub fn run_stdio_bridge() {
                     }
                 }
                 let id = req.get("id").cloned().unwrap_or(Value::Null);
-                let _ = writeln!(out, "{}", mcp_ok(id, tool_text("Could not reach running Antarjāla browser.".into(), true)));
+                let _ = writeln!(out, "{}", mcp_ok(id, tool_text(format!("Could not reach running {} browser.", antarjala_core::brand::NAME), true)));
                 let _ = out.flush();
             }
             Err(_) => {
                 let id = req.get("id").cloned().unwrap_or(Value::Null);
-                let _ = writeln!(out, "{}", mcp_ok(id, tool_text("Antarjāla is not running or MCP is disabled in Settings › AI & Agent.".into(), true)));
+                let _ = writeln!(out, "{}", mcp_ok(id, tool_text(format!("{} is not running or MCP is disabled in Settings › AI & Agent.", antarjala_core::brand::NAME), true)));
                 let _ = out.flush();
             }
         }
@@ -1228,7 +1228,7 @@ pub fn run_stdio_bridge() {
         }
         let Ok(text) = std::fs::read_to_string(port_file()) else {
             let id = req.get("id").cloned().unwrap_or(Value::Null);
-            let _ = writeln!(out, "{}", mcp_ok(id, tool_text("Antarjāla is not running or MCP is disabled in Settings › AI & Agent.".into(), true)));
+            let _ = writeln!(out, "{}", mcp_ok(id, tool_text(format!("{} is not running or MCP is disabled in Settings › AI & Agent.", antarjala_core::brand::NAME), true)));
             let _ = out.flush();
             continue;
         };
@@ -1247,12 +1247,12 @@ pub fn run_stdio_bridge() {
                     }
                 }
                 let id = req.get("id").cloned().unwrap_or(Value::Null);
-                let _ = writeln!(out, "{}", mcp_ok(id, tool_text("Could not reach running Antarjāla browser.".into(), true)));
+                let _ = writeln!(out, "{}", mcp_ok(id, tool_text(format!("Could not reach running {} browser.", antarjala_core::brand::NAME), true)));
                 let _ = out.flush();
             }
             Err(_) => {
                 let id = req.get("id").cloned().unwrap_or(Value::Null);
-                let _ = writeln!(out, "{}", mcp_ok(id, tool_text("Antarjāla is not running or MCP is disabled in Settings › AI & Agent.".into(), true)));
+                let _ = writeln!(out, "{}", mcp_ok(id, tool_text(format!("{} is not running or MCP is disabled in Settings › AI & Agent.", antarjala_core::brand::NAME), true)));
                 let _ = out.flush();
             }
         }
@@ -1303,7 +1303,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(init["result"]["serverInfo"]["name"], "antarjala");
+        assert_eq!(init["result"]["serverInfo"]["name"], antarjala_core::brand::ID);
 
         let list = handle_rpc(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}), false).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();

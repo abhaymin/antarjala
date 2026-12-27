@@ -228,7 +228,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
                     t.title = title.clone();
                 }
                 if b.active() == id {
-                    w.set_window_title(&format!("{} — Antarjāla", if title.is_empty() { tr("New tab") } else { &title }));
+                    w.set_window_title(&format!("{} — {}", if title.is_empty() { tr("New tab") } else { &title }, antarjala_core::brand::NAME));
                 }
                 b.save_soon(cx);
                 cx.notify();

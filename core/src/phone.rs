@@ -1001,7 +1001,7 @@ mod tests {
         assert_eq!(ask(json!({"op":"tiles"})), json!({"tiles":[]}));
 
         // A phone starts with its own settings, and takes only what its Settings can show.
-        assert_eq!(ask(json!({"op":"settings"}))["wall_value"], "wheat");
+        assert_eq!(ask(json!({"op":"settings"}))["wall_value"], crate::brand::WALL);
         assert_eq!(ask(json!({"op":"set","name":"theme","value":"dark"})), json!({"ok":true}));
         assert_eq!(ask(json!({"op":"settings"}))["theme"], "dark");
         for (name, value) in [("theme", json!("pink")), ("dusk", json!("yes")), ("password_app", json!("/bin/sh")), ("engine", json!("custom")), ("wall", json!("sky")), ("wall_strength", json!(1.5)), ("page_card", json!(1))] {

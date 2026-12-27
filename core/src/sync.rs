@@ -211,7 +211,7 @@ fn default_device_name() -> String {
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_default();
     if host.trim().is_empty() {
-        format!("Antarjāla ({os})")
+        format!("{} ({os})", crate::brand::NAME)
     } else {
         format!("{} ({os})", host.trim())
     }

@@ -89,10 +89,10 @@ index 0000000..35b4081
 +}
 diff --git a/wpeview/src/main/cpp/capi/UserContent.cpp b/wpeview/src/main/cpp/capi/UserContent.cpp
 new file mode 100644
-index 0000000..1773741
+index 0000000..5aad304
 --- /dev/null
 +++ b/wpeview/src/main/cpp/capi/UserContent.cpp
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,151 @@
 +/**
 + * This library is free software; you can redistribute it and/or
 + * modify it under the terms of the GNU Lesser General Public
@@ -185,18 +185,21 @@ index 0000000..1773741
 +extern "C" {
 +
 +JNIEXPORT void JNICALL Java_org_wpewebkit_wpeview_UserContent_nativeAddScript(
-+    JNIEnv* env, jclass, jlong webView, jbyteArray source, jboolean atStart, jboolean topOnly)
++    JNIEnv* env, jclass, jlong webView, jbyteArray source, jboolean atStart, jboolean topOnly, jbyteArray world)
 +{
-+    WebKitUserScript* script = webkit_user_script_new(text(env, source).c_str(),
-+        topOnly ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-+        atStart ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, nullptr,
-+        nullptr);
++    const auto frames = topOnly ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES;
++    const auto when
++        = atStart ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END;
++    WebKitUserScript* script = world
++        ? webkit_user_script_new_for_world(
++            text(env, source).c_str(), frames, when, text(env, world).c_str(), nullptr, nullptr)
++        : webkit_user_script_new(text(env, source).c_str(), frames, when, nullptr, nullptr);
 +    webkit_user_content_manager_add_script(manager(webView), script);
 +    webkit_user_script_unref(script);
 +}
 +
 +JNIEXPORT jboolean JNICALL Java_org_wpewebkit_wpeview_UserContent_nativeAddHandler(
-+    JNIEnv* env, jclass, jlong webView, jbyteArray name, jobject callback)
++    JNIEnv* env, jclass, jlong webView, jbyteArray name, jbyteArray world, jobject callback)
 +{
 +    env->GetJavaVM(&s_vm);
 +    const std::string handler = text(env, name);
@@ -205,10 +208,19 @@ index 0000000..1773741
 +    const gulong id = g_signal_connect_data(ucm, ("script-message-received::" + handler).c_str(),
 +        G_CALLBACK(onMessage), env->NewGlobalRef(callback),
 +        [](gpointer data, GClosure*) { forget(static_cast<jobject>(data)); }, static_cast<GConnectFlags>(0));
-+    if (webkit_user_content_manager_register_script_message_handler(ucm, handler.c_str(), nullptr))
++    if (webkit_user_content_manager_register_script_message_handler(
++            ucm, handler.c_str(), world ? text(env, world).c_str() : nullptr))
 +        return JNI_TRUE;
 +    g_signal_handler_disconnect(ucm, id);
 +    return JNI_FALSE;
++}
++
++JNIEXPORT void JNICALL Java_org_wpewebkit_wpeview_UserContent_nativeRun(
++    JNIEnv* env, jclass, jlong webView, jbyteArray source, jbyteArray world)
++{
++    const std::string script = text(env, source);
++    webkit_web_view_evaluate_javascript(reinterpret_cast<WebKitWebView*>(webView), script.c_str(), static_cast<gssize>(script.size()),
++        text(env, world).c_str(), nullptr, nullptr, nullptr, nullptr);
 +}
 +
 +JNIEXPORT void JNICALL Java_org_wpewebkit_wpeview_UserContent_nativeSetFilter(
@@ -260,10 +272,10 @@ index 7c6f333..2638621 100644
                           @Nullable WebKitNetworkSession networkSession, @Nullable WebKitSettings settings) {
 diff --git a/wpeview/src/main/java/org/wpewebkit/wpeview/UserContent.java b/wpeview/src/main/java/org/wpewebkit/wpeview/UserContent.java
 new file mode 100644
-index 0000000..b1d688f
+index 0000000..6ea3c76
 --- /dev/null
 +++ b/wpeview/src/main/java/org/wpewebkit/wpeview/UserContent.java
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,116 @@
 +/**
 + * This library is free software; you can redistribute it and/or
 + * modify it under the terms of the GNU Lesser General Public
@@ -334,13 +346,30 @@ index 0000000..b1d688f
 +
 +    /** Runs {@code source} in every new document, before its own scripts or once it is parsed. */
 +    public void addScript(@NonNull String source, boolean atDocumentStart, boolean topFrameOnly) {
-+        nativeAddScript(webView(), source.getBytes(UTF_8), atDocumentStart, topFrameOnly);
++        addScript(source, atDocumentStart, topFrameOnly, null);
++    }
++
++    /** The same in a script world of its own, whose variables and handlers the page cannot reach; null is the page's. */
++    public void addScript(@NonNull String source, boolean atDocumentStart, boolean topFrameOnly,
++                          @Nullable String world) {
++        nativeAddScript(webView(), source.getBytes(UTF_8), atDocumentStart, topFrameOnly,
++                        world == null ? null : world.getBytes(UTF_8));
++    }
++
++    /** Runs {@code source} in the page as it is now, in the script world {@code world}. */
++    public void run(@NonNull String source, @NonNull String world) {
++        nativeRun(webView(), source.getBytes(UTF_8), world.getBytes(UTF_8));
 +    }
 +
 +    /** Hears what pages post to {@code name}, on the main thread. Each name is given once. */
 +    public void addMessageHandler(@NonNull String name, @NonNull MessageHandler handler) {
++        addMessageHandler(name, null, handler);
++    }
++
++    /** Hears only what scripts in {@code world} post, never the page; null is the page's own world. */
++    public void addMessageHandler(@NonNull String name, @Nullable String world, @NonNull MessageHandler handler) {
 +        Callback call = (number, text) -> handler.onMessage(text == null ? "" : new String(text, UTF_8));
-+        if (!nativeAddHandler(webView(), name.getBytes(UTF_8), call))
++        if (!nativeAddHandler(webView(), name.getBytes(UTF_8), world == null ? null : world.getBytes(UTF_8), call))
 +            throw new IllegalArgumentException("A handler named " + name + " exists");
 +    }
 +
@@ -356,8 +385,10 @@ index 0000000..b1d688f
 +        nativeCompileFilter(dir.getBytes(UTF_8), id.getBytes(UTF_8), json.getBytes(UTF_8), call);
 +    }
 +
-+    private static native void nativeAddScript(long webView, byte[] source, boolean atStart, boolean topOnly);
-+    private static native boolean nativeAddHandler(long webView, byte[] name, Callback callback);
++    private static native void nativeAddScript(long webView, byte[] source, boolean atStart, boolean topOnly,
++                                               @Nullable byte[] world);
++    private static native void nativeRun(long webView, byte[] source, byte[] world);
++    private static native boolean nativeAddHandler(long webView, byte[] name, @Nullable byte[] world, Callback callback);
 +    private static native void nativeSetFilter(long webView, long filter);
 +    private static native void nativeCompileFilter(byte[] dir, byte[] id, byte[] json, Callback callback);
 +}
