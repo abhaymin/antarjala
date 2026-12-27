@@ -751,7 +751,7 @@
   "!@# ✓": "!@# ✓",
   "A–z": "A–z",
   "A–z ✓": "A–z ✓",
-  "Generate strong password…": "Generate strong password…",
+  "Generate strong password…": "強力なパスワードを生成…",
   "1Password": "1Password",
   "KeePassXC": "KeePassXC",
   "Through the 1Password CLI (op). Sign in with op signin first": "Through the 1Password CLI (op). Sign in with op signin first",
@@ -772,5 +772,11 @@
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
   "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
   "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "{site} は本人確認を求めていますが、保管庫にマスターパスワードがありません。「設定 › パスワード」で変更してください。",
-  "Off, your yes on the card is enough": "オフの場合、カードで承認するだけで使えます"
+  "Off, your yes on the card is enough": "オフの場合、カードで承認するだけで使えます",
+  "Unlock {name}…": "{name} のロックを解除…",
+  "Authenticator code": "認証コード",
+  "Type from clipboard…": "クリップボードから入力…",
+  "Type": "入力",
+  "Type with the virtual keyboard": "仮想キーボードで入力",
+  "(no name)": "（名前なし）"
 }

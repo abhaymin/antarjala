@@ -63,6 +63,7 @@ mark dark
 set theme "light"
 
 # Closing one leaves three; the shortcut takes the rest apart, their tabs still open.
+hover row iana.org
 click close iana.org
 expect tabs 4
 expect split 3

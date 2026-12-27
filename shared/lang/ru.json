@@ -751,7 +751,7 @@
   "!@# ✓": "!@# ✓",
   "A–z": "A–z",
   "A–z ✓": "A–z ✓",
-  "Generate strong password…": "Generate strong password…",
+  "Generate strong password…": "Создать надёжный пароль…",
   "1Password": "1Password",
   "KeePassXC": "KeePassXC",
   "Through the 1Password CLI (op). Sign in with op signin first": "Through the 1Password CLI (op). Sign in with op signin first",
@@ -772,5 +772,11 @@
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
   "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
   "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "{site} хочет убедиться, что это вы, а у вашего хранилища нет мастер-пароля. Измените это в разделе «Настройки › Пароли».",
-  "Off, your yes on the card is enough": "Если выключено, достаточно вашего согласия на карточке"
+  "Off, your yes on the card is enough": "Если выключено, достаточно вашего согласия на карточке",
+  "Unlock {name}…": "Разблокировать {name}…",
+  "Authenticator code": "Код аутентификации",
+  "Type from clipboard…": "Ввести из буфера обмена…",
+  "Type": "Ввести",
+  "Type with the virtual keyboard": "Ввести с виртуальной клавиатуры",
+  "(no name)": "(без имени)"
 }

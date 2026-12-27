@@ -751,7 +751,7 @@
   "!@# ✓": "!@# ✓",
   "A–z": "A–z",
   "A–z ✓": "A–z ✓",
-  "Generate strong password…": "Generate strong password…",
+  "Generate strong password…": "வலுவான கடவுச்சொல்லை உருவாக்கு…",
   "1Password": "1Password",
   "KeePassXC": "KeePassXC",
   "Through the 1Password CLI (op). Sign in with op signin first": "Through the 1Password CLI (op). Sign in with op signin first",
@@ -772,5 +772,11 @@
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
   "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
   "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "இது நீங்கள்தான் என்பதை {site} உறுதிசெய்ய விரும்புகிறது, ஆனால் உங்கள் பெட்டகத்திற்கு முதன்மை கடவுச்சொல் இல்லை. அமைப்புகள் › கடவுச்சொற்கள் பகுதியில் இதை மாற்றவும்.",
-  "Off, your yes on the card is enough": "முடக்கியிருந்தால், அட்டையில் உங்கள் சம்மதமே போதும்"
+  "Off, your yes on the card is enough": "முடக்கியிருந்தால், அட்டையில் உங்கள் சம்மதமே போதும்",
+  "Unlock {name}…": "{name} ஐத் திற…",
+  "Authenticator code": "அங்கீகாரக் குறியீடு",
+  "Type from clipboard…": "கிளிப்போர்டிலிருந்து தட்டச்சு செய்…",
+  "Type": "தட்டச்சு",
+  "Type with the virtual keyboard": "மெய்நிகர் விசைப்பலகையில் தட்டச்சு செய்",
+  "(no name)": "(பெயர் இல்லை)"
 }

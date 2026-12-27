@@ -751,7 +751,7 @@
   "!@# ✓": "!@# ✓",
   "A–z": "A–z",
   "A–z ✓": "A–z ✓",
-  "Generate strong password…": "Generate strong password…",
+  "Generate strong password…": "Sicheres Passwort erzeugen…",
   "1Password": "1Password",
   "KeePassXC": "KeePassXC",
   "Through the 1Password CLI (op). Sign in with op signin first": "Through the 1Password CLI (op). Sign in with op signin first",
@@ -772,5 +772,11 @@
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
   "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
   "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "{site} möchte sicher sein, dass du es bist, aber dein Tresor hat kein Master-Passwort. Ändere das unter Einstellungen › Passwörter.",
-  "Off, your yes on the card is enough": "Wenn aus, genügt dein Ja auf der Karte"
+  "Off, your yes on the card is enough": "Wenn aus, genügt dein Ja auf der Karte",
+  "Unlock {name}…": "{name} entsperren…",
+  "Authenticator code": "Authentifizierungscode",
+  "Type from clipboard…": "Aus der Zwischenablage tippen…",
+  "Type": "Tippen",
+  "Type with the virtual keyboard": "Mit der virtuellen Tastatur tippen",
+  "(no name)": "(ohne Namen)"
 }

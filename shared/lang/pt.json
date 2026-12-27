@@ -751,7 +751,7 @@
   "!@# ✓": "!@# ✓",
   "A–z": "A–z",
   "A–z ✓": "A–z ✓",
-  "Generate strong password…": "Generate strong password…",
+  "Generate strong password…": "Gerar senha forte…",
   "1Password": "1Password",
   "KeePassXC": "KeePassXC",
   "Through the 1Password CLI (op). Sign in with op signin first": "Through the 1Password CLI (op). Sign in with op signin first",
@@ -772,5 +772,11 @@
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
   "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
   "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "{site} quer ter certeza de que é você, e seu cofre não tem senha mestra. Mude isso em Ajustes › Senhas.",
-  "Off, your yes on the card is enough": "Desativado, seu sim no cartão basta"
+  "Off, your yes on the card is enough": "Desativado, seu sim no cartão basta",
+  "Unlock {name}…": "Desbloquear {name}…",
+  "Authenticator code": "Código de autenticação",
+  "Type from clipboard…": "Digitar da área de transferência…",
+  "Type": "Digitar",
+  "Type with the virtual keyboard": "Digitar com o teclado virtual",
+  "(no name)": "(sem nome)"
 }

@@ -751,7 +751,7 @@
   "!@# ✓": "!@# ✓",
   "A–z": "A–z",
   "A–z ✓": "A–z ✓",
-  "Generate strong password…": "Generate strong password…",
+  "Generate strong password…": "শক্তিশালী পাসওয়ার্ড তৈরি করুন…",
   "1Password": "1Password",
   "KeePassXC": "KeePassXC",
   "Through the 1Password CLI (op). Sign in with op signin first": "Through the 1Password CLI (op). Sign in with op signin first",
@@ -772,5 +772,11 @@
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
   "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
   "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "{site} নিশ্চিত হতে চায় যে এটি আপনিই, আর আপনার ভল্টে কোনো মাস্টার পাসওয়ার্ড নেই। সেটিংস › পাসওয়ার্ড থেকে এটি বদলান।",
-  "Off, your yes on the card is enough": "বন্ধ থাকলে, কার্ডে আপনার সম্মতিই যথেষ্ট"
+  "Off, your yes on the card is enough": "বন্ধ থাকলে, কার্ডে আপনার সম্মতিই যথেষ্ট",
+  "Unlock {name}…": "{name} আনলক করুন…",
+  "Authenticator code": "প্রমাণীকরণ কোড",
+  "Type from clipboard…": "ক্লিপবোর্ড থেকে টাইপ করুন…",
+  "Type": "টাইপ",
+  "Type with the virtual keyboard": "ভার্চুয়াল কিবোর্ড দিয়ে টাইপ করুন",
+  "(no name)": "(নাম নেই)"
 }

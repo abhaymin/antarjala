@@ -751,7 +751,7 @@
   "!@# ✓": "!@# ✓",
   "A–z": "A–z",
   "A–z ✓": "A–z ✓",
-  "Generate strong password…": "Generate strong password…",
+  "Generate strong password…": "إنشاء كلمة مرور قوية…",
   "1Password": "1Password",
   "KeePassXC": "KeePassXC",
   "Through the 1Password CLI (op). Sign in with op signin first": "Through the 1Password CLI (op). Sign in with op signin first",
@@ -772,5 +772,11 @@
   "Virtual typing is blocked on insecure http pages": "Virtual typing is blocked on insecure http pages",
   "Virtual typing is disabled on agent-controlled tabs": "Virtual typing is disabled on agent-controlled tabs",
   "{site} wants to be sure it's you, and your vault has no master password. Change this in Settings › Passwords.": "يريد {site} التأكد من أنك أنت، وليس لخزنتك كلمة مرور رئيسية. غيّر ذلك من الإعدادات › كلمات المرور.",
-  "Off, your yes on the card is enough": "عند الإيقاف، تكفي موافقتك على البطاقة"
+  "Off, your yes on the card is enough": "عند الإيقاف، تكفي موافقتك على البطاقة",
+  "Unlock {name}…": "فتح قفل {name}…",
+  "Authenticator code": "رمز المصادقة",
+  "Type from clipboard…": "الكتابة من الحافظة…",
+  "Type": "كتابة",
+  "Type with the virtual keyboard": "الكتابة بلوحة المفاتيح الافتراضية",
+  "(no name)": "(بلا اسم)"
 }
