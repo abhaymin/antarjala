@@ -585,7 +585,9 @@
       if (document.execCommand) used = !!document.execCommand('insertText', false, ch);
     } catch (e) {}
     if (el instanceof HTMLInputElement || (el.tagName || '').toUpperCase() === 'TEXTAREA') {
-      if (!used || String(el.value) === before) {
+      // An email field's value leaves out a space at its end, though the space is there: typed again, it would send the caret to the start.
+      var unseen = used && ch === ' ' && el.type === 'email';
+      if (!unseen && (!used || String(el.value) === before)) {
         var proto = (el.tagName || '').toUpperCase() === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         var setter = proto && Object.getOwnPropertyDescriptor(proto, 'value');
         var start = (typeof el.selectionStart === 'number') ? el.selectionStart : before.length;

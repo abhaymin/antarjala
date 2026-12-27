@@ -121,6 +121,19 @@ final class Script {
             case "form":
                 app.page?.evaluateJavaScript("window.webkit.messageHandlers.searchForms.postMessage(\(String(reflecting: what)))", in: nil, in: Vault.world)
                 await rest(700)
+            case "copy": UIPasteboard.general.string = what == "-" ? "" : what
+            case "focus":   // a field of the page by its id; the menu it brings is closed to scripts, so its roots are kept as they are made
+                _ = try? await app.page?.evaluateJavaScript("""
+                    if (!window.roots) { window.roots = []; const make = Element.prototype.attachShadow;
+                      Element.prototype.attachShadow = function (o) { const r = make.call(this, o); roots.push(r); return r; }; }
+                    document.activeElement.blur(); document.getElementById(\(String(reflecting: what))).focus(); 'ok'
+                    """, in: nil, contentWorld: Vault.world)
+                await rest(1000)
+            case "page-menu":   // what the menu under a field says
+                await check(step) {
+                    let said = try? await self.app.page?.evaluateJavaScript("(window.roots || []).filter(r => r.host.isConnected).flatMap(r => [...r.querySelectorAll('.n, .lbl, .vk')]).map(e => e.textContent).join(' | ')", in: nil, contentWorld: Vault.world) as? String
+                    return (said ?? "no answer", said == what)
+                }
             case "measure": await Measure.run(what, app)
             case "many": Measure.many(Int(what) ?? 0, app)
             case "site": _ = Core.ask("add tile", ["text": what]); app.newTab.fill()

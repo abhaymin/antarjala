@@ -181,9 +181,61 @@ final class Vault {
             run(tab, at: origin, "window.__searchFillTotp && window.__searchFillTotp(\(enc(code)))")
         case "unlock":
             Settings(app).open(over: app)
+        case "vtype":
+            let user = m["user"] as? String ?? ""
+            if !user.isEmpty && !curHost.isEmpty { lastUserByTab[ObjectIdentifier(tab)] = (curHost, user) }
+            typeLogin(tab, url, origin, user)
+        case "vtype_totp":
+            let user = m["user"] as? String ?? ""
+            let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
+            guard let id = items.first(where: { ($0["has_totp"] as? Bool == true) && (($0["user"] as? String == user) || user.isEmpty) })?["id"] as? String,
+                  let code = Core.ask("vault_get", ["id": id, "url": url])["totp"] as? String else { return }
+            typeOut(tab, origin, code, user: user, mode: "totp")
+        case "vtype_clip":
+            guard let text = UIPasteboard.general.string, !text.isEmpty else { app.note(Core.word("Clipboard is empty")); return }
+            typeOut(tab, origin, text, user: "", mode: "clipboard")
+        case "vtype_icon":   // what was copied, or else the site's own login, as on the desktop
+            if let text = UIPasteboard.general.string, !text.isEmpty { typeOut(tab, origin, text, user: "", mode: "pass"); return }
+            let users = (Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []).compactMap { $0["user"] as? String }
+            if users.count == 1 { typeLogin(tab, url, origin, users[0]) }
+            else if !prefer.isEmpty, users.contains(prefer) { typeLogin(tab, url, origin, prefer) }
+            else if users.count > 1 { showAccounts(tab, origin, users, locked: nil, mode: mode, prefer: prefer) }
+            else { app.note(Core.word("Clipboard is empty")) }
+        case "vtype_ready":   // the page's field is ready, or there is none
+            guard let t = typing, t.tab === tab, t.origin == origin, t.token == m["token"] as? String else { return }
+            typing = nil
+            guard m["ok"] as? Bool == true else { app.note(Core.word("Click a password or text field first")); return }
+            guard app.page === tab.view else { return }
+            let list = (try? JSONSerialization.data(withJSONObject: t.text.map(String.init))) ?? Data("[]".utf8)
+            run(tab, at: origin, "for (const c of \(String(decoding: list, as: UTF8.self))) window.__searchVTypeChar(c)")
         default:
             break
         }
+    }
+
+    /// What waits for the page to say that its field is ready.
+    private var typing: (tab: Tab, origin: String, token: String, text: [Unicode.Scalar])?
+
+    private func typeLogin(_ tab: Tab, _ url: String, _ origin: String, _ user: String) {
+        let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
+        guard let id = items.first(where: { $0["user"] as? String == user })?["id"] as? String,
+              let pass = Core.ask("vault_get", ["id": id, "url": url])["pass"] as? String else { return }
+        typeOut(tab, origin, pass, user: user, mode: "pass")
+    }
+
+    /// Typed letter by letter, for fields that take no paste. As on the desktop: no control characters, and not over
+    /// plain http unless the person allowed it.
+    private func typeOut(_ tab: Tab, _ origin: String, _ text: String, user: String, mode: String) {
+        let safe = origin.hasPrefix("https://") || ["localhost", "127.0.0.1", "[::1]"].contains(URL(string: origin)?.host ?? "")
+        guard safe || app.prefs["vault_require_https"] as? Bool == false else {
+            app.note(Core.word("Virtual typing is blocked on insecure http pages"))
+            return
+        }
+        let letters = Array(text.unicodeScalars.filter { $0.properties.generalCategory != .control }.prefix(4096))
+        guard !letters.isEmpty else { return }
+        let token = UUID().uuidString
+        typing = (tab, origin, token, letters)
+        run(tab, at: origin, "window.__searchPrepareVType && window.__searchPrepareVType(\(enc(token)), \(enc(user)), \(enc(mode)))")
     }
 
     /// Runs a script only in a page of that site: another may have come since it asked.
@@ -200,7 +252,10 @@ final class Vault {
         let uData = (try? JSONSerialization.data(withJSONObject: users)) ?? Data("[]".utf8)
         let uJson = String(decoding: uData, as: UTF8.self)
         let lJson = locked.map { "\"\($0)\"" } ?? "null"
-        run(tab, at: origin, "window.__searchAccounts && window.__searchAccounts(\(uJson), \(lJson), \(enc(mode)), \(enc(prefer)))")
+        // The menu's own words, in the language chosen.
+        let wData = (try? JSONSerialization.data(withJSONObject: Core.ask("menu_words"))) ?? Data("{}".utf8)
+        let words = String(decoding: wData, as: UTF8.self)
+        run(tab, at: origin, "window.__searchAccounts && window.__searchAccounts(\(uJson), \(lJson), \(enc(mode)), \(enc(prefer)), \(words))")
     }
 
     private func fill(_ tab: Tab, _ origin: String, user: String, pass: String) {

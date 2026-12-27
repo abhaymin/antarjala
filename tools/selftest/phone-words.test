@@ -1,0 +1,31 @@
+# The menu under a sign-in field speaks the browser's language, and changes with it.
+# Played with TEST=phone-words.test; a made-up account, in the simulator's own store.
+vault http://127.0.0.1:8765/ mine mine-secret
+tap field
+type http://127.0.0.1:8765/signin.html
+press
+wait 1500
+expect bar 127.0.0.1
+focus p
+form {"kind":"focus"}
+page-menu mine | Type | Type from clipboard…
+speak de
+focus p
+form {"kind":"focus"}
+page-menu mine | Tippen | Aus der Zwischenablage tippen…
+mark german
+speak ur
+focus p
+form {"kind":"focus"}
+page-menu mine | ٹائپ | کلپ بورڈ سے ٹائپ کریں…
+mark urdu
+# The browser's own vault, locked with a password of its own.
+speak de
+master - | word-One-1x
+expect master ok
+lock
+focus p
+form {"kind":"focus"}
+page-menu Tresor ist gesperrt | Tresor entsperren | Aus der Zwischenablage tippen…
+mark locked
+speak -
