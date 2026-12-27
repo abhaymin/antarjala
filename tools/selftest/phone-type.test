@@ -1,4 +1,4 @@
-# Typed letter by letter from the menu under a sign-in field, and from the keyboard mark in it.
+# Typed letter by letter from the menu under a sign-in field.
 # Played with TEST=phone-type.test; made-up accounts, in the simulator's own store.
 vault http://127.0.0.1:8765/ mine mine-"Secret"-é1
 vault http://localhost:8765/ other other-secret
@@ -22,15 +22,7 @@ copy From-The-Clipboard 1
 focus u
 form {"kind":"vtype_clip"}
 js '[' + u.value + '|' + p.value + ']' => [From-The-Clipboard 1|]
-# The mark in the field: what was copied, or with nothing copied the site's only login.
-focus p
-form {"kind":"vtype_icon"}
-js p.value => From-The-Clipboard 1
-js (u.value = '', p.value = '', 'ok') => ok
 copy -
-focus p
-form {"kind":"vtype_icon"}
-js '[' + u.value + ' ' + p.value + ']' => [mine mine-"Secret"-é1]
 form {"kind":"vtype_clip"}
 expect note Clipboard is empty
 # A page cannot start it by saying it is ready.

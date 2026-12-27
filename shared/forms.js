@@ -186,7 +186,7 @@
     if (e.isTrusted && e.target && isNewPasswordField(e.target)) typed(newPassword(e.target.form || document));
   }, true);
 
-  var menu = null, field = null, menuMode = 'pass';
+  var menu = null, menuBox = null, field = null, menuMode = 'pass';
   var vkHost = null, vkField = null, vkTimer = null, vkButton = null;
   var VK_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<rect x="2" y="4" width="20" height="16" rx="3"/>' +
@@ -208,7 +208,26 @@
     if (vkHost) { vkHost.remove(); vkHost = null; }
     vkField = null;
   }
+  // A page zoomed in on a field, as the iPhone does with a small one, keeps what is fixed somewhere else than where
+  // it measures: what was placed is measured, and moved by what it is off.
+  function settle(el, left, top) {
+    var is = el.getBoundingClientRect(), x = left - is.left, y = top - is.top;
+    if (Math.abs(x) >= 1) el.style.left = (parseFloat(el.style.left) + x) + 'px';
+    if (Math.abs(y) >= 1) el.style.top = (parseFloat(el.style.top) + y) + 'px';
+  }
+  // The menu under its field, or over it where there is more room; what doesn't fit scrolls.
+  function placeMenu() {
+    if (!menu || !field) return;
+    var r = field.getBoundingClientRect();
+    var under = innerHeight - r.bottom - 12, over = r.top - 12, up = under < 160 && over > under;
+    menuBox.style.maxHeight = Math.max(80, Math.min(320, up ? over : under)) + 'px';
+    menuBox.style.minWidth = Math.max(200, r.width) + 'px';
+    menu.style.left = r.left + 'px';
+    menu.style.top = r.bottom + 4 + 'px';
+    settle(menu, r.left, up ? r.top - 4 - menu.getBoundingClientRect().height : r.bottom + 4);
+  }
   function positionVkIcon() {
+    placeMenu();
     if (!vkHost || !vkField) return;
     if (!isVisible(vkField)) { hideVkIcon(); return; }
     var r = vkField.getBoundingClientRect();
@@ -226,6 +245,7 @@
       : Math.max(r.left + 4, r.right - 28);
     var top = r.top + (r.height - 22) / 2;
     vkHost.style.cssText = 'left:' + Math.round(left) + 'px;top:' + Math.round(top) + 'px';
+    settle(vkHost, left, top);
   }
   // A phone has its own keyboard on screen, and its app has no other to open.
   var PHONE = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (window.matchMedia && matchMedia('(pointer: coarse)').matches);
@@ -313,6 +333,7 @@
   }, true);
   window.addEventListener('scroll', positionVkIcon, { capture: true, passive: true });
   window.addEventListener('resize', positionVkIcon, { passive: true });
+  if (window.visualViewport) visualViewport.addEventListener('resize', positionVkIcon, { passive: true });
 
   // Auto-detect second-screen TOTP inputs on both full navigations and SPA transitions.
   function scanTotp() {
@@ -406,14 +427,10 @@
     var r = field.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return;
     menu = document.createElement('div');
-    // Under the field, or over it where there is more room; what doesn't fit scrolls.
-    var under = innerHeight - r.bottom - 12, over = r.top - 12, up = under < 160 && over > under;
-    menu.style.cssText = 'left:' + r.left + 'px;' + (up ? 'bottom:' + (innerHeight - r.top + 4) : 'top:' + (r.bottom + 4)) + 'px';
     var root = menu.attachShadow({ mode: 'closed' });
     var box = document.createElement('div');
     box.className = 'm';
-    box.style.maxHeight = Math.max(80, Math.min(320, up ? over : under)) + 'px';
-    box.style.minWidth = Math.max(200, r.width) + 'px';
+    menuBox = box;
     var style = document.createElement('style');
     style.textContent = CSS;
     root.appendChild(style);
@@ -484,6 +501,7 @@
     }
     row(word('Type from clipboard…'), { kind: 'vtype_clip' }, null, VK_SM);
     document.documentElement.appendChild(menu);
+    placeMenu();
   };
   function set(el, v) {
     if (!el) return;

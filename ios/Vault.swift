@@ -184,7 +184,10 @@ final class Vault {
         case "vtype":
             let user = m["user"] as? String ?? ""
             if !user.isEmpty && !curHost.isEmpty { lastUserByTab[ObjectIdentifier(tab)] = (curHost, user) }
-            typeLogin(tab, url, origin, user)
+            let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
+            guard let id = items.first(where: { $0["user"] as? String == user })?["id"] as? String,
+                  let pass = Core.ask("vault_get", ["id": id, "url": url])["pass"] as? String else { return }
+            typeOut(tab, origin, pass, user: user, mode: "pass")
         case "vtype_totp":
             let user = m["user"] as? String ?? ""
             let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
@@ -194,13 +197,6 @@ final class Vault {
         case "vtype_clip":
             guard let text = UIPasteboard.general.string, !text.isEmpty else { app.note(Core.word("Clipboard is empty")); return }
             typeOut(tab, origin, text, user: "", mode: "clipboard")
-        case "vtype_icon":   // what was copied, or else the site's own login, as on the desktop
-            if let text = UIPasteboard.general.string, !text.isEmpty { typeOut(tab, origin, text, user: "", mode: "pass"); return }
-            let users = (Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []).compactMap { $0["user"] as? String }
-            if users.count == 1 { typeLogin(tab, url, origin, users[0]) }
-            else if !prefer.isEmpty, users.contains(prefer) { typeLogin(tab, url, origin, prefer) }
-            else if users.count > 1 { showAccounts(tab, origin, users, locked: nil, mode: mode, prefer: prefer) }
-            else { app.note(Core.word("Clipboard is empty")) }
         case "vtype_ready":   // the page's field is ready, or there is none
             guard let t = typing, t.tab === tab, t.origin == origin, t.token == m["token"] as? String else { return }
             typing = nil
@@ -215,13 +211,6 @@ final class Vault {
 
     /// What waits for the page to say that its field is ready.
     private var typing: (tab: Tab, origin: String, token: String, text: [Unicode.Scalar])?
-
-    private func typeLogin(_ tab: Tab, _ url: String, _ origin: String, _ user: String) {
-        let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
-        guard let id = items.first(where: { $0["user"] as? String == user })?["id"] as? String,
-              let pass = Core.ask("vault_get", ["id": id, "url": url])["pass"] as? String else { return }
-        typeOut(tab, origin, pass, user: user, mode: "pass")
-    }
 
     /// Typed letter by letter, for fields that take no paste. As on the desktop: no control characters, and not over
     /// plain http unless the person allowed it.

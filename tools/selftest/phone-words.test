@@ -14,6 +14,8 @@ focus p
 form {"kind":"focus"}
 page-menu mine | Tippen | Aus der Zwischenablage tippen…
 mark german
+# Under its field, though the page is zoomed in on it.
+js (function () { var f = p.getBoundingClientRect(), m = Array.from(document.documentElement.children).filter(function (e) { return e.shadowRoot === null && /^left/.test(e.style.cssText) }).map(function (e) { return e.getBoundingClientRect() }).sort(function (a, b) { return b.width - a.width }); return visualViewport.scale > 1 && Math.abs(m[0].left - f.left) < 2 && Math.abs(m[0].top - f.bottom - 4) < 2 ? 'in place' : JSON.stringify([f, m]) })() => in place
 speak ur
 focus p
 form {"kind":"focus"}
