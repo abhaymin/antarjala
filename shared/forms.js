@@ -215,16 +215,18 @@
     if (Math.abs(x) >= 1) el.style.left = (parseFloat(el.style.left) + x) + 'px';
     if (Math.abs(y) >= 1) el.style.top = (parseFloat(el.style.top) + y) + 'px';
   }
-  // The menu under its field, or over it where there is more room; what doesn't fit scrolls.
+  // The menu under its field, or over it where there is more room; what doesn't fit scrolls. Never past the side
+  // of the screen: moved back as far as it takes.
   function placeMenu() {
     if (!menu || !field) return;
     var r = field.getBoundingClientRect();
     var under = innerHeight - r.bottom - 12, over = r.top - 12, up = under < 160 && over > under;
     menuBox.style.maxHeight = Math.max(80, Math.min(320, up ? over : under)) + 'px';
-    menuBox.style.minWidth = Math.max(200, r.width) + 'px';
-    menu.style.left = r.left + 'px';
+    menuBox.style.minWidth = Math.min(innerWidth - 16, Math.max(200, r.width)) + 'px';
+    menuBox.style.maxWidth = innerWidth - 16 + 'px';
+    menu.style.left = '0px';
     menu.style.top = r.bottom + 4 + 'px';
-    settle(menu, r.left, up ? r.top - 4 - menu.getBoundingClientRect().height : r.bottom + 4);
+    settle(menu, Math.max(8, Math.min(r.left, innerWidth - 8 - menu.getBoundingClientRect().width)), up ? r.top - 4 - menu.getBoundingClientRect().height : r.bottom + 4);
   }
   function positionVkIcon() {
     placeMenu();
