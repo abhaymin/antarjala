@@ -24,7 +24,7 @@ pub struct Account {
     pub user: String,
 }
 
-const KEYRING_SERVICE: &str = "Search (search-rs)";
+const KEYRING_SERVICE: &str = antarjala_core::brand::PASSWORDS;
 const DEVICE_KEY_USER: &str = "__antarjala_vault_device_key__";
 
 fn entry(host: &str, user: &str) -> Option<keyring::Entry> {

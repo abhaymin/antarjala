@@ -3,6 +3,7 @@
 pub mod address;
 pub mod ai;
 pub mod bitwarden;
+pub mod brand;
 pub mod crypto;
 pub mod hibp;
 pub mod lang;

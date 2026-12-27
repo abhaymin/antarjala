@@ -999,7 +999,7 @@ impl Browser {
             self.overlay();
         }
         let name = self.tab(id).map(|t| t.name()).unwrap_or_default();
-        window.set_window_title(&format!("{name} — Antarjāla"));
+        window.set_window_title(&format!("{name} — {}", antarjala_core::brand::NAME));
         crate::ext::broadcast(self, "tabs.onActivated", serde_json::json!([{ "tabId": id, "windowId": 1 }]));
         self.save_soon(cx);
         cx.notify();
@@ -1120,10 +1120,10 @@ impl Browser {
     pub fn mcp_config_snippet() -> String {
         let exe = std::env::current_exe()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "antarjala".into());
+            .unwrap_or_else(|_| antarjala_core::brand::ID.into());
         serde_json::to_string_pretty(&serde_json::json!({
             "mcpServers": {
-                "antarjala": {
+                antarjala_core::brand::ID: {
                     "command": exe,
                     "args": ["--mcp"]
                 }

@@ -224,14 +224,14 @@ class MainActivity : Activity() {
             val p = runCatching { JSONObject(said) }.getOrNull() ?: return@addMessageHandler
             if (tab === front && p.has("y")) moved(p.optInt("y"), p.optInt("max"))
         }
-        content.addMessageHandler("searchForms") { vault.onFormMessage(tab, it) }
+        content.addMessageHandler("searchForms", Vault.WORLD) { vault.onFormMessage(tab, it) }
         content.addMessageHandler("searchPasskey") { passkeys.hear(tab, it) }
         content.addScript(scripts.getString("bridge"), true, false)
         content.addScript(scripts.getString("page"), true, true)
         content.addScript(scripts.optString("ease", ease), true, false)
         val pwKeeper = prefs.optString("passwords", "browser")
         if (pwKeeper == "browser" || pwKeeper == "bitwarden") {
-            content.addScript(scripts.optString("forms", ""), true, true)
+            content.addScript(scripts.optString("forms", ""), true, true, Vault.WORLD)
         }
         if (pwKeeper == "bitwarden") content.addScript(scripts.getString("passkeys"), true, true)
         if (settled) content.setFilter(filter)
@@ -1070,7 +1070,7 @@ class MainActivity : Activity() {
         val rest = said.optString("whole")
         if (grown && !said.isNull("whole") && rest.length > text.length) {
             filling = true
-            field.setText(text + rest.substring(text.length))
+            field.text.append(rest, text.length, rest.length)   // setText would start the keyboard over, and it can lose the next letter
             field.setSelection(text.length, field.length())
             filling = false
             whole = true

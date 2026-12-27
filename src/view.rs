@@ -5132,7 +5132,7 @@ impl Browser {
 
         // About
         for (t, d) in [
-            ("Antarjāla", tr("“The net between”: a quiet web browser. GPUI draws the browser; your system's web engine draws the pages.").to_string()),
+            (antarjala_core::brand::NAME, antarjala_core::brand::about()),
             ("The idea", fill("{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.", &[])),
             ("Your files", store::home().display().to_string()),
             ("Credits", tr("Reader script and ad-block rules come from Search by Office Commun, MIT licence.").to_string()),

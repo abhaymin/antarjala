@@ -615,7 +615,7 @@ mod imp {
         let Some(p) = page(b, id) else { return };
         let Some(parent) = p.parent().and_then(|w| w.downcast::<gtk::Container>().ok()) else { return };
         let win = gtk::Window::new(gtk::WindowType::Toplevel);
-        win.set_title("Antarjāla — video");
+        win.set_title(&format!("{} — video", antarjala_core::brand::NAME));
         win.set_default_size(480, 270);
         win.set_keep_above(true);
         parent.remove(&p);

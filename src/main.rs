@@ -113,7 +113,7 @@ fn main() {
         let (handle, b) = match opened {
             Ok(x) => x,
             Err(e) => {
-                eprintln!("Antarjāla couldn't open its window: {e:#}");
+                eprintln!("{} couldn't open its window: {e:#}", antarjala_core::brand::NAME);
                 cx.quit();
                 return;
             }

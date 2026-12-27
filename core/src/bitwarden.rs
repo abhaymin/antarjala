@@ -360,7 +360,7 @@ pub fn login(
         ("client_id", "desktop"),
         ("deviceType", device_type()),
         ("deviceIdentifier", &device_id),
-        ("deviceName", "Antarjala"),
+        ("deviceName", crate::brand::DEVICE),
     ];
     let provider_str;
     if let Some((prov, token)) = two_factor {

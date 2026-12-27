@@ -79,7 +79,7 @@ fn verdict(status: u16, bytes: &[u8], hash: &str) -> ResultKind {
 
 fn lookup(hash: &str) -> ResultKind {
     use ureq::tls::{RootCerts, TlsConfig};
-    let Ok(key) = keyring::Entry::new("antarjala.virustotal", "api-v3").and_then(|e| e.get_password())
+    let Ok(key) = keyring::Entry::new(antarjala_core::brand::VIRUSTOTAL, "api-v3").and_then(|e| e.get_password())
         else { return ResultKind::MissingKey };
     if key.trim().is_empty() { return ResultKind::MissingKey; }
     let agent = ureq::Agent::config_builder().https_only(true).max_redirects(0)

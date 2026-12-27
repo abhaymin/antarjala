@@ -4,7 +4,7 @@ use super::SyncError;
 use ring::rand::{SecureRandom, SystemRandom};
 use zeroize::Zeroizing;
 
-const SERVICE: &str = "Antarjala.Sync.Vault.v1";
+const SERVICE: &str = crate::brand::SYNC_KEYS;
 
 pub struct VaultKey(Zeroizing<[u8; 32]>);
 

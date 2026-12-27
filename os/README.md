@@ -10,3 +10,9 @@ changes, so nothing is typed twice. Gradle, bash and Xcode all read `KEY = value
 - No `//` in a value: Xcode takes it for a comment. Sites are written without `https://`.
 - The version is also in `Cargo.toml` and `core/Cargo.toml`, which can't read a file; a core test holds them equal.
 - A store build needs a build number higher than its last upload: raise it here.
+
+## Jñānadvāra for iPhone and Mac
+
+The same source, built with `APP_BRAND=jnanadvara` in the environment: `core/src/brand.rs` then holds its name, first
+background and password-store names. `jnanadvara.properties` holds its identifier; the version is the shared one. Build it
+in a target folder of its own. Unset, every build is Antarjāla. (Jñānadvāra for Linux is its own program, in V.)
