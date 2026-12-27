@@ -9,22 +9,31 @@ wait 1500
 go http://127.0.0.1:8766/login.html
 wait 1500
 # The menu is closed to scripts, so its roots are kept as they are made.
-js (window.roots = [], window.make = Element.prototype.attachShadow, Element.prototype.attachShadow = function (o) { var r = make.call(this, o); roots.push(r); return r }, window.said = function () { return roots.filter(function (r) { return r.host.isConnected }).map(function (r) { return Array.from(r.querySelectorAll('.n, .lbl, .vk')).map(function (e) { return e.textContent }).join(' | ') }).join('') }, 'ok') => ok
+forms (window.roots = [], window.make = Element.prototype.attachShadow, Element.prototype.attachShadow = function (o) { var r = make.call(this, o); roots.push(r); return r }, window.said = function () { return roots.filter(function (r) { return r.host.isConnected }).map(function (r) { return Array.from(r.querySelectorAll('.n, .lbl, .vk')).map(function (e) { return e.textContent }).join(' | ') }).join('') }, 0)
 js (document.getElementById('p').focus(), 'ok') => ok
 vault {"kind":"focus","mode":"pass"}
 wait 1000
-js said() => selftest-dave | Type | Type from clipboard…
+forms document.body.dataset.said = said()
+wait 500
+js document.body.dataset.said => selftest-dave | Type | Type from clipboard…
 # It and the keyboard mark stay with the field.
-js (function () { var f = document.getElementById('p').getBoundingClientRect(), m = roots.map(function (r) { return r.host }).filter(function (h) { return h.isConnected }).map(function (h) { return h.getBoundingClientRect() }).sort(function (a, b) { return b.width - a.width }); return m.length === 2 && Math.abs(m[0].left - f.left) < 2 && Math.abs(m[0].top - f.bottom - 4) < 2 && m[1].left > f.left && m[1].right <= f.right && m[1].top >= f.top - 2 ? 'in place' : JSON.stringify([f, m]) })() => in place
+forms document.body.dataset.said = (function () { var f = document.getElementById('p').getBoundingClientRect(), m = roots.map(function (r) { return r.host }).filter(function (h) { return h.isConnected }).map(function (h) { return h.getBoundingClientRect() }).sort(function (a, b) { return b.width - a.width }); return m.length === 2 && Math.abs(m[0].left - f.left) < 2 && Math.abs(m[0].top - f.bottom - 4) < 2 && m[1].left > f.left && m[1].right <= f.right && m[1].top >= f.top - 2 ? 'in place' : JSON.stringify([f, m]) })()
+wait 500
+js document.body.dataset.said => in place
 set language "de"
 vault {"kind":"focus","mode":"pass"}
 wait 1000
-js said() => selftest-dave | Tippen | Aus der Zwischenablage tippen…
+forms document.body.dataset.said = said()
+wait 500
+js document.body.dataset.said => selftest-dave | Tippen | Aus der Zwischenablage tippen…
 set language ""
 # Letter by letter.
 vault {"kind":"vtype","user":"selftest-dave"}
 wait 2500
 js document.getElementById('u').value + ' ' + document.getElementById('p').value => selftest-dave pw one "2"
 # A space in an email field, whose value leaves it out until a letter follows, keeps the order.
-js (window.u = document.getElementById('u'), u.type = 'email', u.value = '', u.focus(), Array.from('one two').forEach(function (c) { __searchVTypeChar(c) }), u.value) => one two
+js (window.u = document.getElementById('u'), u.type = 'email', u.value = '', u.focus(), 'ok') => ok
+forms Array.from('one two').forEach(function (c) { __searchVTypeChar(c) })
+wait 500
+js u.value => one two
 quit

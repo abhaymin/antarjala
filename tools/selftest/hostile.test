@@ -1,0 +1,12 @@
+# A page that asks for the clipboard and for its own saved login, with nobody pressing anything, gets nothing.
+# Run with tools/selftest/login served on 127.0.0.1:8766, and something harmless copied.
+go http://127.0.0.1:8766/login.html
+wait 1500
+vault {"kind":"sent","user":"selftest-dave","pass":"pw-1"}
+go http://127.0.0.1:8766/done.html
+wait 1500
+go http://127.0.0.1:8766/hostile.html
+wait 9000
+js 'tried ' + (n > 3) + ', got [' + seen.join() + ']' => tried true, got []
+js String(typeof window.__searchAccounts) + ' ' + typeof window.__searchFill + ' ' + typeof window.__searchVTypeChar => undefined undefined undefined
+quit

@@ -758,8 +758,13 @@ mod imp {
     use crate::web;
     use gpui_kit::*;
     use objc2::rc::Retained;
+    use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
     use objc2_foundation::{NSError, NSString};
-    use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore};
+    use objc2_web_kit::{
+        WKContentRuleList, WKContentRuleListStore, WKContentWorld, WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKUserScript,
+        WKUserScriptInjectionTime,
+    };
     use std::cell::RefCell;
     use wry::WebViewExtMacOS;
 
@@ -818,13 +823,64 @@ mod imp {
     pub fn sheets_all(_: &Browser) {}
     pub fn attach(_: &mut Browser, _: u64, _: &wry::WebView) {}
     pub const NATIVE_CONTENT_SCRIPTS: bool = false;
-    pub const NATIVE_FORMS: bool = false;
-    pub fn forms(_: &Browser, _: u64, _: &wry::WebView, _: &str) {}
+    pub const NATIVE_FORMS: bool = true;
+
+    /// The sign-in script's own world, as on Linux: the page can neither call its message handler nor reach what it
+    /// is given, and it runs only in the top frame, never in a site's frames.
+    fn forms_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
+        unsafe { WKContentWorld::worldWithName(&NSString::from_str("search-forms"), mtm) }
+    }
+
+    struct FormsIvars {
+        link: web::Link,
+        id: u64,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = FormsIvars]
+        struct FormsHandler;
+
+        unsafe impl NSObjectProtocol for FormsHandler {}
+
+        unsafe impl WKScriptMessageHandler for FormsHandler {
+            #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+            fn received(&self, _: &WKUserContentController, message: &WKScriptMessage) {
+                let Ok(text) = unsafe { message.body() }.downcast::<NSString>() else { return };
+                let (id, text) = (self.ivars().id, text.to_string());
+                self.ivars().link.send(move |b, _, cx| crate::vault::message(b, id, &text, cx));
+            }
+        }
+    );
+
+    pub fn forms(b: &Browser, id: u64, wv: &wry::WebView, js: &str) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let world = forms_world(mtm);
+        unsafe {
+            let ucc = wv.webview().configuration().userContentController();
+            let handler = FormsHandler::alloc(mtm).set_ivars(FormsIvars { link: b.link.clone(), id });
+            let handler: Retained<FormsHandler> = msg_send![super(handler), init];
+            ucc.addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*handler), &world, &NSString::from_str("searchForms"));
+            ucc.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                WKUserScript::alloc(mtm),
+                &NSString::from_str(js),
+                WKUserScriptInjectionTime::AtDocumentEnd,
+                true,
+                &world,
+            ));
+        }
+    }
     // The system's web view has passkeys of its own.
     pub const NATIVE_PASSKEYS: bool = true;
     pub fn passkeys(_: &wry::WebView, _: &str) {}
     pub fn ext_page(_: &wry::WebView, _: &[String]) {}
-    pub fn run_in_forms(_: &Browser, _: u64, _: &str) {}
+    pub fn run_in_forms(b: &Browser, id: u64, js: &str) {
+        let (Some(h), Some(mtm)) = (b.tab(id).and_then(|t| t.handle.as_ref()), MainThreadMarker::new()) else { return };
+        unsafe {
+            h.raw().webview().evaluateJavaScript_inFrame_inContentWorld_completionHandler(&NSString::from_str(js), None, &forms_world(mtm), None);
+        }
+    }
     pub fn focus_page(_: &Browser, _: u64) {}
     pub fn virtual_type_char(_: &Browser, _: u64, _: char) -> bool {
         false

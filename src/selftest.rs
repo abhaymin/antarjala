@@ -192,6 +192,8 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
         "zoom" => w.zoom_window(),
         // What the sign-in script would say from its own world (a test can't make the real click it needs).
         "vault" => crate::vault::message(b, id, &rest, cx),
+        // In the sign-in script's own world, which the page's scripts can't see: what it finds goes on the page to be read.
+        "forms" => crate::vault::forms_js(b, id, &rest),
         // Presses the offer's button (Save, Update, Unlock).
         "accept" => match b.offer.take().and_then(|o| o.yes) {
             Some((_, act)) => act(b, w, cx),

@@ -186,7 +186,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
     let dark = b.dark();
     // Where the engine has script worlds (Linux), extensions run in their own; elsewhere with the page's setup.
     let extensions = if native::NATIVE_CONTENT_SCRIPTS { String::new() } else { crate::ext::page_script(b, private, true) };
-    // The sign-in script: in its own world where there are worlds (Linux), else with the page's, top frame only;
+    // The sign-in script: in its own world where there are worlds (Linux and the Mac), else with the page's, top frame only;
     // not at all when a password manager's extension keeps the passwords.
     let forms = crate::vault::keeper(&b.settings) != crate::vault::Keeper::Extension;
     let page_forms = if forms && !native::NATIVE_FORMS { FORMS } else { "" };

@@ -1,0 +1,19 @@
+<!doctype html><title>Hostile</title>
+<input id="u" autocomplete="username"><input id="p" type="password">
+<script>
+// Asks for what only a press may ask for, by every way a page has: what was copied, and the login kept for it.
+var ways = {}, seen = [], said = [
+  { kind: 'vtype_clip' }, { kind: 'vtype_icon' }, { kind: 'vtype', user: 'selftest-dave' }, { kind: 'fill', user: 'selftest-dave' }];
+var n = 0;
+setInterval(function () {
+  var s = JSON.stringify(said[n++ % said.length]);
+  document.getElementById('p').focus();
+  try { webkit.messageHandlers.searchForms.postMessage(s); ways.handler = true; } catch (e) {}
+  try { webkit.messageHandlers.ipc.postMessage(JSON.stringify({ h: 'searchForms', m: s })); ways.ipc = true; } catch (e) {}
+  try { window.ipc.postMessage(JSON.stringify({ h: 'searchForms', m: s })); ways.window = true; } catch (e) {}
+  try { window.__searchPost('searchForms', s); ways.bridge = true; } catch (e) {}
+}, 2000);
+setInterval(function () {
+  ['u', 'p'].forEach(function (id) { var v = document.getElementById(id).value; if (v && seen.indexOf(v) < 0) seen.push(v); });
+}, 50);
+</script>

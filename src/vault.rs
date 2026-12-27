@@ -582,7 +582,7 @@ fn show_accounts(b: &Browser, id: u64, url: &str, users: &[String], locked: Opti
     forms_js(b, id, &address::only_at(url, &js));
 }
 
-fn forms_js(b: &Browser, id: u64, js: &str) {
+pub fn forms_js(b: &Browser, id: u64, js: &str) {
     if crate::native::NATIVE_FORMS {
         crate::native::run_in_forms(b, id, js);
     } else {
