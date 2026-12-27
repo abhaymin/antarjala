@@ -1230,7 +1230,9 @@ final class Settings: NSObject, PHPickerViewControllerDelegate {
         Sheet({ Core.word("About") }, behind: behind) { _ in
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
             return [Sheet.card([
-                Sheet.block("Antarjāla " + version, Core.word("“The net between”: a quiet web browser. Your phone's own web engine draws the pages.")),
+                Sheet.block(Core.name + " " + version, Core.word(Core.name == "Jñānadvāra"
+                    ? "“The door of knowledge”: a quiet web browser. Your phone's own web engine draws the pages."
+                    : "“The net between”: a quiet web browser. Your phone's own web engine draws the pages.")),
                 Sheet.block(Core.word("Credits"), Core.word("Reader script and ad-block rules come from Search by Office Commun, MIT licence.")),
             ])]
         }

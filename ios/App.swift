@@ -14,6 +14,9 @@ enum Core {
         return answer as? [String: Any] ?? [:]
     }
 
+    /// The app's own name: Antarjāla, or Jñānadvāra from the same source.
+    static let name = Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "Antarjāla"
+
     /// A label in the language in use.
     static func word(_ en: String) -> String { ask("word", ["text": en])["text"] as? String ?? en }
 

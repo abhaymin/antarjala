@@ -72,7 +72,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
     private func back() {
         guard putAway > 0 else { return }
         putAway = 0
-        say(Core.word("Downloads were paused while Antarjāla was away. Resume them in Downloads."))
+        say(Core.word("Downloads were paused while Antarjāla was away. Resume them in Downloads.").replacingOccurrences(of: "Antarjāla", with: Core.name))
     }
 
     func take(_ download: WKDownload, secret: Bool) {

@@ -1,13 +1,15 @@
 #!/bin/bash
 # Plays phone.test on an iPhone simulator that is open, and keeps a picture at each MARK.
-#   ios/build.sh --selftest && [TEST=phone-tabs.test] [KEEP=1, the app and what it saved] [ARGS="-AppleLanguages (ur)"] tools/selftest/run-ios.sh <out-dir>
+#   [APP_BRAND=jnanadvara, for both] ios/build.sh --selftest && [TEST=phone-tabs.test] [KEEP=1, the app and what it saved] [ARGS="-AppleLanguages (ur)"] tools/selftest/run-ios.sh <out-dir>
 set -u
-R=$1; D=$(cd "$(dirname "$0")" && pwd); P=com.abhaymenon.antarjala; rm -rf "$R"; mkdir -p "$R"
+D=$(cd "$(dirname "$0")" && pwd); R=$D/../..; . "$R/os/brand.sh"; P=$APP_ID; R=$1; rm -rf "$R"; mkdir -p "$R"
 python3 -I "$D/serve.py" 8765 "$D/phone" >/dev/null 2>&1 & WEB=$!
 trap 'kill $WEB 2>/dev/null; xcrun simctl terminate booted $P 2>/dev/null' EXIT
 [ -n "${KEEP:-}" ] || xcrun simctl uninstall booted $P 2>/dev/null
-xcrun simctl install booted "$D/../../ios/build/Antarjala.app" || exit 1
-export SIMCTL_CHILD_SCRIPT=$D/${TEST:-phone.test}
+xcrun simctl install booted "$D/../../ios/build$SUB/Antarjala.app" || exit 1
+# The tests are written with Antarjāla's name.
+sed "s/Antarjāla/$NAME/g" "$D/${TEST:-phone.test}" > "$R/script.test"
+export SIMCTL_CHILD_SCRIPT=$(cd "$R" && pwd)/script.test
 while IFS= read -r line; do
   line=${line%$'\r'}
   case "$line" in
