@@ -1070,7 +1070,7 @@ class MainActivity : Activity() {
         val rest = said.optString("whole")
         if (grown && !said.isNull("whole") && rest.length > text.length) {
             filling = true
-            field.setText(text + rest.substring(text.length))
+            field.text.append(rest, text.length, rest.length)   // setText would start the keyboard over, and it can lose the next letter
             field.setSelection(text.length, field.length())
             filling = false
             whole = true
