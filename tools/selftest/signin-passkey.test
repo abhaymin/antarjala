@@ -1,0 +1,48 @@
+# A passkey made, then picked in the list under the field (see signin.py).
+set passwords "bitwarden"
+set vault_require_https false
+set password_saving "ask"
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+click choice bw-preset Custom
+wait 600
+click bw-server
+type http://localhost:8233
+click bw-email
+type sign@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 6000
+expect part button Lock
+key Close
+wait 600
+go http://localhost:8795/passkey
+wait 1000
+js void make() => undefined
+expect passkey Save a passkey for ann on localhost to Bitwarden?
+click button Save
+wait 3000
+js r => public-key
+go http://localhost:8795/passkey
+wait 1000
+js r + '-' => -
+pageclick 120 117
+mark passkey
+pageclick 120 157
+expect passkey Sign in to localhost as ann with your passkey?
+# Not now: the page isn't told no, and it can be picked again.
+click button Not now
+wait 700
+js r + '-' => -
+pageclick 120 117
+wait 300
+pageclick 120 157
+click button Sign in
+wait 2500
+js r => public-key
+quit

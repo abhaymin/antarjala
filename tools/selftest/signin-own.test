@@ -1,0 +1,64 @@
+# The browser's own store, over the addresses of one site: signin.py serves the pages; no password manager.
+set passwords "browser"
+set vault_require_https false
+set password_saving "ask"
+go http://own.localhost:8795/first
+wait 1000
+js document.getElementById("u").value = "me@example.local" => me
+pageclick 120 317
+wait 1500
+js document.getElementById("p").value = "pw-main" => pw
+pageclick 120 317
+wait 2000
+expect offer Save the password for me@example.local on own.localhost
+accept
+wait 1500
+# Offered on a part of the site, and not kept twice.
+go http://in.own.localhost:8795/plain
+wait 1000
+pageclick 120 57
+pagekey Return
+wait 800
+js document.getElementById("u").value + "/" + document.getElementById("p").value => me@example.local/pw-main
+go http://in.own.localhost:8795/first
+wait 1000
+js document.getElementById("u").value = "me@example.local" => me
+pageclick 120 317
+wait 1500
+js document.getElementById("p").value = "pw-main" => pw
+pageclick 120 317
+wait 2000
+expect nooffer Save
+# Another password there is kept beside the first.
+go http://in.own.localhost:8795/first
+wait 1000
+js document.getElementById("u").value = "me@example.local" => me
+pageclick 120 317
+wait 1500
+js document.getElementById("p").value = "pw-part" => pw
+pageclick 120 317
+wait 2000
+expect offer Save the password for me@example.local on in.own.localhost
+accept
+wait 1500
+go http://in.own.localhost:8795/plain
+wait 1000
+pageclick 120 57
+pagekey Return
+wait 800
+js document.getElementById("u").value + "/" + document.getElementById("p").value => me@example.local/pw-part
+go http://in.own.localhost:8795/plain
+wait 1000
+pageclick 120 57
+mark both
+pagekey Down
+pagekey Return
+wait 800
+js document.getElementById("u").value + "/" + document.getElementById("p").value => me@example.local/pw-main
+go http://own.localhost:8795/plain
+wait 1000
+pageclick 120 57
+pagekey Return
+wait 800
+js document.getElementById("u").value + "/" + document.getElementById("p").value => me@example.local/pw-main
+quit

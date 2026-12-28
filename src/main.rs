@@ -80,6 +80,20 @@ pub fn glass_region(window: &Window) -> [i64; 4] {
     [left as i64, top as i64, w.max(0.) as i64, h.max(0.) as i64]
 }
 
+/// The app, its version, and that it is a trial where it is one (build.rs).
+pub const ABOUT: &str = concat!("Antarjāla ", env!("CARGO_PKG_VERSION"), env!("TRIAL"));
+
+/// What draws the pages, for a crash log.
+fn engine() -> String {
+    #[cfg(target_os = "linux")]
+    return unsafe {
+        use webkit2gtk::ffi::{webkit_get_major_version, webkit_get_micro_version, webkit_get_minor_version};
+        format!("WebKitGTK {}.{}.{}", webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version())
+    };
+    #[cfg(not(target_os = "linux"))]
+    "The system's web engine".into()
+}
+
 fn main() {
     let _ = antarjala_core::tls_provider().install_default();
     let given: Vec<String> = std::env::args().skip(1).collect();
@@ -93,6 +107,7 @@ fn main() {
             return;
         }
     }
+    let crashed = antarjala_core::crash::watch(ABOUT, &engine());
     app().run(move |cx| {
         gpui_kit::init(cx);
         let options = WindowOptions {
@@ -146,6 +161,10 @@ fn main() {
                     mcp::start_live_server();
                 }
                 selftest::start(b, cx);
+                if crashed {
+                    let report: browser::Act = std::rc::Rc::new(|b, w, cx| b.report_crash(w, cx));
+                    b.offer("Something went wrong last time. A crash log is kept on this device", Some(("Report…", report)), cx);
+                }
             });
         });
         cx.on_window_closed(|cx, _| cx.quit()).detach();

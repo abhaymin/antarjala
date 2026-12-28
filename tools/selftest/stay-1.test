@@ -1,0 +1,36 @@
+# Staying unlocked over a restart, and crash logs: TEST="stay-1 stay-2 stay-3 stay-4", over signin.py's server and pages.
+# Signed in, the choice made, and then the browser crashes as the web engine would have it.
+set passwords "bitwarden"
+set vault_require_https false
+# 0: it never locks by itself.
+set vault_lock_minutes 0
+set password_saving "ask"
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+click choice bw-preset Custom
+wait 600
+click bw-server
+type http://localhost:8233
+click bw-email
+type sign@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 6000
+expect part button Lock
+expect setting vault_stay_open false
+click find-setting
+press mod-a
+type Stay unlocked
+wait 900
+mark choice
+click switch set-stay-open
+wait 1500
+expect setting vault_stay_open true
+key Close
+wait 600
+crash native

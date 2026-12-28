@@ -1,0 +1,92 @@
+# One manager in use, two more to look in: Bitwarden, then the browser's own store, and the other way round (see signin.py).
+set passwords "browser"
+set vault_require_https false
+set password_saving "ask"
+go http://own.localhost:8795/first
+wait 1000
+js document.getElementById("u").value = "me@example.local" => me
+pageclick 120 317
+wait 1500
+js document.getElementById("p").value = "pw-main" => pw
+pageclick 120 317
+wait 2000
+expect offer Save the password for me@example.local on own.localhost
+accept
+wait 1500
+# The browser's own first, Bitwarden second.
+settings
+section passwords
+click choice keeper-second Bitwarden / Vaultwarden
+wait 800
+mark settings-own
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+click choice bw-preset Custom
+wait 600
+click bw-server
+type http://localhost:8233
+click bw-email
+type sign@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 6000
+click find-setting
+press mod-a
+press backspace
+wait 800
+key Close
+wait 600
+go http://same.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 600
+mark look-bitwarden
+# Enter stays the page's: it never opens another manager by itself.
+pagekey Return
+wait 1000
+js document.getElementById("u").value.length => 0
+pageclick 120 57
+wait 600
+pagekey Down
+pagekey Return
+wait 1500
+mark in-bitwarden
+pagekey Return
+wait 1000
+js document.getElementById("u").value + "/" + document.getElementById("p").value => same@example.local/pw-same@example.local
+# Signing in with it is no reason to save it here too; another password is.
+js (document.forms[0].requestSubmit(), "sent") => sent
+wait 2000
+expect nooffer Save
+# Bitwarden in use: the browser's own is still there, last.
+settings
+section passwords
+click choice keeper Bitwarden / Vaultwarden
+wait 1000
+mark settings-bitwarden
+key Close
+wait 600
+go http://own.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 1200
+mark look-own
+pagekey Down
+pagekey Return
+wait 1200
+mark in-own
+pagekey Return
+wait 800
+js document.getElementById("u").value + "/" + document.getElementById("p").value => me@example.local/pw-main
+# And one Bitwarden has comes from it, as before.
+go http://same.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 1200
+pagekey Return
+wait 1000
+js document.getElementById("u").value + "/" + document.getElementById("p").value => same@example.local/pw-same@example.local
+quit

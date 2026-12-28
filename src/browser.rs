@@ -268,6 +268,9 @@ pub enum Mode {
     Tabs,
 }
 
+/// Where a crash may be told of, by hand.
+pub const REPORT_URL: &str = "https://github.com/abhaymin/antarjala/issues/new?title=Crash+report";
+
 pub type Act = Rc<dyn Fn(&mut Browser, &mut Window, &mut Context<Browser>)>;
 
 /// What a right-click opened a menu on.
@@ -396,6 +399,8 @@ pub struct Browser {
     pub passkey: Option<crate::vault::PasskeyAsk>,
     /// The tab whose page may ask next, and the code only its top frame was told.
     pub passkey_code: (u64, String, String),
+    /// By tab: a page's request that waits for a passkey to be picked under its field (its number, address, options).
+    pub passkey_waits: std::collections::HashMap<u64, (u64, String, serde_json::Value)>,
     pub stamp: u64,
 
     pub web: Web,
@@ -404,7 +409,7 @@ pub struct Browser {
     pub reading: Vec<u64>,
     pub dusk_paused: bool,
     pub floating: Option<native::Floating>,
-    pub vault_pending: Option<(u64, String, String, String)>,
+    pub vault_pending: Option<(u64, String, String, String, String)>,
     /// Persistent non-intrusive pending save/update indicator that stays even after navigating away.
     pub vault_save: Option<PendingSave>,
     /// Active in-memory virtual keyboard typing session (zeroed on drop).
@@ -415,6 +420,11 @@ pub struct Browser {
     pub vault_items: std::collections::HashMap<u64, Vec<crate::vault::Item>>,
     /// Last (host, user) sent or filled in each tab, so a second-screen TOTP step prioritizes it.
     pub vault_last_user: std::collections::HashMap<u64, (String, String)>,
+    /// Whose list is being answered: "" the manager in use, "second" or "own" (vault::as_keeper), and the one in use meanwhile.
+    pub vault_by: String,
+    pub vault_used: Option<(String, String)>,
+    /// A password filled in from one of the other two, by tab.
+    pub vault_lent: std::collections::HashMap<u64, antarjala_core::crypto::Secret<String>>,
     /// Bitwarden 2FA providers requested during direct sign-in.
     pub bw_two_factor: Vec<antarjala_core::bitwarden::TwoFactorProvider>,
     /// The master password while the server waits for a two-factor code; forgotten once signed in or refused.
@@ -443,6 +453,14 @@ pub struct Browser {
     pub ai_input: Entity<InputState>,
     /// Sync UI status line & cached peer devices.
     pub sync_status_msg: String,
+    /// The place Settings shows (0 the first), what is typed for it and not saved yet, and whether its boxes are to be filled again.
+    pub sync_at: usize,
+    pub sync_draft: Option<store::SyncPlace>,
+    pub sync_fill: bool,
+    /// Logins read from another manager's file, until they are added or not.
+    pub bring: Option<crate::vault::Bring>,
+    /// Other browsers' bookmarks on this computer, looked for when Settings or the bookmarks open.
+    pub near: Vec<(String, Vec<store::Bookmark>)>,
     pub last_auto_sync: u64,
     pub other_devices: Vec<antarjala_core::sync::OtherDevice>,
     pub dragging: Option<&'static str>,
@@ -620,6 +638,7 @@ impl Browser {
             passkey: None,
             row_over: None,
             passkey_code: Default::default(),
+            passkey_waits: Default::default(),
             offer_keeper: Default::default(),
             stamp: 0,
             web: Web::new(),
@@ -634,6 +653,9 @@ impl Browser {
             clip_pass: None,
             vault_items: Default::default(),
             vault_last_user: Default::default(),
+            vault_by: String::new(),
+            vault_used: None,
+            vault_lent: Default::default(),
             bw_two_factor: vec![],
             bw_held: String::new(),
             bw_busy: false,
@@ -653,6 +675,11 @@ impl Browser {
             ai_history: vec![],
             ai_input,
             sync_status_msg: String::new(),
+            sync_at: 0,
+            sync_draft: None,
+            sync_fill: false,
+            bring: None,
+            near: vec![],
             last_auto_sync: store::now(),
             other_devices: antarjala_core::sync::other_devices(),
             dragging: None,
@@ -675,6 +702,7 @@ impl Browser {
         };
         b.offer_keeper = (b.settings.passwords.clone(), b.settings.password_app.clone());
         b.restore();
+        crate::vault::resume(&b, cx);
         web::prepare(&mut b);
         // Drain IPC / MCP UI requests every 60 ms.
         cx.spawn_in(window, async move |this, cx| loop {
@@ -954,6 +982,10 @@ impl Browser {
         let prev = self.active();
         let was_blank = self.tab(prev).map_or(false, |t| t.url.is_empty());
         let changed = prev != id;
+        // What was looked for is on the page left behind.
+        if changed {
+            self.close_find(cx);
+        }
         if changed && self.vtype.is_some() {
             crate::vault::virtual_type_cancel(self, true, cx);
         }
@@ -1313,6 +1345,21 @@ impl Browser {
         self.offer(text, None, cx);
     }
 
+    /// The newest crash log on the clipboard, and the page to report it on. Nothing goes until the person puts it there.
+    pub fn report_crash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_crash(cx);
+        let id = self.new_tab(REPORT_URL, false, None);
+        self.select(id, window, cx);
+        self.note("Crash log copied. Read it, then paste it in the report: anyone can see it there", cx);
+    }
+
+    pub fn copy_crash(&mut self, cx: &mut Context<Self>) {
+        if let Some(log) = antarjala_core::crash::latest() {
+            cx.write_to_clipboard(ClipboardItem::new_string(log));
+            self.note("Crash log copied", cx);
+        }
+    }
+
     // ---- the field (Ctrl+L, Ctrl+T) and the switcher (Ctrl+K) ----
 
     pub fn open_field(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
@@ -1515,6 +1562,9 @@ impl Browser {
             self.settings_section = "extensions".into();
             return self.open_settings(window, cx);
         }
+        if which == "bookmarks" {
+            self.near = antarjala_core::marks::nearby(&store::home());
+        }
         if which == "ai" && self.settings.ai_docked {
             if self.panel.as_deref() == Some("ai") {
                 self.panel = None;
@@ -1540,6 +1590,8 @@ impl Browser {
             }
             return;
         }
+        // The card stands where find is.
+        self.close_find(cx);
         self.field_open = false;
         self.refocus = false;
         self.panel = Some(which.to_string());
@@ -1559,6 +1611,7 @@ impl Browser {
     }
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.near = antarjala_core::marks::nearby(&store::home());
         self.open_own(SETTINGS_URL, "Settings", window, cx);
     }
 
@@ -1580,9 +1633,22 @@ impl Browser {
 
     /// Settings' boxes, made the first time its tab is shown (opened, or restored with the session).
     fn ensure_settings_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let fill_sync = std::mem::take(&mut self.sync_fill);
         if !self.settings_inputs.is_empty() {
+            if fill_sync {
+                let p = self.sync_place();
+                let port = if p.nas_port == 0 { String::new() } else { p.nas_port.to_string() };
+                for (k, v) in [
+                    ("sync_folder", p.folder.as_str()), ("sync_webdav_url", &p.webdav_url), ("sync_webdav_user", &p.webdav_user), ("sync_webdav_pass", ""),
+                    ("sync_oauth_client_id", &p.oauth_client_id), ("sync_oauth_client_secret", ""), ("sync_oauth_token", ""), ("sync_nas_host", &p.nas_host),
+                    ("sync_nas_port", &port), ("sync_nas_user", &p.nas_user), ("sync_nas_pass", ""), ("sync_nas_share", &p.nas_share), ("sync_nas_path", &p.nas_path), ("sync_ssh_key", &p.ssh_key),
+                ] {
+                    self.sync_input(k, v, window, cx);
+                }
+            }
             return;
         }
+        let place = self.sync_place();
         {
             let engine_hint = fill("Custom engine: {example}", &[("example", "kagi.com/search?q=%s")]);
             let fields = [
@@ -1601,20 +1667,20 @@ impl Browser {
                 ("bw_ca_pem", self.settings.bitwarden_ca_pem.clone(), "/path/to/ca.pem (optional)"),
                 ("vault_master", String::new(), "Master password"),
                 ("vault_master_new", String::new(), "New master password"),
-                ("sync_folder", self.settings.sync_folder.clone(), "/path/to/synced-folder"),
-                ("sync_webdav_url", self.settings.sync_webdav_url.clone(), "https://nas.example.com/dav"),
-                ("sync_webdav_user", self.settings.sync_webdav_user.clone(), "Username"),
+                ("sync_folder", place.folder.clone(), "/path/to/synced-folder"),
+                ("sync_webdav_url", place.webdav_url.clone(), "https://nas.example.com/dav"),
+                ("sync_webdav_user", place.webdav_user.clone(), "Username"),
                 ("sync_webdav_pass", String::new(), "WebDAV password"),
-                ("sync_oauth_client_id", self.settings.sync_oauth_client_id.clone(), "OAuth Client ID (optional if built-in)"),
+                ("sync_oauth_client_id", place.oauth_client_id.clone(), "OAuth Client ID (optional if built-in)"),
                 ("sync_oauth_client_secret", String::new(), "OAuth Client Secret (optional, kept private)"),
                 ("sync_oauth_token", String::new(), "Access token (optional manual override)"),
-                ("sync_nas_host", self.settings.sync_nas_host.clone(), "nas.local or 192.168.1.10"),
-                ("sync_nas_port", if self.settings.sync_nas_port == 0 { String::new() } else { self.settings.sync_nas_port.to_string() }, "Port (default: 22 / 21 / 445 / 2049)"),
-                ("sync_nas_user", self.settings.sync_nas_user.clone(), "Username"),
+                ("sync_nas_host", place.nas_host.clone(), "nas.local or 192.168.1.10"),
+                ("sync_nas_port", if place.nas_port == 0 { String::new() } else { place.nas_port.to_string() }, "Port (default: 22 / 21 / 445 / 2049)"),
+                ("sync_nas_user", place.nas_user.clone(), "Username"),
                 ("sync_nas_pass", String::new(), "NAS password (kept private)"),
-                ("sync_nas_share", self.settings.sync_nas_share.clone(), "Share name or NFS export (/volume1/sync)"),
-                ("sync_nas_path", self.settings.sync_nas_path.clone(), "Remote subfolder or local mount path"),
-                ("sync_ssh_key", self.settings.sync_ssh_key.clone(), "~/.ssh/id_ed25519 (optional)"),
+                ("sync_nas_share", place.nas_share.clone(), "Share name or NFS export (/volume1/sync)"),
+                ("sync_nas_path", place.nas_path.clone(), "Remote subfolder or local mount path"),
+                ("sync_ssh_key", place.ssh_key.clone(), "~/.ssh/id_ed25519 (optional)"),
                 ("sync_passphrase", String::new(), "Encryption passphrase (min 8 chars)"),
                 ("sync_device_name", self.settings.sync_device_name.clone(), "Linux Laptop"),
                 ("ai_endpoint", self.settings.ai_endpoint.clone(), "http://127.0.0.1:11434"),
@@ -1655,16 +1721,16 @@ impl Browser {
                             "bw_server" => b.settings.bitwarden_server = v.trim().trim_end_matches('/').to_string(),
                             "bw_email" => b.settings.bitwarden_email = v.trim().to_string(),
                             "bw_ca_pem" => b.settings.bitwarden_ca_pem = v.trim().to_string(),
-                            "sync_folder" => b.settings.sync_folder = v.trim().to_string(),
-                            "sync_webdav_url" => b.settings.sync_webdav_url = v.trim().trim_end_matches('/').to_string(),
-                            "sync_webdav_user" => b.settings.sync_webdav_user = v.trim().to_string(),
-                            "sync_oauth_client_id" => b.settings.sync_oauth_client_id = v.trim().to_string(),
-                            "sync_nas_host" => b.settings.sync_nas_host = v.trim().to_string(),
-                            "sync_nas_port" => b.settings.sync_nas_port = v.trim().parse().unwrap_or(0),
-                            "sync_nas_user" => b.settings.sync_nas_user = v.trim().to_string(),
-                            "sync_nas_share" => b.settings.sync_nas_share = v.trim().to_string(),
-                            "sync_nas_path" => b.settings.sync_nas_path = v.trim().to_string(),
-                            "sync_ssh_key" => b.settings.sync_ssh_key = v.trim().to_string(),
+                            "sync_folder" => b.sync_change(|p| p.folder = v.trim().to_string()),
+                            "sync_webdav_url" => b.sync_change(|p| p.webdav_url = v.trim().trim_end_matches('/').to_string()),
+                            "sync_webdav_user" => b.sync_change(|p| p.webdav_user = v.trim().to_string()),
+                            "sync_oauth_client_id" => b.sync_change(|p| p.oauth_client_id = v.trim().to_string()),
+                            "sync_nas_host" => b.sync_change(|p| p.nas_host = v.trim().to_string()),
+                            "sync_nas_port" => b.sync_change(|p| p.nas_port = v.trim().parse().unwrap_or(0)),
+                            "sync_nas_user" => b.sync_change(|p| p.nas_user = v.trim().to_string()),
+                            "sync_nas_share" => b.sync_change(|p| p.nas_share = v.trim().to_string()),
+                            "sync_nas_path" => b.sync_change(|p| p.nas_path = v.trim().to_string()),
+                            "sync_ssh_key" => b.sync_change(|p| p.ssh_key = v.trim().to_string()),
                             "sync_device_name" => b.settings.sync_device_name = v.trim().to_string(),
                             "ai_endpoint" => b.settings.ai_endpoint = v.trim().trim_end_matches('/').to_string(),
                             "ai_model" => b.settings.ai_model = v.trim().to_string(),
@@ -1729,6 +1795,10 @@ impl Browser {
     }
 
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A blank tab and the app's own pages have nothing it could look in.
+        if self.tab(self.active()).is_none_or(|t| t.url.is_empty() || own_page(&t.url)) {
+            return;
+        }
         self.find_open = true;
         self.refocus = false;
         self.overlay();
@@ -2007,6 +2077,9 @@ impl Browser {
     /// × on a tile: out of Home, and so off the new tab.
     pub fn remove_tile(&mut self, url: &str, cx: &mut Context<Self>) {
         self.bookmarks.retain(|b| !(is_tile(b) && b.url == url));
+        if !self.bookmarks.iter().any(|b| b.url == url) {
+            antarjala_core::sync::mark_bookmark_deleted(url);
+        }
         self.save_soon(cx);
         cx.notify();
     }
@@ -2072,18 +2145,69 @@ impl Browser {
         }
     }
 
+    /// The sync place Settings shows, with what is typed for it.
+    pub fn sync_place(&self) -> store::SyncPlace {
+        self.sync_draft.clone().unwrap_or_else(|| self.settings.sync_place(self.sync_at))
+    }
+
+    pub fn sync_change(&mut self, change: impl FnOnce(&mut store::SyncPlace)) {
+        let was = self.sync_place();
+        let mut p = was.clone();
+        change(&mut p);
+        if p != was {
+            self.sync_draft = Some(p);
+        }
+    }
+
+    /// Settings shows another place, or the one it shows as it is kept.
+    pub fn sync_show(&mut self, at: usize) {
+        self.sync_at = at;
+        self.sync_draft = None;
+        self.sync_fill = true;
+        self.sync_status_msg.clear();
+    }
+
+    /// This place no longer gets a copy; the ones after it move up.
+    pub fn sync_remove(&mut self, cx: &mut Context<Self>) {
+        self.sync_let_go();
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    pub fn sync_let_go(&mut self) {
+        if self.sync_at <= self.settings.sync_more.len() && antarjala_core::sync::remove_place(self.sync_at).is_ok() {
+            // What sync wrote, and nothing else: the rest here may be newer than the file.
+            self.sync_take();
+        }
+        if self.settings.sync_mode == "off" {
+            self.other_devices.clear();
+        }
+        self.sync_show(0);
+    }
+
+    /// The core's word on where sync goes.
+    pub fn sync_take(&mut self) {
+        let s = store::load_settings();
+        for n in 0..store::SYNC_PLACES {
+            if n <= s.sync_more.len() {
+                self.settings.set_sync_place(n, s.sync_place(n));
+            }
+        }
+        self.settings.sync_more.truncate(s.sync_more.len());
+        self.settings.sync_include_vault = s.sync_include_vault;
+        self.settings.sync_device_name = s.sync_device_name;
+    }
+
     pub fn start_sync_oauth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = self.settings.sync_mode.clone();
+        let mode = self.sync_place().mode;
         let get = |b: &Browser, k: &str, cx: &Context<Browser>| {
             b.settings_inputs.iter().find(|(key, _)| key == k).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default()
         };
         let cid = get(self, "sync_oauth_client_id", cx);
         let csec = get(self, "sync_oauth_client_secret", cx);
         self.sync_input("sync_oauth_client_secret", "", window, cx);
-        match antarjala_core::sync::start_oauth_login(&mode, &cid, &csec) {
+        match antarjala_core::sync::start_oauth_login(self.sync_at, &mode, &cid, &csec) {
             Ok(start) => {
-                self.settings.sync_oauth_client_id = cid.trim().to_string();
-                self.save_soon(cx);
                 self.sync_status_msg = tr("Waiting for browser authorization…").into();
                 self.note("Waiting for browser authorization…", cx);
                 let id = self.new_tab(&start.auth_url, false, None);
@@ -2122,6 +2246,23 @@ impl Browser {
         cx.notify();
     }
 
+    /// What a sync brought, and the places it couldn't reach.
+    fn sync_done(&mut self, rep: &antarjala_core::sync::SyncReport, had: &[store::Bookmark], cx: &mut Context<Self>) {
+        // One changed here meanwhile stays; what came is there again at the next sync.
+        if self.bookmarks == had {
+            self.bookmarks = store::load("bookmarks.json");
+        }
+        self.hidden = store::load("hidden.json");
+        if rep.keywords_merged > 0 {
+            self.settings.keywords = store::load_settings().keywords;
+        }
+        self.other_devices = antarjala_core::sync::other_devices();
+        self.sync_status_msg = fill("Synced ({p} devices, {b} bookmarks)", &[("p", &rep.peers_seen.to_string()), ("b", &rep.bookmarks_merged.to_string())]);
+        if let Some((n, why)) = rep.failed.first() {
+            self.note(&fill("Sync place {n} couldn't be reached: {why}", &[("n", &n.to_string()), ("why", tr(why))]), cx);
+        }
+    }
+
     pub fn sync_now(&mut self, cx: &mut Context<Self>) {
         let tabs: Vec<antarjala_core::sync::SyncTab> = self
             .spaces
@@ -2130,6 +2271,7 @@ impl Browser {
             .filter(|t| !t.private && (t.url.starts_with("http://") || t.url.starts_with("https://")))
             .map(|t| antarjala_core::sync::SyncTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned })
             .collect();
+        let had = self.bookmarks.clone();
         self.sync_status_msg = tr("Syncing…").into();
         cx.notify();
         std::thread::spawn(move || {
@@ -2137,12 +2279,10 @@ impl Browser {
             crate::ipc::post_ui(move |b, _, cx| {
                 match res {
                     Ok(rep) => {
-                        b.bookmarks = store::load("bookmarks.json");
-                        b.settings = store::load_settings();
-                        b.hidden = store::load("hidden.json");
-                        b.other_devices = antarjala_core::sync::other_devices();
-                        b.sync_status_msg = fill("Synced ({p} devices, {b} bookmarks)", &[("p", &rep.peers_seen.to_string()), ("b", &rep.bookmarks_merged.to_string())]);
-                        b.note("Sync complete", cx);
+                        b.sync_done(&rep, &had, cx);
+                        if rep.failed.is_empty() {
+                            b.note("Sync complete", cx);
+                        }
                     }
                     Err(e) => {
                         b.sync_status_msg = e.clone();
@@ -2490,16 +2630,16 @@ impl Browser {
             .filter(|t| !t.private && (t.url.starts_with("http://") || t.url.starts_with("https://")))
             .map(|t| antarjala_core::sync::SyncTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned })
             .collect();
+        let had = self.bookmarks.clone();
         std::thread::spawn(move || {
-            if let Ok(rep) = antarjala_core::sync::sync_now(tabs) {
-                crate::ipc::post_ui(move |b, _, cx| {
-                    b.bookmarks = store::load("bookmarks.json");
-                    b.hidden = store::load("hidden.json");
-                    b.other_devices = antarjala_core::sync::other_devices();
-                    b.sync_status_msg = fill("Synced ({p} devices, {b} bookmarks)", &[("p", &rep.peers_seen.to_string()), ("b", &rep.bookmarks_merged.to_string())]);
-                    cx.notify();
-                });
-            }
+            // Why it couldn't is in each place's status.
+            let rep = antarjala_core::sync::sync_now(tabs).ok();
+            crate::ipc::post_ui(move |b, _, cx| {
+                if let Some(rep) = &rep {
+                    b.sync_done(rep, &had, cx);
+                }
+                cx.notify();
+            });
         });
         let _ = cx;
     }
@@ -2777,6 +2917,9 @@ impl Browser {
             self.settings_inputs.clear();
             self.ensure_settings_inputs(window, cx);
         }
+        if self.sync_fill {
+            self.ensure_settings_inputs(window, cx);
+        }
         web::theme(self, cx);
         web::tune_all(self);
         web::dusk_all(self);
@@ -3040,6 +3183,7 @@ impl Browser {
             PasteGo => self.paste_and_go(window, cx),
             VirtualType => crate::vault::virtual_type_clipboard(self, id, window, cx),
             History => self.open_panel("history", window, cx),
+            Bookmarks => self.open_panel("bookmarks", window, cx),
             Downloads => self.open_panel("downloads", window, cx),
             Settings => self.open_panel("settings", window, cx),
             Passwords => self.open_panel("passwords", window, cx),

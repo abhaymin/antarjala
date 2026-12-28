@@ -85,7 +85,7 @@ pub fn tr(en: &str) -> &str {
 }
 
 /// What the menu under a sign-in field on a page says (`shared/forms.js`), in the language chosen.
-pub const MENU: [&str; 10] = [
+pub const MENU: [&str; 16] = [
     "Vault is locked",
     "Unlock vault",
     "{name} is locked",
@@ -96,6 +96,12 @@ pub const MENU: [&str; 10] = [
     "Type",
     "Type with the virtual keyboard",
     "(no name)",
+    "No login saved for {name}",
+    "Choose a passkey for {site}",
+    "Look in {name}…",
+    "Look in this browser…",
+    "This browser",
+    "No code saved for {name}",
 ];
 
 /// Those words as the script takes them: the English, and what to show for it.

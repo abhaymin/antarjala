@@ -46,11 +46,28 @@ pub struct SyncStatus {
     pub include_vault: bool,
     pub other_devices: usize,
     pub oauth_connected: bool,
+    /// The first, second and third place.
+    pub places: Vec<PlaceStatus>,
     pub target_summary: String,
+}
+
+const NO_PLACE: &str = "No such sync place";
+
+/// How one of the places does: when it last got a copy, and why not since.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct PlaceStatus {
+    pub mode: String,
+    pub target: String,
+    pub last_sync: u64,
+    pub error: String,
+    pub oauth_connected: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct SyncConfig {
+    /// Which place this is for: 0 the first, 1 and 2 the backups.
+    pub place: usize,
     pub mode: String,
     pub passphrase: String,
     pub folder: String,
@@ -75,6 +92,7 @@ pub struct SyncConfig {
 impl Default for SyncConfig {
     fn default() -> Self {
         Self {
+            place: 0,
             mode: "off".into(),
             passphrase: String::new(),
             folder: String::new(),
@@ -108,6 +126,8 @@ pub struct SyncReport {
     pub hidden_merged: usize,
     pub vault_updated: bool,
     pub last_sync: u64,
+    /// Places that couldn't be reached, 1 to 3, and why. The others have their copy.
+    pub failed: Vec<(usize, String)>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -124,6 +144,57 @@ struct SyncKeyFile {
     oauth_access_token: String,
     oauth_refresh_token: String,
     oauth_expires_at: u64,
+    /// The second and third place's own passwords and tokens.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    more: Vec<PlaceSecrets>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+struct PlaceSecrets {
+    webdav_password: String,
+    nas_password: String,
+    oauth_provider: String,
+    oauth_client_secret: String,
+    oauth_access_token: String,
+    oauth_refresh_token: String,
+    oauth_expires_at: u64,
+}
+
+impl SyncKeyFile {
+    /// Changes places with the first: done twice, all is as it was.
+    fn swap(&mut self, n: usize) {
+        use std::mem::swap;
+        if n == 0 {
+            return;
+        }
+        if self.more.len() < n {
+            self.more.resize(n, PlaceSecrets::default());
+        }
+        let mut m = std::mem::take(&mut self.more[n - 1]);
+        swap(&mut self.webdav_password, &mut m.webdav_password);
+        swap(&mut self.nas_password, &mut m.nas_password);
+        swap(&mut self.oauth_provider, &mut m.oauth_provider);
+        swap(&mut self.oauth_client_secret, &mut m.oauth_client_secret);
+        swap(&mut self.oauth_access_token, &mut m.oauth_access_token);
+        swap(&mut self.oauth_refresh_token, &mut m.oauth_refresh_token);
+        swap(&mut self.oauth_expires_at, &mut m.oauth_expires_at);
+        self.more[n - 1] = m;
+    }
+
+    /// As a place sees it: its own secrets where the first's are.
+    fn at(&self, n: usize) -> SyncKeyFile {
+        let mut k = self.clone();
+        k.swap(n);
+        k
+    }
+}
+
+/// The settings as a place sees them.
+fn seen_from(s: &store::Settings, n: usize) -> store::Settings {
+    let mut v = s.clone();
+    v.set_sync_place(0, s.sync_place(n));
+    v
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -135,6 +206,8 @@ struct SyncState {
     keyword_stamps: BTreeMap<String, u64>,
     deleted_keywords: BTreeMap<String, u64>,
     other_devices: Vec<OtherDevice>,
+    /// When each place last got a copy, and why not since.
+    places: Vec<(u64, String)>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -326,10 +399,20 @@ pub fn status() -> SyncStatus {
     let st = load_state();
     let k = load_key();
     let dev_name = if s.sync_device_name.is_empty() { default_device_name() } else { s.sync_device_name.clone() };
-    let oauth_connected = k.as_ref().is_some_and(|x| {
-        x.oauth_provider == s.sync_mode && (!x.oauth_access_token.is_empty() || !x.oauth_refresh_token.is_empty())
-    });
-    let configured = k.as_ref().is_some_and(|x| !x.key_b64.is_empty()) && s.sync_mode != "off";
+    let places: Vec<PlaceStatus> = (0..store::SYNC_PLACES)
+        .map(|n| {
+            let (v, k) = (seen_from(&s, n), k.as_ref().map(|k| k.at(n)));
+            let (last_sync, error) = st.places.get(n).cloned().unwrap_or_default();
+            PlaceStatus {
+                target: target_summary(&v),
+                last_sync,
+                error,
+                oauth_connected: k.is_some_and(|x| x.oauth_provider == v.sync_mode && (!x.oauth_access_token.is_empty() || !x.oauth_refresh_token.is_empty())),
+                mode: v.sync_mode,
+            }
+        })
+        .collect();
+    let configured = k.as_ref().is_some_and(|x| !x.key_b64.is_empty()) && s.syncs();
     SyncStatus {
         configured,
         target_summary: target_summary(&s),
@@ -339,7 +422,8 @@ pub fn status() -> SyncStatus {
         last_sync: st.last_sync,
         include_vault: s.sync_include_vault,
         other_devices: st.other_devices.len(),
-        oauth_connected,
+        oauth_connected: places[0].oauth_connected,
+        places,
     }
 }
 
@@ -355,19 +439,21 @@ pub fn oauth_poll() -> sync_cloud::OAuthProgress {
     sync_cloud::oauth_poll()
 }
 
-pub fn start_oauth_login(provider: &str, client_id: &str, client_secret: &str) -> Result<sync_cloud::OAuthStart, String> {
-    let s = store::load_settings();
+pub fn start_oauth_login(place: usize, provider: &str, client_id: &str, client_secret: &str) -> Result<sync_cloud::OAuthStart, String> {
+    let place = place.min(store::SYNC_PLACES - 1);
+    let s = seen_from(&store::load_settings(), place);
     let cid = if !client_id.trim().is_empty() { client_id } else { &s.sync_oauth_client_id };
     let sec = if !client_secret.trim().is_empty() {
         client_secret.trim().to_string()
     } else {
-        load_key().map(|k| k.oauth_client_secret).unwrap_or_default()
+        load_key().map(|k| k.at(place).oauth_client_secret).unwrap_or_default()
     };
-    sync_cloud::start_oauth_login(provider, cid, &sec, &s.bitwarden_ca_pem, |prov, tokens, csec| {
+    sync_cloud::start_oauth_login(provider, cid, &sec, &s.bitwarden_ca_pem, move |prov, tokens, csec| {
         let mut key = load_key().unwrap_or_else(|| SyncKeyFile {
             device_id: random_hex(8),
             ..Default::default()
         });
+        key.swap(place);
         key.oauth_provider = prov;
         key.oauth_access_token = tokens.access_token;
         key.oauth_refresh_token = tokens.refresh_token;
@@ -375,6 +461,7 @@ pub fn start_oauth_login(provider: &str, client_id: &str, client_secret: &str) -
         if !csec.is_empty() {
             key.oauth_client_secret = csec;
         }
+        key.swap(place);
         save_key(&key)
     })
 }
@@ -384,7 +471,16 @@ pub fn configure_full(cfg: SyncConfig) -> Result<SyncStatus, String> {
     if !matches!(mode, "off" | "folder" | "webdav" | "gdrive" | "onedrive" | "dropbox" | "icloud" | "sftp" | "ftp" | "smb" | "nfs") {
         return Err(format!("Unsupported sync mode: {mode}"));
     }
-    let mut s = store::load_settings();
+    let whole = store::load_settings();
+    // The next one after those there are.
+    if cfg.place >= store::SYNC_PLACES || cfg.place > whole.sync_more.len() + 1 || (cfg.place > 0 && whole.sync_mode == "off") {
+        return Err(NO_PLACE.into());
+    }
+    if mode == "off" && (cfg.place > 0 || !whole.sync_more.is_empty()) {
+        remove_place(cfg.place)?;
+        return Ok(status());
+    }
+    let mut s = seen_from(&whole, cfg.place);
     s.sync_mode = mode.into();
     s.sync_folder = cfg.folder.trim().into();
     s.sync_webdav_url = cfg.webdav_url.trim().trim_end_matches('/').into();
@@ -397,9 +493,18 @@ pub fn configure_full(cfg: SyncConfig) -> Result<SyncStatus, String> {
     s.sync_nas_path = cfg.nas_path.trim().into();
     s.sync_ssh_key = cfg.ssh_key.trim().into();
     s.sync_ftp_tls = cfg.ftp_tls;
-    s.sync_include_vault = cfg.include_vault;
+    // What goes along is one choice for all of them.
+    if cfg.place == 0 {
+        s.sync_include_vault = cfg.include_vault;
+    }
     if !cfg.device_name.trim().is_empty() {
         s.sync_device_name = cfg.device_name.trim().into();
+    }
+
+    // A second copy in the same place would be no backup.
+    let here = target_summary(&s);
+    if mode != "off" && !sync_cloud::is_oauth_provider(mode) && (0..store::SYNC_PLACES).any(|n| n != cfg.place && whole.sync_place(n).mode == mode && target_summary(&seen_from(&whole, n)) == here && whole.sync_place(n).nas_path == s.sync_nas_path) {
+        return Err("Sync goes there already. Choose another place for the backup".into());
     }
 
     match mode {
@@ -453,6 +558,7 @@ pub fn configure_full(cfg: SyncConfig) -> Result<SyncStatus, String> {
         } else if key.key_b64.is_empty() {
             return Err("Sync passphrase must be at least 8 characters".into());
         }
+        key.swap(cfg.place);
         if !cfg.webdav_pass.is_empty() {
             key.webdav_password = cfg.webdav_pass;
         }
@@ -467,7 +573,20 @@ pub fn configure_full(cfg: SyncConfig) -> Result<SyncStatus, String> {
             key.oauth_access_token = cfg.oauth_token.trim().to_string();
             key.oauth_expires_at = 0;
         }
+        key.swap(cfg.place);
         save_key(&key)?;
+    }
+    let (place, first) = (s.sync_place(0), whole.sync_place(0));
+    if place != whole.sync_place(cfg.place) {
+        let mut st = load_state();
+        if let Some(p) = st.places.get_mut(cfg.place) {
+            *p = Default::default();
+            save_state(&st);
+        }
+    }
+    if cfg.place > 0 {
+        s.set_sync_place(0, first);
+        s.set_sync_place(cfg.place, place);
     }
     s.normalize();
     store::save("settings.json", &s);
@@ -501,10 +620,53 @@ pub fn configure(
 pub fn reset() -> Result<(), String> {
     let mut s = store::load_settings();
     s.sync_mode = "off".into();
+    s.sync_more.clear();
     store::save("settings.json", &s);
     let _ = std::fs::remove_file(store::home().join(KEY_FILE));
     let _ = std::fs::remove_file(store::home().join(STATE_FILE));
     Ok(())
+}
+
+/// Lets one place go, with its passwords and tokens; the copy already there stays. The ones after it move up,
+/// so the first is always in use while any is. The last one gone, sync is as new.
+pub fn remove_place(n: usize) -> Result<(), String> {
+    let mut s = store::load_settings();
+    let last = s.sync_more.len();
+    if n > last {
+        return Err(NO_PLACE.into());
+    }
+    if last == 0 {
+        return reset();
+    }
+    let (mut key, mut st) = (load_key().unwrap_or_default(), load_state());
+    st.places.resize(store::SYNC_PLACES, Default::default());
+    // Its secrets are changed with the next one's until they are the last, and dropped there.
+    key.more.resize(last, Default::default());
+    for at in n..last {
+        let next = s.sync_place(at + 1);
+        s.set_sync_place(at, next);
+        if at == 0 {
+            key.swap(1);
+        } else {
+            key.more.swap(at - 1, at);
+        }
+        st.places.swap(at, at + 1);
+    }
+    s.sync_more.pop();
+    key.more.pop();
+    st.places[last] = Default::default();
+    save_key(&key)?;
+    store::save("settings.json", &s);
+    save_state(&st);
+    Ok(())
+}
+
+/// A site keyword taken away, so another device doesn't bring it back.
+pub fn mark_keyword_deleted(word: &str) {
+    let (word, mut st) = (word.trim().to_lowercase(), load_state());
+    st.deleted_keywords.insert(word.clone(), store::now());
+    st.keyword_stamps.remove(&word);
+    save_state(&st);
 }
 
 /// Records a deleted bookmark tombstone so sync propagates removals across devices.
@@ -602,8 +764,8 @@ fn parse_propfind_json_files(xml: &str) -> Vec<String> {
 }
 
 pub fn sync_now(open_tabs: Vec<SyncTab>) -> Result<SyncReport, String> {
-    let mut s = store::load_settings();
-    if s.sync_mode == "off" {
+    let s = store::load_settings();
+    if !s.syncs() {
         return Err("Sync is turned off".into());
     }
     let mut key = load_key().ok_or("Sync is not configured yet. Enter a passphrase in Settings › Sync.")?;
@@ -614,6 +776,64 @@ pub fn sync_now(open_tabs: Vec<SyncTab>) -> Result<SyncReport, String> {
     let local = build_local_snapshot(&s, &key, &mut st, open_tabs);
     let enc_bytes = encrypt_snapshot(&key, &local)?;
 
+    // Every place at once: one that is slow or away keeps none of the others waiting for their copy.
+    let went: Vec<(usize, SyncKeyFile, Result<Vec<DeviceSnapshot>, String>)> = std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..store::SYNC_PLACES)
+            .filter(|n| s.sync_place(*n).mode != "off")
+            .map(|n| {
+                let (v, mut k, bytes) = (seen_from(&s, n), key.at(n), &enc_bytes);
+                scope.spawn(move || {
+                    let r = exchange(&v, &mut k, bytes);
+                    (n, k, r)
+                })
+            })
+            .collect();
+        runs.into_iter().filter_map(|r| r.join().ok()).collect()
+    });
+    let (mut peers, mut failed, mut renewed) = (Vec::<DeviceSnapshot>::new(), vec![], false);
+    st.places.resize(store::SYNC_PLACES, Default::default());
+    for (n, k, r) in went {
+        key.swap(n);
+        if key.oauth_access_token != k.oauth_access_token || key.oauth_refresh_token != k.oauth_refresh_token {
+            (key.oauth_access_token, key.oauth_refresh_token, key.oauth_expires_at) = (k.oauth_access_token, k.oauth_refresh_token, k.oauth_expires_at);
+            renewed = true;
+        }
+        key.swap(n);
+        match r {
+            Ok(found) => {
+                st.places[n] = (store::now(), String::new());
+                // The same device may be in each place: its newest word counts.
+                for p in found {
+                    match peers.iter_mut().find(|h| h.device_id == p.device_id) {
+                        Some(h) if h.updated_at < p.updated_at => *h = p,
+                        Some(_) => {}
+                        None => peers.push(p),
+                    }
+                }
+            }
+            Err(why) => {
+                st.places[n].1 = why.clone();
+                failed.push((n + 1, why));
+            }
+        }
+    }
+    if renewed {
+        let _ = save_key(&key);
+    }
+    if failed.len() == (0..store::SYNC_PLACES).filter(|n| s.sync_place(*n).mode != "off").count() {
+        save_state(&st);
+        return Err(failed.swap_remove(0).1);
+    }
+    // As they are now: a place may have taken its time.
+    let mut s = store::load_settings();
+    let mut report = merge_peers(&mut s, &mut st, &local, &peers);
+    report.failed = failed;
+    save_state(&st);
+    Ok(report)
+}
+
+/// Leaves this device's copy in one place, and gives back the other devices' found there.
+fn exchange(s: &store::Settings, key: &mut SyncKeyFile, enc_bytes: &[u8]) -> Result<Vec<DeviceSnapshot>, String> {
     let decrypt_all = |blobs: Vec<Vec<u8>>, k: &SyncKeyFile| -> Vec<DeviceSnapshot> {
         blobs
             .into_iter()
@@ -640,13 +860,13 @@ pub fn sync_now(open_tabs: Vec<SyncTab>) -> Result<SyncReport, String> {
             if s.sync_folder.is_empty() {
                 return Err("Choose a folder for sync".into());
             }
-            let blobs = sync_nas::sync_local_dir(Path::new(&s.sync_folder), &key.device_id, &enc_bytes)?;
-            peers = decrypt_all(blobs, &key);
+            let blobs = sync_nas::sync_local_dir(Path::new(&s.sync_folder), &key.device_id, enc_bytes)?;
+            peers = decrypt_all(blobs, key);
         }
         "icloud" => {
             let dir = sync_cloud::resolve_icloud_dir(&s.sync_folder)?;
-            let blobs = sync_nas::sync_local_dir(&dir, &key.device_id, &enc_bytes)?;
-            peers = decrypt_all(blobs, &key);
+            let blobs = sync_nas::sync_local_dir(&dir, &key.device_id, enc_bytes)?;
+            peers = decrypt_all(blobs, key);
         }
         "gdrive" | "onedrive" | "dropbox" => {
             let mode = s.sync_mode.clone();
@@ -669,31 +889,30 @@ pub fn sync_now(open_tabs: Vec<SyncTab>) -> Result<SyncReport, String> {
                 key.oauth_access_token = t.access_token;
                 key.oauth_refresh_token = t.refresh_token;
                 key.oauth_expires_at = t.expires_at;
-                let _ = save_key(&key);
             }
             let blobs = match mode.as_str() {
-                "gdrive" => sync_cloud::sync_gdrive(&token, &key.device_id, &enc_bytes, &s.bitwarden_ca_pem)?,
-                "onedrive" => sync_cloud::sync_onedrive(&token, &key.device_id, &enc_bytes, &s.bitwarden_ca_pem)?,
-                "dropbox" => sync_cloud::sync_dropbox(&token, &key.device_id, &enc_bytes, &s.bitwarden_ca_pem)?,
+                "gdrive" => sync_cloud::sync_gdrive(&token, &key.device_id, enc_bytes, &s.bitwarden_ca_pem)?,
+                "onedrive" => sync_cloud::sync_onedrive(&token, &key.device_id, enc_bytes, &s.bitwarden_ca_pem)?,
+                "dropbox" => sync_cloud::sync_dropbox(&token, &key.device_id, enc_bytes, &s.bitwarden_ca_pem)?,
                 _ => vec![],
             };
-            peers = decrypt_all(blobs, &key);
+            peers = decrypt_all(blobs, key);
         }
         "sftp" => {
-            let blobs = sync_nas::sync_sftp(&nas_cfg, &key.device_id, &enc_bytes)?;
-            peers = decrypt_all(blobs, &key);
+            let blobs = sync_nas::sync_sftp(&nas_cfg, &key.device_id, enc_bytes)?;
+            peers = decrypt_all(blobs, key);
         }
         "ftp" => {
-            let blobs = sync_nas::sync_ftp(&nas_cfg, &key.device_id, &enc_bytes)?;
-            peers = decrypt_all(blobs, &key);
+            let blobs = sync_nas::sync_ftp(&nas_cfg, &key.device_id, enc_bytes)?;
+            peers = decrypt_all(blobs, key);
         }
         "smb" => {
-            let blobs = sync_nas::sync_smb(&nas_cfg, &key.device_id, &enc_bytes)?;
-            peers = decrypt_all(blobs, &key);
+            let blobs = sync_nas::sync_smb(&nas_cfg, &key.device_id, enc_bytes)?;
+            peers = decrypt_all(blobs, key);
         }
         "nfs" => {
-            let blobs = sync_nas::sync_nfs(&nas_cfg, &key.device_id, &enc_bytes)?;
-            peers = decrypt_all(blobs, &key);
+            let blobs = sync_nas::sync_nfs(&nas_cfg, &key.device_id, enc_bytes)?;
+            peers = decrypt_all(blobs, key);
         }
         "webdav" => {
             if !crypto::is_safe_server_url(&s.sync_webdav_url) {
@@ -714,7 +933,7 @@ pub fn sync_now(open_tabs: Vec<SyncTab>) -> Result<SyncReport, String> {
                 .put(&put_url)
                 .header("Authorization", &auth)
                 .header("Content-Type", "application/json")
-                .send(&enc_bytes[..])
+                .send(enc_bytes)
                 .map_err(|e| format!("WebDAV upload failed: {e}"))?;
             let code = put_resp.status().as_u16();
             if !(200..=299).contains(&code) {
@@ -739,7 +958,7 @@ pub fn sync_now(open_tabs: Vec<SyncTab>) -> Result<SyncReport, String> {
                         if let Ok(mut gresp) = agent.get(&get_url).header("Authorization", &auth).call() {
                             if gresp.status().as_u16() == 200 {
                                 if let Ok(bytes) = gresp.body_mut().read_to_vec() {
-                                    if let Ok(snap) = decrypt_snapshot(&key, &bytes) {
+                                    if let Ok(snap) = decrypt_snapshot(key, &bytes) {
                                         peers.push(snap);
                                     }
                                 }
@@ -751,10 +970,7 @@ pub fn sync_now(open_tabs: Vec<SyncTab>) -> Result<SyncReport, String> {
         }
         other => return Err(format!("Unsupported sync mode: {other}")),
     }
-
-    let report = merge_peers(&mut s, &mut st, &local, &peers);
-    save_state(&st);
-    Ok(report)
+    Ok(peers)
 }
 
 fn merge_peers(s: &mut store::Settings, st: &mut SyncState, local: &DeviceSnapshot, peers: &[DeviceSnapshot]) -> SyncReport {
@@ -906,6 +1122,7 @@ fn merge_peers(s: &mut store::Settings, st: &mut SyncState, local: &DeviceSnapsh
         hidden_merged,
         vault_updated,
         last_sync: now,
+        failed: vec![],
     }
 }
 
@@ -959,6 +1176,64 @@ mod tests {
         let xml = r#"<D:multistatus><D:response><D:href>/antarjala-sync/devices/abc.enc</D:href></D:response><D:response><D:href>/antarjala-sync/devices/def.enc</D:href></D:response></D:multistatus>"#;
         assert_eq!(parse_propfind_json_files(xml), vec!["abc.enc", "def.enc"]);
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn three_places_each_get_a_copy_and_one_away_stops_none() {
+        let (_one, _home) = store::test_home();
+        let base = std::env::temp_dir().join(format!("antarjala-places-{}", std::process::id()));
+        let at = |n: &str| base.join(n);
+        let set = |place: usize, dir: &str| configure_full(SyncConfig { place, mode: "folder".into(), passphrase: if place == 0 { "correct-horse-battery".into() } else { String::new() }, folder: at(dir).display().to_string(), ..Default::default() });
+        for n in ["a", "b", "c"] {
+            std::fs::create_dir_all(at(n)).unwrap();
+        }
+        set(0, "a").unwrap();
+        assert!(set(1, "a").is_err());
+        set(1, "b").unwrap();
+        assert_eq!(set(2, "c").unwrap().places.iter().map(|p| p.target.clone()).collect::<Vec<_>>(), ["a", "b", "c"].map(|n| at(n).display().to_string()));
+        assert!(set(3, "a").is_err());
+        // An older browser that knows one place reads the first as before.
+        assert_eq!(store::load_settings().sync_folder, at("a").display().to_string());
+        let id = load_key().unwrap().device_id;
+        let copy = |n: &str| at(n).join("antarjala-sync/devices").join(format!("{id}.enc"));
+        assert!(sync_now(vec![]).unwrap().failed.is_empty());
+        assert!(["a", "b", "c"].iter().all(|n| copy(n).is_file()));
+
+        // Another device, older in one place than in the other: the newer word is taken, once.
+        let k = load_key().unwrap();
+        let other = |when: u64, title: &str| encrypt_snapshot(&k, &DeviceSnapshot { version: 1, device_id: "other".into(), updated_at: when, bookmarks: vec![SyncBookmark { url: "https://x.example/".into(), title: title.into(), updated_at: when, ..Default::default() }], ..Default::default() }).unwrap();
+        std::fs::write(at("a/antarjala-sync/devices/other.enc"), other(5, "old")).unwrap();
+        std::fs::write(at("c/antarjala-sync/devices/other.enc"), other(9, "new")).unwrap();
+        // The second is away: a file stands where its folder was.
+        std::fs::remove_dir_all(at("b")).unwrap();
+        std::fs::write(at("b"), "").unwrap();
+        let r = sync_now(vec![]).unwrap();
+        assert_eq!((r.failed.len(), r.failed[0].0, r.peers_seen), (1, 2, 1));
+        let marks: Vec<store::Bookmark> = store::load("bookmarks.json");
+        assert_eq!(marks.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["new"]);
+        let st = status();
+        assert!(st.places[0].error.is_empty() && !st.places[1].error.is_empty() && st.places[1].last_sync > 0);
+
+        // Passwords stay with their own place.
+        configure_full(SyncConfig { place: 1, mode: "webdav".into(), webdav_url: "https://nas.example/dav".into(), webdav_pass: "two".into(), ..Default::default() }).unwrap();
+        assert_eq!((load_key().unwrap().webdav_password.as_str(), load_key().unwrap().at(1).webdav_password.as_str()), ("", "two"));
+        // One let go: the next moves up with what is its own, and the vault still goes along if it did.
+        let mut s = store::load_settings();
+        s.sync_include_vault = true;
+        store::save("settings.json", &s);
+        set(1, "b").unwrap_err();
+        configure_full(SyncConfig { place: 2, mode: "folder".into(), folder: at("c").display().to_string(), ..Default::default() }).unwrap();
+        assert!(store::load_settings().sync_include_vault);
+        assert!(remove_place(3).is_err());
+        remove_place(0).unwrap();
+        let (st, k) = (status(), load_key().unwrap());
+        assert_eq!(st.places.iter().map(|p| p.mode.as_str()).collect::<Vec<_>>(), ["webdav", "folder", "off"]);
+        assert!(st.configured && st.mode == "webdav" && st.places[1].last_sync > 0 && k.webdav_password == "two" && k.at(1).webdav_password.is_empty());
+        configure_full(SyncConfig { place: 1, mode: "off".into(), ..Default::default() }).unwrap();
+        assert_eq!(status().places[1], PlaceStatus { mode: "off".into(), ..Default::default() });
+        remove_place(0).unwrap();
+        assert!(!status().configured && load_key().is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

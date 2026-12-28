@@ -42,5 +42,12 @@ rustls-pki-types = "1"
 webpki-roots = "1"
 urlencoding = "2"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# KeePassXC's socket speaks NaCl's boxes.
+[target.'cfg(target_os = "linux")'.dependencies]
+crypto_box = "0.9"
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

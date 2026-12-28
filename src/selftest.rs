@@ -9,6 +9,7 @@
 //   wait <ms>                  let pages load or settle
 //   set <setting> <json>       change a setting as Settings does (then settings_changed)
 //   settings                   open Settings as a tab
+//   import <path>              choose that file under Bring in passwords
 //   section <id>               show a Settings section
 //   zoom                       the window maximised, or back, as its green light does
 //   find <words>               find on the page
@@ -41,6 +42,7 @@
 //   expect storebar on|off     the store bar shows for the page in front
 //   expect glass whole|inset   what is blurred behind the window: all of it, or all but its shadow
 //   js <expression> => <text>  the page's answer to <expression> contains <text>
+//   pageclick <x> <y>          a real click at that point of the page (Linux)
 //   endpage                    the page's process ends, as when the system takes it (Linux)
 //   lowmemory                  as when memory runs low: the tab left longest ago sleeps
 //   expect awake <n>           n tabs have their page
@@ -122,6 +124,7 @@ fn cmd(name: &str) -> Option<Cmd> {
         "Find" => Find,
         "Duplicate" => Duplicate,
         "History" => History,
+        "Bookmarks" => Bookmarks,
         "Downloads" => Downloads,
         "Settings" => Settings,
         "Ai" => Ai,
@@ -189,9 +192,21 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             }
         }
         "settings" => b.open_settings(w, cx),
+        // The app fails, as a bug of its own or of the web engine's would have it.
+        "crash" if rest == "native" => unsafe { std::ptr::null_mut::<u8>().write_volatile(1) },
+        "crash" => panic!("asked to, at `https://secret.example/?token=1`"),
         "zoom" => w.zoom_window(),
         // What the sign-in script would say from its own world (a test can't make the real click it needs).
         "vault" => crate::vault::message(b, id, &rest, cx),
+        // A file of another manager's logins, as its window would give it.
+        "import" => crate::vault::bring_read(b, rest.clone().into(), cx),
+        "resize" => {
+            let (wide, high) = rest.split_once(' ').unwrap_or((&rest, "560"));
+            w.resize(gpui_kit::size(px(wide.parse().unwrap_or(640.)), px(high.parse().unwrap_or(560.))));
+        }
+        "marksin" => crate::vault::marks_read(b, std::path::Path::new(&rest), cx),
+        "marksout" => crate::vault::write_out(b, false, std::path::Path::new(&rest), cx),
+        "loginsout" => crate::vault::write_out(b, true, std::path::Path::new(&rest), cx),
         // Presses the offer's button (Save, Update, Unlock).
         "accept" => match b.offer.take().and_then(|o| o.yes) {
             Some((_, act)) => act(b, w, cx),
@@ -465,6 +480,19 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
         "endpage" => {
             crate::native::end_page(b, id);
             pause = 2500;
+        }
+        // pageclick <x> <y>: a real click at that point of the page in front, in its own pixels.
+        #[cfg(target_os = "linux")]
+        "pageclick" => {
+            let at: Vec<f64> = rest.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            let ok = at.len() == 2 && crate::native::press_page(b, id, at[0], at[1]);
+            judge(b, &line, ok, "no page to click".into());
+            pause = 1200;
+        }
+        // A key for the page itself: `pagekey Down`, `pagekey Return`.
+        "pagekey" => {
+            let ok = crate::native::press_page_key(b, id, rest.trim());
+            judge(b, &line, ok, "no such key, or no page".into());
         }
         "lowmemory" => b.sleep_oldest(0, cx),
         "quit" => return finish(b, cx),

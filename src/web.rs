@@ -19,7 +19,11 @@ pub const SHIELD: &str = include_str!("../shared/shield.json");
 pub const READER: &str = include_str!("../shared/reader.js");
 pub const VEIL: &str = include_str!("../shared/veil.js");
 pub const FORMS: &str = include_str!("../shared/forms.js");
-pub const PASSKEYS: &str = include_str!("../shared/passkeys.js");
+const PASSKEYS: &str = include_str!("../shared/passkeys.js");
+/// This browser lists passkeys under a sign-in field.
+fn passkeys_js() -> String {
+    PASSKEYS.replacen("var underField = false;", "var underField = true;", 1)
+}
 pub const EASE: &str = include_str!("../shared/ease.js");
 pub const PAGE: &str = include_str!("../shared/page.js");
 pub const BRIDGE: &str = include_str!("../shared/bridge.js");
@@ -299,7 +303,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
         native::forms(b, id, wv.raw(), FORMS);
     }
     if passkeys_here(b) {
-        native::passkeys(wv.raw(), PASSKEYS);
+        native::passkeys(wv.raw(), &passkeys_js());
     }
     if native::NATIVE_CONTENT_SCRIPTS {
         let shim = crate::ext::page_script(b, private, false);
@@ -317,7 +321,7 @@ fn passkeys_here(b: &Browser) -> bool {
 pub fn passkeys_all(b: &Browser) {
     if passkeys_here(b) {
         for h in b.tabs_all().filter_map(|t| t.handle.as_ref()) {
-            native::passkeys(h.raw(), PASSKEYS);
+            native::passkeys(h.raw(), &passkeys_js());
         }
     }
 }

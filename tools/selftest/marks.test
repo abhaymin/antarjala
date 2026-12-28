@@ -1,0 +1,33 @@
+# Bookmarks and logins to a file and back, as other browsers read them, and the list they are kept in.
+marksin /tmp/marks-antarjala-in.html
+wait 900
+mark brought
+key Bookmarks
+wait 700
+mark list
+expect part button Delete
+key Escape
+marksout /tmp/marks-antarjala-out.html
+wait 700
+marksin /tmp/marks-none.html
+wait 700
+settings
+section general
+wait 900
+mark general
+section passwords
+wait 900
+loginsout /tmp/marks-none.csv
+wait 500
+click find-setting
+type passwords
+wait 1200
+mark passwords
+import /tmp/marks-antarjala.csv
+wait 1200
+click button Add
+wait 2500
+loginsout /tmp/marks-antarjala-out.csv
+wait 900
+mark saved
+quit
