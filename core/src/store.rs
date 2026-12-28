@@ -69,8 +69,21 @@ fn fit_socket(path: PathBuf, base: &std::path::Path) -> PathBuf {
     base.join(format!(".anta-{:02x}{:02x}{:02x}{:02x}.sock", sum[0], sum[1], sum[2], sum[3]))
 }
 
-/// Where downloads go: the desktop's Downloads folder (XDG's, on Linux).
+/// The folder chosen in Settings, "" for the desktop's own: said at a start and at each change.
+static DOWNLOADS_TO: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+pub fn downloads_to(folder: &str) {
+    *DOWNLOADS_TO.write().unwrap() = folder.into();
+}
+
+/// Where downloads go: the folder chosen in Settings while it is there (a drive may be unplugged), else the desktop's.
 pub fn downloads() -> PathBuf {
+    let chosen = PathBuf::from(&*DOWNLOADS_TO.read().unwrap());
+    if chosen.is_absolute() && chosen.is_dir() { chosen } else { desktop_downloads() }
+}
+
+/// The desktop's Downloads folder (XDG's, on Linux).
+pub fn desktop_downloads() -> PathBuf {
     if cfg!(target_os = "linux") {
         let dirs = std::fs::read_to_string(user_home().join(".config/user-dirs.dirs")).unwrap_or_default();
         if let Some(line) = dirs.lines().find(|l| l.starts_with("XDG_DOWNLOAD_DIR=")) {
@@ -167,6 +180,12 @@ pub struct Settings {
     pub keywords: Vec<Keyword>,
     pub peek: bool,
     pub translate_to: String,
+    /// Where downloads go: a folder's full path, or empty for the desktop's own. Set only from Settings.
+    pub download_folder: String,
+    /// Each download asks for its place and name first.
+    pub download_ask: bool,
+    /// The list of finished downloads goes when the browser closes; the files stay.
+    pub download_forget: bool,
     /// The browser's own words: a code from lang::LANGS, "en", or empty for the desktop's.
     pub language: String,
     pub side_position: String,
@@ -469,6 +488,9 @@ impl Default for Settings {
             shield_paused: vec![],
             keep_awake: false,
             awake_sites: vec![],
+            download_folder: String::new(),
+            download_ask: false,
+            download_forget: false,
             dusk: false,
             dusk_off: vec![],
             wall: "none".into(),
@@ -666,9 +688,10 @@ pub fn clear_finished_downloads(downloads: &mut Vec<Download>) {
     downloads.retain(|d| !d.done);
 }
 
-/// Persist regular downloads only, including when saving while a private download runs.
-pub fn downloads_for_disk(downloads: &[Download]) -> Vec<Download> {
-    downloads.iter().filter(|d| !d.private).cloned().collect()
+/// Persist regular downloads only, including when saving while a private download runs. With `forget`, only those
+/// still to finish: they can be gone on with after a restart.
+pub fn downloads_for_disk(downloads: &[Download], forget: bool) -> Vec<Download> {
+    downloads.iter().filter(|d| !d.private && !(forget && d.done)).cloned().collect()
 }
 
 fn is_zero(n: &u64) -> bool { *n == 0 }
@@ -743,14 +766,29 @@ mod tests {
         ];
         clear_finished_downloads(&mut rows);
         assert_eq!(rows, vec![paused.clone(), active]);
-        assert_eq!(downloads_for_disk(&rows), vec![paused]);
+        assert_eq!(downloads_for_disk(&rows, false), vec![paused]);
+    }
+
+    #[test]
+    fn downloads_go_to_the_chosen_folder_while_it_is_there() {
+        let dir = std::env::temp_dir().join(format!("anta-dl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        downloads_to(&dir.to_string_lossy());
+        assert_eq!(downloads(), dir);
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(downloads(), desktop_downloads());
+        downloads_to("not/a/full/path");
+        assert_eq!(downloads(), desktop_downloads());
+        downloads_to("");
     }
 
     #[test]
     fn private_downloads_are_not_persisted() {
         let normal = Download { url: "https://example.org/file".into(), path: "normal.bin".into(), ..Default::default() };
         let private = Download { url: String::new(), path: "private.bin".into(), private: true, ..Default::default() };
-        let saved = downloads_for_disk(&[normal.clone(), private]);
+        let done = Download { done: true, ..normal.clone() };
+        assert_eq!(downloads_for_disk(&[normal.clone(), done], true), vec![normal.clone()]);
+        let saved = downloads_for_disk(&[normal.clone(), private], false);
         assert_eq!(saved, vec![normal]);
         assert!(!serde_json::to_string(&saved).unwrap().contains("private.bin"));
     }

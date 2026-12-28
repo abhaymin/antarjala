@@ -843,5 +843,16 @@
   "Colours": "Colours",
   "Plain": "Plain",
   "Lamp": "Lamp",
-  "Desktop": "Desktop"
+  "Desktop": "Desktop",
+  "Save files to": "Save files to",
+  "Files you download go to {folder}": "Files you download go to {folder}",
+  "{folder} isn't there now, so files go to {other}": "{folder} isn't there now, so files go to {other}",
+  "Choose folder…": "Choose folder…",
+  "Use the usual folder": "Use the usual folder",
+  "Ask where to save each file": "Ask where to save each file",
+  "You pick the place and name for every download. Files an agent downloads go to the folder above": "You pick the place and name for every download. Files an agent downloads go to the folder above",
+  "Keep the list of downloads": "Keep the list of downloads",
+  "Only the list is cleared. The files stay where they are": "Only the list is cleared. The files stay where they are",
+  "Until I clear it": "Until I clear it",
+  "Until I close the browser": "Until I close the browser"
 }

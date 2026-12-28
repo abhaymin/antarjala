@@ -574,9 +574,20 @@ page's host (the same site, as above), and checks again before filling.
 
 - Opened by the gear in the column's foot, the menu or the keyboard: the Settings tab already in this space, else a new one beside the current tab. Its address is `search://settings`, its row shows the gear.
 - Only the app opens it. Typed text never becomes that address (it is searched), a new tab is never made at it, nothing navigates a tab to it or away from it, extensions' `tabs.create` / `tabs.update` included. It has no web page, so nothing can script it.
-- Left: "Settings", a "Find a setting" box, and the sections General, Appearance, Tabs, Browsing, Privacy, Passwords, Extensions, About, each with its icon. Right: the section's title, then its settings in boxes by group (a small upper-case group name above each box). A row is a title (13 px, medium) and one line saying what it does (12 px, muted), its control at the right, or under it when wide (chips, swatches, pictures, a text box).
+- Left: "Settings", a "Find a setting" box, and the sections General, Appearance, Tabs, Browsing, Downloads, Privacy, Passwords, Extensions, About, each with its icon. Right: the section's title, then its settings in boxes by group (a small upper-case group name above each box). A row is a title (13 px, medium) and one line saying what it does (12 px, muted), its control at the right, or under it when wide (chips, swatches, pictures, a text box).
 - "Find a setting" searches every section's titles and lines; matches are grouped by section.
 - Tabs and The page are chosen by pictures of the window they give. About names Search as the idea this browser began from.
+
+## Where downloads go
+
+Settings › Downloads, in both desktop browsers, and the Settings button on the Downloads page.
+
+- `download_folder`: a folder's full path, "" for the desktop's own Downloads. Chosen in the desktop's window, never by a page or an agent. While it isn't there (a drive unplugged), files go to the desktop's folder and the row says so.
+- `download_ask`: each download asks for its place and name first; Cancel stops it. In Antarjāla a file only the engine can fetch (a page's own, a form's answer) is asked about when it has come, and Cancel leaves it in the folder.
+- `download_forget`: finished downloads aren't written to `downloads.json`, so the list goes with the browser. Files stay, and so do rows of downloads that didn't finish.
+- An agent's `browser_download` goes to the same folder, never asks and never takes another file's name.
+
+Tests: `download-settings`, and the core's and `downloads_test.v`'s own.
 
 ## Passwords and Downloads in Jñānadvāra (managers.v)
 

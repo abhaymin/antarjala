@@ -258,7 +258,16 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
             let posted = sent2.lock().unwrap().take().is_some_and(|t| t.elapsed() < Duration::from_secs(20));
             if !posted && (url.starts_with("https://") || url.starts_with("http://")) {
                 let to = path.clone();
-                l5.send(move |b, _, cx| crate::fetch::start(b, id, url, to, private, cx));
+                l5.send(move |b, _, cx| {
+                    if !b.settings.download_ask {
+                        return crate::fetch::start(b, id, url, to, private, cx);
+                    }
+                    crate::fetch::ask_place(b, to, cx, move |b, to, cx| {
+                        if let Some(to) = to {
+                            crate::fetch::start(b, id, url, to, private, cx);
+                        }
+                    });
+                });
                 return false;
             }
             put.lock().unwrap().push((url.clone(), path.clone()));
@@ -278,7 +287,7 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
                 return;
             }
             let path = path.or(told).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-            l6.send(move |b, _, cx| {
+            let came = move |b: &mut Browser, path: String, cx: &mut Context<Browser>| {
                 let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 b.downloads.push(store::Download { private, url: if private { String::new() } else { url }, path: path.clone(), done: ok, ..Default::default() });
                 b.pill = Some(if ok { format!("✓ {name}") } else { fill("Stopped: {name}", &[("name", &name)]) });
@@ -288,6 +297,16 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
                     cx.notify();
                 });
                 cx.notify();
+            };
+            l6.send(move |b, _, cx| {
+                if !(ok && b.settings.download_ask) {
+                    return came(b, path, cx);
+                }
+                // The engine wants its place at once, so this one is asked about when it has come. Not answered, it stays.
+                crate::fetch::ask_place(b, path.clone().into(), cx, move |b, to, cx| {
+                    let to = to.filter(|to| crate::fetch::move_file(std::path::Path::new(&path), to));
+                    came(b, to.map_or(path, |p| p.to_string_lossy().to_string()), cx);
+                });
             });
         });
     let wv = match WebView::build(builder, window, cx) {
@@ -326,7 +345,7 @@ pub fn passkeys_all(b: &Browser) {
     }
 }
 
-fn unique(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+pub fn unique(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     let mut path = dir.join(name);
     let p = std::path::Path::new(name);
     let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();

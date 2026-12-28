@@ -205,6 +205,16 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             w.resize(gpui_kit::size(px(wide.parse().unwrap_or(640.)), px(high.parse().unwrap_or(560.))));
         }
         "marksin" => crate::vault::marks_read(b, std::path::Path::new(&rest), cx),
+        // savein <folder>: chosen in Settings, as its window would answer. saveas <path|cancel>: where the next ones go.
+        "savein" => {
+            let _ = std::fs::create_dir_all(&rest);
+            crate::vault::downloads_in(b, std::path::Path::new(&rest), cx);
+        }
+        "saveas" => *crate::fetch::ANSWER.lock().unwrap() = Some(if rest == "cancel" { String::new() } else { rest.clone() }),
+        "drop" => {
+            let _ = std::fs::remove_dir(&rest);
+            cx.notify();
+        }
         "marksout" => crate::vault::write_out(b, false, std::path::Path::new(&rest), cx),
         "loginsout" => crate::vault::write_out(b, true, std::path::Path::new(&rest), cx),
         // Presses the offer's button (Save, Update, Unlock).
@@ -373,6 +383,9 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
                     let n = b.tabs_all().filter(|t| t.view.is_some()).count();
                     (n.to_string() == want, n.to_string())
                 }
+                "file" => (std::path::Path::new(want).is_file(), String::new()),
+                "nofile" => (!std::path::Path::new(want).exists(), String::new()),
+                "listed" => (b.downloads.len().to_string() == want, b.downloads.len().to_string()),
                 "part" => (part(want).is_some(), String::new()),
                 "nopart" => (part(want).is_none(), String::new()),
                 "setting" => {
@@ -490,6 +503,7 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
             pause = 1200;
         }
         // A key for the page itself: `pagekey Down`, `pagekey Return`.
+        #[cfg(target_os = "linux")]
         "pagekey" => {
             let ok = crate::native::press_page_key(b, id, rest.trim());
             judge(b, &line, ok, "no such key, or no page".into());

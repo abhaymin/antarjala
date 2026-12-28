@@ -3791,6 +3791,11 @@ impl Browser {
                             .child(icon_button("dl-open-dir", "folder", "Open folder", p, cx, move |_, _, cx| {
                                 cx.open_url(&format!("file://{}", dl_dir.display()));
                             }))
+                            .child(icon_button("dl-settings", "settings", "Settings", p, cx, |b, w, cx| {
+                                b.settings_section = "downloads".into();
+                                b.settings_find.update(cx, |s, cx| s.set_value("", w, cx));
+                                b.open_settings(w, cx);
+                            }))
                             .when(has_done, |d| {
                                 d.child(icon_button("dl-clear-done", "trash", "Clear completed", p, cx, |b, _, cx| {
                                     crate::fetch::clear_completed(b, cx);
@@ -4522,6 +4527,30 @@ impl Browser {
             add("browsing", "Spaces", "This space's name", &fill("Spaces: {names}. Switch with {keys}", &[("names", &names), ("keys", shortcut("⌃1–9", "Alt+1–9"))]), true, box_row(i));
         }
         add("browsing", "Spaces", "Separate cookies per space", "Keep Work and Personal sign-ins isolated in each space", false, toggle("set-containers", s.space_containers, p, cx, |b, _, _| b.settings.space_containers = !b.settings.space_containers));
+
+        // Downloads
+        let folder = store::downloads();
+        let goes = if s.download_folder.is_empty() || folder == std::path::Path::new(&s.download_folder) {
+            fill("Files you download go to {folder}", &[("folder", &folder.to_string_lossy())])
+        } else {
+            fill("{folder} isn't there now, so files go to {other}", &[("folder", &s.download_folder), ("other", &folder.to_string_lossy())])
+        };
+        let places = div()
+            .mt(px(8.))
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .child(icon_button("dl-choose", "folder", "Choose folder…", p, cx, |b, _, cx| crate::vault::choose_downloads(b, cx)))
+            .when(!s.download_folder.is_empty(), |d| {
+                d.child(icon_button("dl-usual", "reload", "Use the usual folder", p, cx, |b, w, cx| {
+                    b.settings.download_folder.clear();
+                    b.settings_changed(w, cx);
+                }))
+            });
+        add("downloads", "Downloads", "Save files to", &goes, true, places.into_any_element());
+        add("downloads", "Downloads", "Ask where to save each file", "You pick the place and name for every download. Files an agent downloads go to the folder above", false, toggle("set-dl-ask", s.download_ask, p, cx, |b, _, _| b.settings.download_ask = !b.settings.download_ask));
+        let lists = [("keep", "Until I clear it"), ("quit", "Until I close the browser")].map(|(a, b)| (a.to_string(), b.to_string()));
+        add("downloads", "Downloads", "Keep the list of downloads", "Only the list is cleared. The files stay where they are", true, choices("dl-list", &lists, if s.download_forget { "quit" } else { "keep" }, p, cx, |b, v| b.settings.download_forget = v == "quit"));
 
         // Privacy
         let paused = if s.shield_paused.is_empty() { tr("none").into() } else { s.shield_paused.join(", ") };
@@ -5812,11 +5841,12 @@ mod palette_tests {
 }
 
 /// Settings' sections: id, name, icon, and whether a little space comes before it.
-const SECTIONS: [(&str, &str, &str, bool); 10] = [
+const SECTIONS: [(&str, &str, &str, bool); 11] = [
     ("general", "General", "settings", false),
     ("appearance", "Appearance", "pen", false),
     ("tabs", "Tabs", "tabs", false),
     ("browsing", "Browsing", "globe", false),
+    ("downloads", "Downloads", "download", false),
     ("privacy", "Privacy", "shield", true),
     ("passwords", "Passwords", "key", false),
     ("sync", "Sync", "cloud", false),

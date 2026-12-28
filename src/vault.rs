@@ -2187,6 +2187,32 @@ pub fn marks_choose(_: &mut Browser, cx: &mut Context<Browser>) {
 }
 
 /// Logins, or bookmarks, to a file other browsers bring in: the system's window asks where.
+/// The folder downloads go to, from the desktop's own window.
+pub fn choose_downloads(_: &mut Browser, cx: &mut Context<Browser>) {
+    let ask = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+    cx.spawn(async move |this, cx| {
+        let got = ask.await;
+        let _ = this.update(cx, |b, cx| match got {
+            Ok(Ok(Some(paths))) => {
+                if let Some(p) = paths.first() {
+                    downloads_in(b, p, cx);
+                }
+            }
+            Ok(Err(e)) => b.note(&e.to_string(), cx),
+            _ => {}
+        });
+    })
+    .detach();
+}
+
+pub fn downloads_in(b: &mut Browser, folder: &std::path::Path, cx: &mut Context<Browser>) {
+    // The usual folder, chosen, is no choice of its own: it follows the desktop's.
+    b.settings.download_folder = if folder == crate::store::desktop_downloads() { String::new() } else { folder.to_string_lossy().to_string() };
+    crate::store::downloads_to(&b.settings.download_folder);
+    b.save_soon(cx);
+    cx.notify();
+}
+
 pub fn take_out(b: &mut Browser, logins: bool, cx: &mut Context<Browser>) {
     // Said before the window opens, not after a place was chosen.
     if logins && !core_vault::is_unlocked() {

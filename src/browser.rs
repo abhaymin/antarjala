@@ -501,7 +501,9 @@ impl Browser {
             gtk::gdk::set_allowed_backends("x11");
             gtk::init().expect("GTK could not start");
         }
-        crate::lang::speak(&store::load::<Settings>("settings.json").language);
+        let kept = store::load::<Settings>("settings.json");
+        crate::lang::speak(&kept.language);
+        store::downloads_to(&kept.download_folder);
         let field = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search or enter address")));
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find on page")));
@@ -859,7 +861,7 @@ impl Browser {
         store::save("closed-tabs.json", &store::closed_for_disk(&self.closed));
         store::save("bookmarks.json", &self.bookmarks);
         store::save("hidden.json", &self.hidden);
-        store::save("downloads.json", &store::downloads_for_disk(&self.downloads));
+        store::save("downloads.json", &store::downloads_for_disk(&self.downloads, self.settings.download_forget));
     }
 
     // ---- tabs ----
@@ -2612,7 +2614,7 @@ impl Browser {
             return;
         }
         let mins = self.settings.sync_interval_minutes;
-        if mins == 0 || self.settings.sync_mode == "off" {
+        if mins == 0 {
             return;
         }
         if !antarjala_core::sync::status().configured {
@@ -2893,6 +2895,7 @@ impl Browser {
     }
 
     pub fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        store::downloads_to(&self.settings.download_folder);
         let keeper = (self.settings.passwords.clone(), self.settings.password_app.clone());
         if keeper != self.offer_keeper {
             self.offer = None;

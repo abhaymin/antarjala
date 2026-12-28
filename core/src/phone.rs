@@ -815,14 +815,14 @@ fn answer(request: &str) -> Result<Value, String> {
             } else if let Some(i) = at {
                 all.remove(i);
             }
-            store::save(DOWNLOADS, &store::downloads_for_disk(&all));
+            store::save(DOWNLOADS, &store::downloads_for_disk(&all, false));
             json!({ "ok": true })
         }
         // The finished ones off the list; their files stay.
         "downloads_tidy" => {
             let mut all = phone_downloads();
             store::clear_finished_downloads(&mut all);
-            store::save(DOWNLOADS, &store::downloads_for_disk(&all));
+            store::save(DOWNLOADS, &store::downloads_for_disk(&all, false));
             json!({ "ok": true })
         }
         "reader" => json!({ "text": include_str!("../../shared/reader.js").trim_end().trim_end_matches(';') }),
