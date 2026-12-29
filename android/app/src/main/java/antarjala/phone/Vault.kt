@@ -151,8 +151,10 @@ class Vault(private val app: MainActivity) {
             if (lh.isNotEmpty() && curHost.isNotEmpty() && (lh == curHost || curHost.endsWith(".$lh") || lh.endsWith(".$curHost"))) lu else ""
         } ?: ""
         when (m.optString("kind")) {
+            // The first step of a sign-in: who, with the password on the next page.
+            "named" -> if (curHost.isNotEmpty()) lastUserByTab[tab] = curHost to m.optString("user")
             "sent" -> if (!tab.secret) {
-                val user = m.optString("user")
+                val user = m.optString("user").ifEmpty { prefer }
                 if (user.isNotEmpty() && curHost.isNotEmpty()) lastUserByTab[tab] = curHost to user
                 pending = Triple(tab, url, user to m.optString("pass"))
             }
@@ -170,7 +172,7 @@ class Vault(private val app: MainActivity) {
                 val users = (0 until arr.length())
                     .map { arr.getJSONObject(it) }
                     .filter { mode != "totp" || it.optBoolean("has_totp", false) }
-                    .map { it.optString("user") }
+                    .map { JSONObject().put("user", it.optString("user")).put("id", it.optString("id")).put("host", it.optString("on")) }
                 showAccounts(tab, url, users, null, mode, prefer)
             }
             "fill" -> {
@@ -178,7 +180,7 @@ class Vault(private val app: MainActivity) {
                 if (user.isNotEmpty() && curHost.isNotEmpty()) lastUserByTab[tab] = curHost to user
                 val res = Core.ask("vault_list", "url" to url)
                 val arr = res.optJSONArray("items") ?: return
-                val id = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("user") == user }?.optString("id") ?: return
+                val id = picked(arr, m, false) ?: return
                 val sec = Core.ask("vault_get", "id" to id, "url" to url)
                 val pass = sec.optString("pass")
                 if (sec.has("pass")) fill(tab, url, "window.__searchFill && window.__searchFill(${JSONObject.quote(user)}, ${JSONObject.quote(pass)})")
@@ -187,10 +189,7 @@ class Vault(private val app: MainActivity) {
                 val user = m.optString("user")
                 val res = Core.ask("vault_list", "url" to url)
                 val arr = res.optJSONArray("items") ?: return
-                val id = (0 until arr.length())
-                    .map { arr.getJSONObject(it) }
-                    .firstOrNull { it.optBoolean("has_totp", false) && (it.optString("user") == user || user.isEmpty()) }
-                    ?.optString("id") ?: return
+                val id = picked(arr, m, true) ?: return
                 val sec = Core.ask("vault_get", "id" to id, "url" to url)
                 val code = sec.optString("totp")
                 if (code.isNotEmpty() && code != "null") {
@@ -202,9 +201,7 @@ class Vault(private val app: MainActivity) {
                 val user = m.optString("user")
                 if (user.isNotEmpty() && curHost.isNotEmpty()) lastUserByTab[tab] = curHost to user
                 val arr = Core.ask("vault_list", "url" to url).optJSONArray("items") ?: return
-                val id = (0 until arr.length()).map { arr.getJSONObject(it) }
-                    .firstOrNull { (it.optString("user") == user || totp && user.isEmpty()) && (!totp || it.optBoolean("has_totp", false)) }
-                    ?.optString("id") ?: return
+                val id = picked(arr, m, totp) ?: return
                 val sec = Core.ask("vault_get", "id" to id, "url" to url)
                 val name = if (totp) "totp" else "pass"
                 if (!sec.isNull(name)) type(tab, url, sec.optString(name), user, name)
@@ -226,6 +223,22 @@ class Vault(private val app: MainActivity) {
         }
     }
 
+    /** The login a row stands for; by its name where the row said no more. */
+    private fun picked(items: JSONArray, m: JSONObject, totp: Boolean): String? {
+        val (id, user) = m.optString("id") to m.optString("user")
+        return (0 until items.length()).map { items.getJSONObject(it) }.firstOrNull {
+            if (id.isNotEmpty()) it.optString("id") == id
+            else (it.optString("user") == user || totp && user.isEmpty()) && (!totp || it.optBoolean("has_totp", false))
+        }?.optString("id")
+    }
+
+    /** Whether this name and password are kept already for another address of the site, with none for this one. */
+    private fun knownElsewhere(url: String, user: String, pass: String): Boolean {
+        val items = Core.ask("vault_list", "url" to url).optJSONArray("items") ?: return false
+        val same = (0 until items.length()).map { items.getJSONObject(it) }.filter { it.optString("user") == user }
+        return same.none { it.optString("on").isEmpty() } && same.any { Core.ask("vault_get", "id" to it.optString("id")).optString("pass") == pass }
+    }
+
     /** What waits to be typed until the page says its field is ready. */
     private class Typing(val tab: Tab, val url: String, val token: String, val text: String)
     private var typing: Typing? = null
@@ -241,7 +254,7 @@ class Vault(private val app: MainActivity) {
         fill(tab, url, "window.__searchPrepareVType && window.__searchPrepareVType(${JSONObject.quote(t.token)}, ${JSONObject.quote(user)}, ${JSONObject.quote(mode)})")
     }
 
-    private fun showAccounts(tab: Tab, url: String, users: List<String>, locked: String?, mode: String, prefer: String) {
+    private fun showAccounts(tab: Tab, url: String, users: List<JSONObject>, locked: String?, mode: String, prefer: String) {
         val uJson = JSONArray(users).toString()
         val lJson = if (locked == null) "null" else JSONObject.quote(locked)
         val mJson = JSONObject.quote(mode)
@@ -263,6 +276,7 @@ class Vault(private val app: MainActivity) {
         val saving = app.prefs.optString("password_saving", "save")
         val who = user.ifEmpty { Core.word("this sign-in") }
         if (keeper == "browser" && !ensureSelfOpen()) return
+        if (knownElsewhere(url, user, pass)) return
         if (saving == "ask") {
             app.lay(Ask(app, Core.fill("Save the password for {who} on {site}?", "who" to who, "site" to host), Core.word("Save"), false) {
                 Thread {

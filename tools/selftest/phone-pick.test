@@ -1,0 +1,31 @@
+# A login saved for a site is offered on another address of it, named, and picked with a finger (on a screen of 1080 by 2400).
+expect shield ready
+tap menu
+choose Settings
+choose Passwords
+choose HTTPS only
+choose Show
+choose Add login
+fill http://wide.localhost:8765 | Test | ann | not-a-real-one
+choose Save
+wait 800
+choose Back
+choose Back
+choose Back
+tap field
+letters in.wide.localhost:8765/signin.html
+press enter
+expect title Sign in
+js void p.focus() => undefined
+wait 1500
+mark offered
+press tap 700 300
+wait 1500
+js u.value + ' ' + p.value => ann not-a-real-one
+# An unrelated site gets nothing.
+js void (location.href = 'http://other.localhost:8765/signin.html') => undefined
+wait 3000
+js location.hostname => other.localhost
+vault {"kind":"fill","user":"ann"}
+wait 1500
+js '[' + u.value + p.value + ']' => []
