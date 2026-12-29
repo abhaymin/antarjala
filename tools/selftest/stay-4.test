@@ -1,0 +1,21 @@
+# Every start asks again, and both crashes are kept, to read or to report.
+expect offer Something went wrong last time. A crash log is kept on this device
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+expect nopart button Lock
+click find-setting
+press mod-a
+type crash
+wait 900
+mark about
+expect part button Copy
+click button Copy
+wait 500
+mark copied
+key Close
+wait 600
+quit

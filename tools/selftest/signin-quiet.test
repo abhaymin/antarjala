@@ -1,0 +1,53 @@
+# Locked, the list's Unlock opens the place to do it; and nothing is offered in fields that aren't a sign-in (see signin.py).
+set passwords "bitwarden"
+set vault_require_https false
+set password_saving "ask"
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+click choice bw-preset Custom
+wait 600
+click bw-server
+type http://localhost:8233
+click bw-email
+type sign@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 6000
+expect part button Lock
+key Close
+wait 600
+go http://same.localhost:8795/search
+wait 800
+pageclick 120 117
+mark search
+go http://same.localhost:8795/news
+wait 800
+pageclick 120 117
+mark news
+go http://same.localhost:8795/phone
+wait 800
+pageclick 120 117
+mark phone
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1000
+click button Lock
+wait 1200
+key Close
+wait 600
+go http://same.localhost:8795/plain
+wait 1000
+pageclick 120 117
+mark locked
+pageclick 120 185
+expect active settings
+mark unlock
+quit

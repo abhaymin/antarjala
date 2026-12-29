@@ -74,6 +74,7 @@ Turn on Settings › AI & Agent › Enable MCP server, then add Antarjāla to yo
 | Toggle auto-hide sidebar | `Ctrl+S` | `Cmd+S` |
 | Switch top / side layout | `Ctrl+Shift+S` | `Cmd+Shift+S` |
 | Split View | `Ctrl+Alt+N` | `Cmd+Option+N` |
+| Bookmarks | `Ctrl+Shift+O` | `Cmd+Shift+O` |
 | Passwords | `Ctrl+Alt+L` | `Cmd+Option+L` |
 | AI Assistant | `Ctrl+Shift+A` | `Cmd+Shift+A` |
 | Spaces 1–9 | `Alt+1–9` | `Ctrl+1–9` |

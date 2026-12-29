@@ -1,0 +1,70 @@
+# Saving where the name and the password are asked on two pages, and a login kept for another part of the site (see signin.py).
+set passwords "bitwarden"
+set vault_require_https false
+set password_saving "ask"
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+click choice bw-preset Custom
+wait 600
+click bw-server
+type http://localhost:8233
+click bw-email
+type sign@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 6000
+expect part button Lock
+key Close
+wait 600
+go http://save.localhost:8795/first
+wait 1000
+js document.getElementById('u').value = 'new@example.local' => new
+pageclick 120 317
+wait 1500
+expect url /second
+js document.getElementById('p').value = 'pw-new-1' => pw-new
+pageclick 120 317
+wait 2000
+expect offer Save the password for new@example.local on save.localhost
+accept
+wait 2500
+# Kept already for the whole site: nothing is offered for a part of it.
+go http://accounts.wide.localhost:8795/first
+wait 1000
+js document.getElementById('u').value = 'wide@example.local' => wide
+pageclick 120 317
+wait 1500
+js document.getElementById('p').value = 'pw-wide@example.local' => pw-wide
+pageclick 120 317
+wait 2000
+expect nooffer Save
+expect nooffer Update
+# Another password there may be another account: it is saved beside the first, never over it.
+go http://accounts.wide.localhost:8795/first
+wait 1000
+js document.getElementById('u').value = 'wide@example.local' => wide
+pageclick 120 317
+wait 1500
+js document.getElementById('p').value = 'pw-other' => pw-other
+pageclick 120 317
+wait 2000
+expect offer Save the password for wide@example.local on accounts.wide.localhost
+accept
+wait 2500
+go http://wide.localhost:8795/plain
+wait 1000
+pageclick 120 57
+pagekey Return
+wait 800
+js document.getElementById('p').value => pw-wide@example.local
+# Nothing saved for any part of the site: the list says so.
+go http://nobody.localhost:8795/plain
+wait 1000
+pageclick 120 117
+mark none
+quit

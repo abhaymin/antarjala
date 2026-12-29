@@ -1,0 +1,46 @@
+# What lies over the page keeps to its page and inside a small window; with the tabs on top everything still has its button.
+go example.com
+find example
+wait 800
+expect part find-bar
+mark find
+key History
+wait 700
+expect nopart find-bar
+press Escape
+find example
+wait 700
+expect part find-bar
+click newtab
+wait 700
+expect nopart find-bar
+mark find-gone
+set layout "top"
+wait 700
+mark top
+expect part top-passwords
+expect part top-extensions
+click top-bookmarks
+wait 700
+mark top-bookmarks
+press Escape
+click top-downloads
+wait 900
+expect url search://downloads
+click top-settings
+wait 900
+expect active settings
+set layout "side"
+set tiles true
+click bm-door
+wait 700
+press Escape
+click newtab
+wait 600
+resize 640 560
+wait 900
+mark small
+key History
+wait 800
+mark small-history
+quit

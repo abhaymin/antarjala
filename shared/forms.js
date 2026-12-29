@@ -22,13 +22,31 @@
     } catch (e) {}
     return true;
   }
+  // The field an event is in: inside a web component the event names the component, its path the field.
+  function at(e) { return (e.composedPath && e.composedPath()[0]) || e.target; }
+  // Once a field in a web component was used, the page's inputs are looked for in its components too.
+  // ponytail: open components only; a closed one can't be reached from here.
+  var parts = false;
+  function inputs(scope) {
+    scope = scope || document;
+    if (!parts) return Array.prototype.slice.call(scope.querySelectorAll('input'));
+    var out = [];
+    (function walk(root) {
+      Array.prototype.forEach.call(root.querySelectorAll('*'), function (el) {
+        if (el.tagName === 'INPUT') out.push(el);
+        if (el.shadowRoot) walk(el.shadowRoot);
+      });
+    })(scope);
+    return out;
+  }
+  function passwords(scope) { return inputs(scope).filter(function (el) { return el.type === 'password'; }); }
   function password(scope) {
-    var all = (scope || document).querySelectorAll('input[type=password]');
+    var all = passwords(scope);
     for (var i = 0; i < all.length; i++) if (all[i].offsetParent !== null) return all[i];
     return all[0] || null;
   }
   function visiblePasswords(scope) {
-    return Array.prototype.slice.call((scope || document).querySelectorAll('input[type=password]')).filter(function (el) {
+    return passwords(scope).filter(function (el) {
       return el.offsetParent !== null && !el.disabled && !el.readOnly;
     });
   }
@@ -61,10 +79,10 @@
   function userFor(p) {
     if (!p) return null;
     var scope = (p && p.form) || document;
-    var inputs = Array.prototype.slice.call(scope.querySelectorAll('input'));
-    for (var j = inputs.indexOf(p) - 1; j >= 0; j--) {
-      var t = (inputs[j].type || 'text').toLowerCase();
-      if (['text', 'email', 'tel'].indexOf(t) >= 0 && inputs[j].offsetParent !== null) return inputs[j];
+    var all = inputs(scope);
+    for (var j = all.indexOf(p) - 1; j >= 0; j--) {
+      var t = (all[j].type || 'text').toLowerCase();
+      if (['text', 'email', 'tel'].indexOf(t) >= 0 && all[j].offsetParent !== null) return all[j];
     }
     return scope.querySelector('input[autocomplete=username],input[type=email],input[name*=user i],input[name*=login i],input[name*=email i]');
   }
@@ -160,34 +178,104 @@
     return null;
   }
 
+  // The first step of a sign-in that asks for the name alone and the password on the next page. Never a search
+  // box, a phone number, or an email asked for anything else (a newsletter): the page has to say it is a sign-in.
+  var NAME_RE = /(^|[^a-z])(user[ _-]?(name|id)?|log[ _-]?in([ _-]?(id|name|fmt))?|sign[ _-]?in([ _-]?(id|name))?|identifier|account[ _-]?name)([^a-z]|$)/i;
+  var SIGN_IN_RE = /(sign|log)[ _-]?(in|on)([^a-z]|$)|(^|[^a-z])(auth|sso)([^a-z]|$)/i;
+  function nameStep(el) {
+    if (!(el instanceof HTMLInputElement) || el.disabled || el.readOnly || !isVisible(el)) return false;
+    if (['text', 'email', 'tel', ''].indexOf((el.type || '').toLowerCase()) < 0) return false;
+    if (visiblePasswords(el.form || document).length) return false;
+    var ac = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+    if (ac.indexOf('username') >= 0 || ac.indexOf('webauthn') >= 0) return true;
+    var own = ((el.name || '') + ' ' + (el.id || '')).replace(/([a-z])([A-Z])/g, '$1 $2');
+    if (EXCLUDE_RE.test(own)) return false;
+    if (NAME_RE.test(own)) return true;
+    if (el.type !== 'email' && !/e-?mail/i.test(own)) return false;
+    var f = el.form;
+    return SIGN_IN_RE.test(location.hostname + ' ' + location.pathname + ' ' + (f ? [f.getAttribute('action'), f.id, f.getAttribute('name'), f.className].join(' ') : ''));
+  }
+  // The name given on that first step, so the password asked for next is kept under it.
+  var named = '';
+  function step(scope) {
+    var el = inputs(scope).filter(nameStep)[0];
+    if (!el || !el.value.trim()) return;
+    named = el.value.trim();
+    post({ kind: 'named', user: named });
+  }
+  function button(e) {
+    var path = e.composedPath ? e.composedPath() : [e.target];
+    for (var i = 0; i < path.length; i++) if (path[i].matches && path[i].matches('button,input[type=submit],[role=button]')) return path[i];
+    return null;
+  }
+
+  // The list by hand: the arrows choose, Enter takes the row chosen, Escape and Tab leave. Real keys only, and only
+  // while the cursor is in the field the list is for. With no row chosen, Enter is the page's.
+  var rows = [], sel = -1, line = null;
+  function choose(i) {
+    if (rows[sel]) rows[sel].classList.remove('on');
+    sel = i;
+    if (rows[i]) { rows[i].classList.add('on'); rows[i].scrollIntoView({ block: 'nearest' }); }
+  }
+  window.addEventListener('keydown', function (e) {
+    if (!menu || !e.isTrusted || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || at(e) !== field) return;
+    if (e.key === 'Tab') return close();
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      var by = e.key === 'ArrowDown' ? 1 : -1, n = rows.length, i = sel < 0 && by < 0 ? n : sel;
+      do { i = (i + by + n) % n; } while (rows[i].style.display === 'none' && i !== sel);
+      choose(i);
+    } else if (e.key === 'Enter' && sel >= 0) { if (!e.repeat) rows[sel].take(); }
+    else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  // Typed into the name: the list keeps the accounts that have it, and goes when none does.
+  function narrow(said) {
+    said = said.trim().toLowerCase();
+    var left = 0;
+    rows.forEach(function (d) {
+      var fits = d.user !== undefined && (d.user + ' ' + d.host).toLowerCase().indexOf(said) >= 0;
+      d.style.display = fits || !said ? '' : 'none';
+      if (fits) left++;
+    });
+    if (line) line.style.display = said ? 'none' : '';
+    choose(-1);
+    return left > 0;
+  }
+
   var last = '';
   function sent(p) {
     if (!p || !p.value) return;
-    var u = userFor(p), said = (u ? u.value : '') + '\n' + p.value;
+    var u = userFor(p), who = (u ? u.value : '') || named, said = who + '\n' + p.value;
     if (said === last) return;
     last = said;
-    post({ kind: 'sent', user: u ? u.value : '', pass: p.value });
+    post({ kind: 'sent', user: who, pass: p.value });
   }
-  document.addEventListener('submit', function (e) { sent(newPassword(e.target)); }, true);
+  document.addEventListener('submit', function (e) { step(e.target); sent(newPassword(e.target)); }, true);
   document.addEventListener('click', function (e) {
-    var b = e.target && e.target.closest && e.target.closest('button,input[type=submit],[role=button]');
-    if (b) sent(newPassword(b.form || document));
+    var b = button(e);
+    if (b) { step(b.form || document); sent(newPassword(b.form || document)); }
   }, true);
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && e.target && e.target.type === 'password') sent(newPassword(e.target.form || document));
+    var t = at(e);
+    if (e.key !== 'Enter' || !t) return;
+    if (t.type === 'password') sent(newPassword(t.form || document));
+    else if (nameStep(t)) step(t.form || document);
   }, true);
   // Written in, not sent: the site may never take it, so it is offered and not saved.
   function typed(p) {
     if (!p || !p.value) return;
     var u = userFor(p);
-    post({ kind: 'typed', user: u ? u.value : '', pass: p.value });
+    post({ kind: 'typed', user: (u ? u.value : '') || named, pass: p.value });
   }
   document.addEventListener('change', function (e) {
-    if (e.isTrusted && e.target && isNewPasswordField(e.target)) typed(newPassword(e.target.form || document));
+    var t = at(e);
+    if (e.isTrusted && t && isNewPasswordField(t)) typed(newPassword(t.form || document));
   }, true);
 
   var menu = null, field = null, menuMode = 'pass';
-  var vkHost = null, vkField = null, vkTimer = null;
+  var vkHost = null, vkField = null, vkTimer = null, vkButton = null;
   var VK_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<rect x="2" y="4" width="20" height="16" rx="3"/>' +
     '<path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>' +
@@ -203,6 +291,19 @@
     '.b:hover{background:#16697A;color:#fff;border-color:#16697A}' +
     '@media (prefers-color-scheme:dark){.b{background:rgba(30,30,30,.92);color:#7cc2cf;border-color:rgba(255,255,255,.18)}' +
     '.b:hover{background:#16697A;color:#fff;border-color:#16697A}}';
+  // The mark's and the list's looks. A site's own rules (style-src) refuse a <style>, even here, and without it both
+  // lie unstyled in a corner under the page; a sheet made in script is not the page's to refuse.
+  function dress(root, css) {
+    try {
+      var sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      root.adoptedStyleSheets = [sheet];
+    } catch (e) {
+      var style = document.createElement('style');
+      style.textContent = css;
+      root.appendChild(style);
+    }
+  }
   function hideVkIcon() {
     if (vkTimer) { clearTimeout(vkTimer); vkTimer = null; }
     if (vkHost) { vkHost.remove(); vkHost = null; }
@@ -244,11 +345,11 @@
     if (!vkHost) {
       vkHost = document.createElement('div');
       var root = vkHost.attachShadow({ mode: 'closed' });
-      var style = document.createElement('style');
-      style.textContent = VK_CSS;
+      dress(root, VK_CSS);
       var btn = document.createElement('div');
       btn.className = 'b';
-      btn.title = 'Type password via virtual keyboard';
+      vkButton = btn;
+      btn.title = word('Type with the virtual keyboard');
       btn.innerHTML = VK_SVG;
       btn.addEventListener('mousedown', function (e) {
         e.preventDefault();
@@ -258,31 +359,47 @@
           post({ kind: 'vtype_icon' });
         }
       });
-      root.appendChild(style);
       root.appendChild(btn);
       document.documentElement.appendChild(vkHost);
     }
     positionVkIcon();
   }
   var promptedTotp = typeof WeakSet === 'function' ? new WeakSet() : null;
-  function close() { if (menu) { menu.remove(); menu = null; } }
+  function close() { if (menu) { menu.remove(); menu = null; rows = []; sel = -1; } }
   function signIn(t) {
     if (!(t instanceof HTMLInputElement)) return false;
     if (t.type === 'password') return true;
     var p = password(t.form || document);
-    return !!p && userFor(p) === t;
+    return !!p && userFor(p) === t || nameStep(t);
+  }
+  // A password field the page puts the cursor in, or Tab reaches, is offered its accounts too, once and while it
+  // is empty; a press always asks.
+  var pressed = false;
+  var offered = typeof WeakSet === 'function' ? new WeakSet() : null;
+  function reach(t) {
+    field = t;
+    showVkIcon(t);
+    if (!offered || offered.has(t) || t.value || t.disabled || t.readOnly) return;
+    offered.add(t);
+    pressed = false;
+    post({ kind: 'focus', mode: isNewPasswordField(t) ? 'new_pass' : 'pass', auto: true });
   }
   function onPress(e) {
     if (!e.isTrusted) return;
+    var t = at(e);
+    if (t instanceof HTMLInputElement && t.getRootNode() !== document) parts = true;
     if (menu && e.composedPath()[0] !== menu && !menu.contains(e.target)) close();
-    if (signIn(e.target)) {
-      field = e.target;
-      if (e.target.type === 'password') showVkIcon(e.target);
+    if (signIn(t)) {
+      field = t;
+      if (offered) offered.add(t);
+      pressed = true;
+      if (t.type === 'password') showVkIcon(t);
       else hideVkIcon();
-      post({ kind: 'focus', mode: isNewPasswordField(e.target) ? 'new_pass' : 'pass' });
-    } else if (isTotpField(e.target)) {
+      post({ kind: 'focus', mode: isNewPasswordField(t) ? 'new_pass' : 'pass' });
+    } else if (isTotpField(t)) {
       hideVkIcon();
-      field = e.target;
+      field = t;
+      pressed = true;
       post({ kind: 'focus', mode: 'totp' });
     } else if (!vkHost || e.composedPath()[0] !== vkHost) {
       hideVkIcon();
@@ -291,17 +408,32 @@
   document.addEventListener('mousedown', onPress, true);
   document.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'mouse') onPress(e); }, true);
   document.addEventListener('focusin', function (e) {
-    if (e.target instanceof HTMLInputElement && e.target.type === 'password') {
-      field = e.target;
-      showVkIcon(e.target);
-    } else if (isTotpField(e.target)) {
+    var t = at(e);
+    if (t instanceof HTMLInputElement && t.getRootNode() !== document) parts = true;
+    if (t instanceof HTMLInputElement && t.type === 'password') {
+      reach(t);
+    } else if (isTotpField(t)) {
       hideVkIcon();
-      field = e.target;
+      if (field !== t) pressed = false;
+      field = t;
       post({ kind: 'focus', mode: 'totp', auto: true });
     } else {
       hideVkIcon();
     }
   }, true);
+  // Typed by hand: a password needs no list; a name narrows it.
+  document.addEventListener('input', function (e) {
+    if (!e.isTrusted || !menu) return;
+    if (at(e) !== field || field.type === 'password' || menuMode !== 'pass' || !narrow(field.value)) close();
+  }, true);
+  // The page had the cursor in its password field before this ran.
+  setTimeout(function () {
+    var t = deepActiveElement();
+    if (t instanceof HTMLInputElement && t.type === 'password') {
+      if (t.getRootNode() !== document) parts = true;
+      reach(t);
+    }
+  }, 150);
   document.addEventListener('focusout', function () {
     if (!vkField) return;
     if (vkTimer) clearTimeout(vkTimer);
@@ -341,12 +473,14 @@
     '.m{background:#fff8ee;color:#1e1e1e;border:1px solid #e9dcc8;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.16);' +
     'padding:4px;font:13px system-ui,sans-serif;min-width:200px;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}' +
     '.r{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:7px;cursor:default}' +
-    '.r:hover{background:#fedab8}.lbl{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.r:hover{background:#feebd6}.r.on{background:#fedab8}.lbl{flex:1;min-width:0}.lbl,.at{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.at{color:#5f5f5f;font-size:11px;line-height:1.3}' +
+    '@media (pointer:coarse){.r{min-height:44px;box-sizing:border-box;font-size:15px}.at{font-size:13px}}' +
     '.vk{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:2px 6px;border-radius:5px;border:1px solid rgba(128,128,128,.35);opacity:.85;line-height:1.2}' +
     '.vk:hover{opacity:1;border-color:currentColor;background:rgba(128,128,128,.12)}' +
     '.sep{height:1px;margin:4px 8px;background:rgba(128,128,128,.22)}' +
     '.n{color:#6b6b6b;font-size:12px;padding:4px 10px 2px}' +
-    '@media (prefers-color-scheme:dark){.m{background:#1e1e1e;color:#f2f2f2;border-color:#333}.r:hover{background:#254a50}.n{color:#a3a3a3}}';
+    '@media (prefers-color-scheme:dark){.m{background:#1e1e1e;color:#f2f2f2;border-color:#333}.r:hover{background:#1c3539}.r.on{background:#254a50}.n{color:#a3a3a3}.at{color:#b8b8b8}}';
   function isPasteBlocked(el) {
     return !!(el && ((el.hasAttribute && el.hasAttribute('onpaste')) || typeof el.onpaste === 'function'));
   }
@@ -367,7 +501,8 @@
     if (tag === 'TEXTAREA') return true;
     return !!el.isContentEditable;
   }
-  // Each name once (a click fills by name), preferred/typed/page-mentioned account first.
+  // A login of this very address before one of the site's others; and the account just named, typed here or
+  // written on the page before either. A phone's app may give names alone; each name and address once.
   function inOrder(users, preferUser) {
     var p = field ? password(field.form || document) : null;
     var u = p ? userFor(p) : null;
@@ -381,20 +516,37 @@
       if (n.indexOf('@') > 0 && page.indexOf(n) >= 0) return 2;
       return 3;
     }
-    return users.filter(function (n, i) { return users.indexOf(n) === i; })
-      .sort(function (a, b) { return rank(a) - rank(b); });
+    var seen = {};
+    return users.map(function (u) { return typeof u === 'string' ? { user: u, id: '', host: '' } : u; })
+      .filter(function (u) { var k = u.user + '\n' + u.host; return !seen[k] && (seen[k] = true); })
+      .sort(function (a, b) { return rank(a.user) - rank(b.user) || !!a.host - !!b.host || a.user.localeCompare(b.user); });
   }
-  // users: the site's sign-ins by name; locked: the password manager's name when it needs unlocking.
+  // users: the site's sign-ins, {user, id, host: where it is saved if not here}; locked: the password manager's name when it needs unlocking.
   // mode: 'pass' (default), 'new_pass', or 'totp'; preferUser: optional username just used on step 1.
-  window.__searchAccounts = function (users, locked, mode, preferUser) {
+  // The menu's words in the reader's language, as the browser gives them; English where it gives none.
+  var words = {};
+  function word(en, name) {
+    return (words[en] || en).replace(/\{\w+\}/, function () { return name; });
+  }
+  // passkey: the page also takes a passkey here, and there is one to give (or the vault is locked).
+  // by: which of the managers this list is from ('' the one in use, 'second', 'own'), its name if not the one in use;
+  // others: the ones to look in instead, {by, name}, the browser's own without a name. None is asked before its row is chosen.
+  window.__searchAccounts = function (users, locked, mode, preferUser, said, passkey, by, name, others) {
     close();
+    by = by || '';
+    others = others || [];
+    words = said || words;
+    if (vkButton) vkButton.title = word('Type with the virtual keyboard');
     menuMode = mode === 'totp' ? 'totp' : (mode === 'new_pass' ? 'new_pass' : 'pass');
     if (menuMode === 'totp') {
       var tf = (field && isTotpField(field)) ? field : totpField(document);
       if (!tf) return;
       field = tf;
     }
-    if (!field || (menuMode !== 'new_pass' && !isPasteBlocked(field) && !users.length && !locked)) return;
+    if (!field) return;
+    // Pressed, and nothing to offer: it says so, or the press looks as if it wasn't noticed.
+    var none = pressed && !users.length && !locked && !passkey && (menuMode === 'pass' && signIn(field) || menuMode === 'totp' && (others.length > 0 || !!by));
+    if (menuMode !== 'new_pass' && !isPasteBlocked(field) && !users.length && !locked && !passkey && !none) return;
     var r = field.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return;
     menu = document.createElement('div');
@@ -406,9 +558,7 @@
     box.className = 'm';
     box.style.maxHeight = Math.max(80, Math.min(320, up ? over : under)) + 'px';
     box.style.minWidth = Math.max(200, r.width) + 'px';
-    var style = document.createElement('style');
-    style.textContent = CSS;
-    root.appendChild(style);
+    dress(root, CSS);
     root.appendChild(box);
     function note(text) {
       var n = document.createElement('div');
@@ -416,10 +566,11 @@
       n.textContent = text;
       box.appendChild(n);
     }
-    var rowCount = 0;
-    function row(text, message, vtypeMessage, leadSvg) {
+    function row(text, message, vtypeMessage, leadSvg, who) {
       var d = document.createElement('div');
       d.className = 'r';
+      if (who) { d.user = who.user; d.host = who.host; }
+      if (by && !message.by) { message.by = by; if (vtypeMessage) vtypeMessage.by = by; }
       var lbl = document.createElement('span');
       lbl.className = 'lbl';
       if (leadSvg) {
@@ -431,47 +582,78 @@
       } else {
         lbl.textContent = text;
       }
+      if (who && who.host) {
+        var where = document.createElement('div');
+        where.className = 'at';
+        where.textContent = who.host;
+        lbl.appendChild(where);
+      }
       d.appendChild(lbl);
       if (vtypeMessage) {
         var vk = document.createElement('span');
         vk.className = 'vk';
-        vk.innerHTML = VK_SM + '<span>Type</span>';
-        vk.title = 'Type via virtual keyboard';
+        vk.innerHTML = VK_SM + '<span></span>';
+        vk.lastChild.textContent = word('Type');
+        vk.title = word('Type with the virtual keyboard');
         vk.addEventListener('mousedown', function (e) {
           e.preventDefault(); e.stopPropagation();
           if (e.isTrusted) { post(vtypeMessage); }
         });
         d.appendChild(vk);
       }
+      d.take = function () {
+        if (message.kind === 'fill' && nameStep(field) && !password(field.form || document)) {
+          // The name's own page: the password is asked for on the next one, so none is fetched here.
+          named = message.user;
+          set(field, named);
+          post({ kind: 'named', user: named });
+          close();
+        } else { if (message.kind === 'focus') pressed = true; post(message); if (message.kind === 'unlock' || message.kind === 'passkey') close(); }
+      };
       d.addEventListener('mousedown', function (e) {
         e.preventDefault(); e.stopPropagation();
-        if (e.isTrusted) { post(message); if (message.kind === 'unlock') close(); }
+        if (e.isTrusted) d.take();
       });
       box.appendChild(d);
-      rowCount++;
+      rows.push(d);
     }
+    if (by) note(name || word('This browser'));
     if (locked) {
-      note(locked + ' is locked');
-      row('Unlock ' + locked + '…', { kind: 'unlock', mode: menuMode });
+      // The browser's own vault, or a password manager by its name.
+      var own = locked === 'Vault';
+      note(own ? word('Vault is locked') : word('{name} is locked', locked));
+      row(own ? word('Unlock vault') : word('Unlock {name}…', locked), { kind: 'unlock', mode: menuMode });
     } else if (menuMode === 'totp') {
-      note('Authenticator code');
+      note(word('Authenticator code'));
     }
+    if (none) note(menuMode === 'totp' ? word('No code saved for {name}', location.hostname) : word('No login saved for {name}', location.hostname));
+    if (passkey) row(word('Choose a passkey for {site}', location.hostname), { kind: 'passkey' });
     if (menuMode === 'new_pass') {
-      row('Generate strong password…', { kind: 'generate' });
+      row(word('Generate strong password…'), { kind: 'generate' });
     }
-    inOrder(users, preferUser).forEach(function (u) {
+    var list = inOrder(users, preferUser);
+    list.forEach(function (u) {
+      var name = u.user || word('(no name)');
       if (menuMode === 'totp') {
-        row((u || '(no name)') + ' · 2FA', { kind: 'fill_totp', user: u }, { kind: 'vtype_totp', user: u });
+        row(name + ' · 2FA', { kind: 'fill_totp', user: u.user, id: u.id }, { kind: 'vtype_totp', user: u.user, id: u.id }, null, u);
       } else {
-        row(u || '(no name)', { kind: 'fill', user: u }, { kind: 'vtype', user: u });
+        row(name, { kind: 'fill', user: u.user, id: u.id }, { kind: 'vtype', user: u.user, id: u.id }, null, u);
       }
     });
-    if (rowCount > 0) {
+    // Enter takes the first at once where the person pressed the field, or has just said who they are; a list that
+    // came by itself waits for an arrow. Never what is on the clipboard, nor a new password, by a stray Enter.
+    var asked = pressed || list.length > 0 && !!preferUser && list[0].user === preferUser;
+    if ((list.length || locked || passkey) && menuMode !== 'new_pass' && asked && !field.value) choose(0);
+    if (rows.length > 0) {
       var sep = document.createElement('div');
       sep.className = 'sep';
+      line = sep;
       box.appendChild(sep);
     }
-    row('Type from clipboard…', { kind: 'vtype_clip' }, null, VK_SM);
+    if (menuMode !== 'new_pass') others.forEach(function (o) {
+      row(o.name ? word('Look in {name}…', o.name) : word('Look in this browser…'), { kind: 'focus', mode: menuMode, by: o.by || 'first' });
+    });
+    row(word('Type from clipboard…'), { kind: 'vtype_clip' }, null, VK_SM);
     document.documentElement.appendChild(menu);
   };
   function set(el, v) {
@@ -482,11 +664,12 @@
   }
   window.__searchFill = function (user, pass) {
     var p = field && field.type === 'password' ? field : password((field && field.form) || document);
-    if (!p) return;
+    if (!p) return close();
     var u = userFor(p);
     if (u && user) set(u, user);
+    if (user) named = user;
     set(p, pass);
-    last = (u ? u.value : '') + '\n' + pass;
+    last = ((u ? u.value : '') || named) + '\n' + pass;
     close();
   };
   window.__searchFillGenerated = function (pass) {

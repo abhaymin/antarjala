@@ -25,6 +25,9 @@ pub struct Account {
 }
 
 const KEYRING_SERVICE: &str = "Search (search-rs)";
+/// What KeePassXC knows this browser by.
+#[cfg(target_os = "linux")]
+const KEEPASSXC_USER: &str = "__keepassxc__";
 const DEVICE_KEY_USER: &str = "__antarjala_vault_device_key__";
 
 fn entry(host: &str, user: &str) -> Option<keyring::Entry> {
@@ -175,7 +178,7 @@ pub fn keep(host: &str, user: &str, pass: &str) -> bool {
 pub fn lookup(host: &str, user: &str) -> Option<String> {
     if ensure_self_vault_open() {
         if let Ok(items) = core_vault::list_for_url(&format!("https://{host}/"), false) {
-            if let Some(hit) = items.into_iter().find(|i| i.user == user) {
+            if let Some(hit) = items.into_iter().find(|i| i.user == user && i.on.is_empty()) {
                 if let Ok(sec) = core_vault::get_secret(&hit.id, None, false) {
                     return Some(sec.pass.to_string());
                 }
@@ -188,7 +191,7 @@ pub fn lookup(host: &str, user: &str) -> Option<String> {
 pub fn forget(host: &str, user: &str) {
     if ensure_self_vault_open() {
         if let Ok(items) = core_vault::list_for_url(&format!("https://{host}/"), false) {
-            for hit in items.into_iter().filter(|i| i.user == user) {
+            for hit in items.into_iter().filter(|i| i.user == user && i.on.is_empty()) {
                 let _ = core_vault::delete_entry(&hit.id);
             }
         }
@@ -224,19 +227,86 @@ pub fn keeper(s: &store::Settings) -> Keeper {
     }
 }
 
-/// The adapters that come with the browser: name, what Settings calls it, the script.
-/// 1Password's and KeePassXC's wait in shared/keepers until they have been run against the real programs.
-pub const APPS: [(&str, &str, &str); 2] = [
-    ("rbw", "Bitwarden", include_str!("../shared/keepers/rbw.sh")),
+/// The password apps the browser knows: name, what Settings calls it, its adapter. KeePassXC's is in the core
+/// (`keepassxc.rs`). 1Password's waits in shared/keepers until it has been run against the real program.
+pub const APPS: &[(&str, &str, &str)] = &[
+    #[cfg(target_os = "linux")]
+    ("keepassxc", "KeePassXC", ""),
+    ("rbw", "Bitwarden (rbw)", include_str!("../shared/keepers/rbw.sh")),
     ("pass", "pass", include_str!("../shared/keepers/pass.sh")),
 ];
 
+/// One manager is in use; two more are looked in only when their row in the list is chosen: the second (setting
+/// `password_second`), and always the browser's own vault. (`passwords`, `password_app`) of the one meant by "", "second" or "own".
+fn meant(b: &Browser, by: &str) -> Option<(String, String)> {
+    let used = b.vault_used.clone().unwrap_or((b.settings.passwords.clone(), b.settings.password_app.clone()));
+    let second = b.settings.password_second.clone();
+    match by {
+        "second" if second == "bitwarden" => Some((second, used.1)),
+        "second" if APPS.iter().any(|a| a.0 == second) => Some(("app".into(), second)),
+        "second" => None,
+        "own" => Some(("browser".into(), used.1)),
+        _ => Some(used),
+    }
+}
+
+/// Does something as if that manager were the one in use.
+pub fn as_keeper<R>(b: &mut Browser, by: &str, f: impl FnOnce(&mut Browser) -> R) -> R {
+    let by = if matches!(by, "second" | "own") { by } else { "" };
+    let was = (b.vault_by.clone(), b.vault_used.clone(), b.settings.passwords.clone(), b.settings.password_app.clone());
+    if let Some(to) = meant(b, by) {
+        if b.vault_used.is_none() {
+            b.vault_used = Some((was.2.clone(), was.3.clone()));
+        }
+        (b.settings.passwords, b.settings.password_app) = to.clone();
+        b.vault_by = by.into();
+        let r = f(b);
+        // Unless it was changed meanwhile, by the person.
+        if (&b.settings.passwords, &b.settings.password_app) == (&to.0, &to.1) {
+            (b.settings.passwords, b.settings.password_app) = (was.2, was.3);
+        }
+        (b.vault_by, b.vault_used) = (was.0, was.1);
+        return r;
+    }
+    f(b)
+}
+
+/// Bitwarden is the manager in use, or the second.
+pub fn uses_bitwarden(s: &store::Settings) -> bool {
+    keeper(s) == Keeper::Bitwarden || s.password_second == "bitwarden" && keeper(s) != Keeper::Extension
+}
+
+/// The others to look in from this list: which, and its name ("" for the browser's own).
+fn others(b: &Browser) -> Vec<serde_json::Value> {
+    let Some(used) = meant(b, "").filter(|u| u.0 != "extension") else { return vec![] };
+    let same = |a: &(String, String), c: &(String, String)| a.0 == c.0 && (a.0 != "app" || a.1 == c.1);
+    let mut out: Vec<(&str, (String, String))> = vec![("", used.clone())];
+    for by in ["second", "own"] {
+        if let Some(m) = meant(b, by).filter(|m| !same(m, &used)) {
+            out.push((by, m));
+        }
+    }
+    out.into_iter().filter(|(by, _)| *by != b.vault_by).map(|(by, m)| serde_json::json!({ "by": by, "name": said(&m.0, &m.1) })).collect()
+}
+
+fn said(passwords: &str, app: &str) -> String {
+    match passwords {
+        "bitwarden" => "Bitwarden".into(),
+        "app" => app_said(app),
+        _ => String::new(),
+    }
+}
+
 pub fn app_name(s: &store::Settings) -> String {
+    app_said(&s.password_app)
+}
+
+fn app_said(app: &str) -> String {
     APPS.iter()
-        .find(|a| a.0 == s.password_app)
+        .find(|a| a.0 == app)
         .map(|a| a.1.to_string())
         .unwrap_or_else(|| {
-            std::path::Path::new(&s.password_app)
+            std::path::Path::new(app)
                 .file_stem()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or("your password manager".into())
@@ -250,6 +320,9 @@ pub struct Item {
     pub id: String,
     pub user: Option<String>,
     pub uris: Vec<String>,
+    /// The address it is saved for, where that is another of the site's than the page's own.
+    #[serde(skip)]
+    pub on: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -261,6 +334,9 @@ pub enum Fail {
 
 fn adapter(s: &store::Settings) -> Option<std::path::PathBuf> {
     if let Some((name, _, src)) = APPS.iter().find(|a| a.0 == s.password_app) {
+        if src.is_empty() {
+            return None;
+        }
         let p = store::home().join("keepers").join(format!("{name}.sh"));
         if std::fs::read_to_string(&p).ok().as_deref() != Some(*src) {
             std::fs::create_dir_all(p.parent()?).ok()?;
@@ -321,7 +397,41 @@ pub fn run(cmd: &std::path::Path, args: &[&str], input: Option<&str>, wait: std:
     }
 }
 
-/// The same host, `www.` aside: a sign-in of `one.example.com` is not one of `two.example.com`.
+/// Asks the app: KeePassXC over its socket, any other through its adapter.
+fn ask_app(app: &str, cmd: Option<std::path::PathBuf>, args: &[&str], input: Option<&str>, wait: u64) -> Result<String, Fail> {
+    #[cfg(target_os = "linux")]
+    if app == "keepassxc" {
+        use antarjala_core::keepassxc;
+        let place = || keyring::Entry::new(KEYRING_SERVICE, KEEPASSXC_USER).ok();
+        let kept = place().and_then(|e| e.get_password().ok()).map(crypto::Secret::new);
+        let r = keepassxc::run(args, input.unwrap_or(""), kept.as_ref().map_or("", |k| k)).map_err(|f| match f {
+            keepassxc::Fail::Locked => Fail::Locked,
+            keepassxc::Fail::Missing => Fail::Missing,
+            keepassxc::Fail::Broken(why) => Fail::Broken(why),
+        })?;
+        if args == ["connect"] {
+            return match place().map(|e| e.set_password(&r)) {
+                Some(Ok(())) => Ok(String::new()),
+                _ => Err(Fail::Broken(tr("The keyring didn't take it").to_string())),
+            };
+        }
+        return Ok(r);
+    }
+    let _ = app;
+    run(&cmd.ok_or(Fail::Missing)?, args, input, std::time::Duration::from_secs(wait))
+}
+
+/// Settings › Passwords › KeePassXC, Connect: it asks there for a name for this browser, once.
+pub fn connect(b: &mut Browser, cx: &mut Context<Browser>) {
+    let name = app_name(&b.settings);
+    b.note(&fill("Waiting for {name}. Accept this browser there", &[("name", &name)]), cx);
+    app_do(b, vec!["connect".into()], None, 300, cx, move |b, r, cx| match r {
+        Ok(_) => b.note(&fill("{name} is connected and unlocked", &[("name", &name)]), cx),
+        Err(f) => say_fail(b, f, cx),
+    });
+}
+
+/// The same site, as the core has it: a sign-in of `example.com` is one of `login.example.com` too.
 pub fn same_site(host: &str, uri: &str) -> bool {
     let page_url = format!("https://{host}/");
     crypto::same_site(&page_url, uri, 0, false)
@@ -382,7 +492,7 @@ fn bw_sign_in(server: String, email: String, password: String, two_factor: Optio
                     bw_reset(b);
                     b.settings.bitwarden_server = bitwarden::status().server;
                     b.settings.bitwarden_email = bitwarden::status().email;
-                    if !b.settings.passkey_password {
+                    if keeps_key(&b.settings) {
                         passkey_keep_key(b);
                     }
                     b.save_soon(cx);
@@ -412,7 +522,7 @@ fn bw_unlock(_b: &mut Browser, password: String, cx: &mut Context<Browser>) {
             match r {
                 Ok(count) => {
                     b.bw_say.clear();
-                    if !b.settings.passkey_password {
+                    if keeps_key(&b.settings) {
                         passkey_keep_key(b);
                     }
                     b.note(&fill("Unlocked Bitwarden ({n} logins)", &[("n", &count.to_string())]), cx);
@@ -457,6 +567,9 @@ pub fn self_vault_unlock(_b: &mut Browser, password: String, cx: &mut Context<Br
         let r = task.await;
         let _ = this.update(cx, |b, cx| match r {
             Ok(()) => {
+                if b.settings.vault_stay_open {
+                    keep_device_key();
+                }
                 b.note("Vault unlocked", cx);
                 cx.notify();
             }
@@ -510,16 +623,23 @@ fn app_list(
     cx: &mut Context<Browser>,
     then: impl FnOnce(&mut Browser, Result<Vec<Item>, Fail>, &mut Context<Browser>) + 'static,
 ) {
-    let Some(cmd) = adapter(&b.settings) else { return then(b, Err(Fail::Missing), cx) };
+    let (app, cmd, by) = (b.settings.password_app.clone(), adapter(&b.settings), b.vault_by.clone());
     let (url, host) = (url.to_string(), address::host(url));
     let task = cx.background_executor().spawn(async move {
-        let out = run(&cmd, &["list", &url], None, std::time::Duration::from_secs(20))?;
+        let out = ask_app(&app, cmd, &["list", &url], None, 20)?;
         let all: Vec<Item> = serde_json::from_str(&out).map_err(|e| Fail::Broken(format!("its list didn't read: {e}")))?;
-        Ok(all.into_iter().filter(|i| i.uris.iter().any(|u| same_site(&host, u))).collect())
+        let page = format!("https://{host}/");
+        let mut fits: Vec<Item> = all.into_iter().filter(|i| i.uris.iter().any(|u| same_site(&host, u))).collect();
+        for i in &mut fits {
+            let on: Vec<String> = i.uris.iter().filter(|u| same_site(&host, u)).map(|u| crypto::other_host(&page, u)).collect();
+            i.on = if on.iter().any(String::is_empty) { String::new() } else { on[0].clone() };
+        }
+        fits.sort_by_key(|i| !i.on.is_empty());
+        Ok(fits)
     });
     cx.spawn(async move |this, cx| {
         let r = task.await;
-        let _ = this.update(cx, |b, cx| then(b, r, cx));
+        let _ = this.update(cx, |b, cx| as_keeper(b, &by, |b| then(b, r, cx)));
     })
     .detach();
 }
@@ -532,14 +652,14 @@ fn app_do(
     cx: &mut Context<Browser>,
     then: impl FnOnce(&mut Browser, Result<String, Fail>, &mut Context<Browser>) + 'static,
 ) {
-    let Some(cmd) = adapter(&b.settings) else { return then(b, Err(Fail::Missing), cx) };
+    let (app, cmd, by) = (b.settings.password_app.clone(), adapter(&b.settings), b.vault_by.clone());
     let task = cx.background_executor().spawn(async move {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        run(&cmd, &a, input.as_deref(), std::time::Duration::from_secs(wait))
+        ask_app(&app, cmd, &a, input.as_deref(), wait)
     });
     cx.spawn(async move |this, cx| {
         let r = task.await;
-        let _ = this.update(cx, |b, cx| then(b, r, cx));
+        let _ = this.update(cx, |b, cx| as_keeper(b, &by, |b| then(b, r, cx)));
     })
     .detach();
 }
@@ -549,10 +669,13 @@ pub fn check(b: &mut Browser, cx: &mut Context<Browser>) {
     app_do(b, vec!["list".into(), "https://example.com/".into()], None, 20, cx, move |b, r, cx| match r {
         Ok(_) => b.note(&fill("{name} is connected and unlocked", &[("name", &name)]), cx),
         Err(Fail::Locked) => {
-            let unlock: Act = Rc::new(|b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
-                app_do(b, vec!["unlock".into()], None, 300, cx, |b, r, cx| match r {
-                    Ok(_) => check(b, cx),
-                    Err(f) => say_fail(b, f, cx),
+            let by = b.vault_by.clone();
+            let unlock: Act = Rc::new(move |b: &mut Browser, _: &mut Window, cx: &mut Context<Browser>| {
+                as_keeper(b, &by, |b| {
+                    app_do(b, vec!["unlock".into()], None, 300, cx, |b, r, cx| match r {
+                        Ok(_) => check(b, cx),
+                        Err(f) => say_fail(b, f, cx),
+                    })
                 })
             });
             b.offer(&fill("{name} is connected but locked", &[("name", &name)]), Some(("Unlock", unlock)), cx);
@@ -570,13 +693,37 @@ fn say_fail(b: &mut Browser, f: Fail, cx: &mut Context<Browser>) {
     }
 }
 
-fn show_accounts(b: &Browser, id: u64, url: &str, users: &[String], locked: Option<&str>, mode: &str, prefer: &str) {
+/// One row of the list under a sign-in field: who, which login, and the address it is saved for if not this one.
+#[derive(serde::Serialize)]
+struct Shown {
+    user: String,
+    id: String,
+    host: String,
+}
+
+impl From<core_vault::VaultSummary> for Shown {
+    fn from(i: core_vault::VaultSummary) -> Self {
+        Shown { user: i.user, id: i.id, host: i.on }
+    }
+}
+
+/// The login a row stands for; by its name where the row said no more.
+fn picked(items: Vec<core_vault::VaultSummary>, id: &str, user: &str, totp: bool) -> Option<core_vault::VaultSummary> {
+    items.into_iter().find(|i| if id.is_empty() { (!totp || i.has_totp) && (i.user == user || totp && user.is_empty()) } else { i.id == id })
+}
+
+fn show_accounts(b: &Browser, id: u64, url: &str, users: &[Shown], locked: Option<&str>, mode: &str, prefer: &str) {
     let js = format!(
-        "window.__searchAccounts && window.__searchAccounts({}, {}, {}, {})",
+        "window.__searchAccounts && window.__searchAccounts({}, {}, {}, {}, {}, {}, {}, {}, {})",
         serde_json::to_string(users).unwrap(),
         serde_json::to_string(&locked).unwrap(),
         serde_json::to_string(mode).unwrap(),
         serde_json::to_string(prefer).unwrap(),
+        antarjala_core::lang::menu_words(),
+        mode == "pass" && b.vault_by.is_empty() && b.passkey_waits.get(&id).is_some_and(|w| on_page(b, id, &w.1) && passkey::listed(&w.1, &w.2)),
+        serde_json::to_string(&b.vault_by).unwrap(),
+        serde_json::to_string(&if b.vault_by.is_empty() { String::new() } else { said(&b.settings.passwords, &b.settings.password_app) }).unwrap(),
+        serde_json::to_string(&others(b)).unwrap(),
     );
     forms_js(b, id, &address::only_at(url, &js));
 }
@@ -589,7 +736,8 @@ fn forms_js(b: &Browser, id: u64, js: &str) {
     }
 }
 
-fn type_in(b: &Browser, id: u64, url: &str, user: &str, pass: &str) {
+fn type_in(b: &mut Browser, id: u64, url: &str, user: &str, pass: &str) {
+    lent(b, id, pass);
     let js = format!("window.__searchFill && window.__searchFill({}, {})", serde_json::to_string(user).unwrap(), serde_json::to_string(pass).unwrap());
     forms_js(b, id, &address::only_at(url, &js));
 }
@@ -652,6 +800,9 @@ pub fn virtual_type_start(
     clear_clipboard: bool,
     cx: &mut Context<Browser>,
 ) {
+    if mode == "pass" {
+        lent(b, id, &secret);
+    }
     let wipe = |s: &mut String| {
         for byte in unsafe { s.as_bytes_mut() } {
             unsafe { std::ptr::write_volatile(byte, 0) };
@@ -810,7 +961,8 @@ pub fn virtual_type_clipboard(b: &mut Browser, id: u64, _window: &mut Window, cx
 }
 
 /// Inline password-field keyboard icon handler:
-/// prefers non-empty clipboard; if empty, types the sole/preferred saved login directly from memory.
+/// prefers non-empty clipboard; if empty, types this address's sole/preferred saved login directly from memory.
+/// One saved for another address of the site is shown in the list first, never typed unseen.
 pub fn virtual_type_icon(b: &mut Browser, id: u64, url: &str, _window: &mut Window, cx: &mut Context<Browser>) {
     if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
         if !crypto::sanitize_virtual_type_input(&text).is_empty() {
@@ -831,10 +983,10 @@ pub fn virtual_type_icon(b: &mut Browser, id: u64, url: &str, _window: &mut Wind
         Keeper::Browser => {
             if ensure_self_vault_open() {
                 if let Ok(items) = core_vault::list_for_url(url, require_https) {
-                    let chosen = if items.len() == 1 {
+                    let chosen = if items.len() == 1 && items[0].on.is_empty() {
                         items.first()
                     } else if !prefer.is_empty() {
-                        items.iter().find(|i| i.user == prefer)
+                        items.iter().find(|i| i.user == prefer && i.on.is_empty())
                     } else {
                         None
                     };
@@ -843,7 +995,7 @@ pub fn virtual_type_icon(b: &mut Browser, id: u64, url: &str, _window: &mut Wind
                             virtual_type_start(b, id, url, sec.pass.to_string(), &hit.user, "pass", false, cx);
                             return;
                         }
-                    } else if items.len() > 1 {
+                    } else if !items.is_empty() {
                         message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx);
                         return;
                     }
@@ -859,10 +1011,10 @@ pub fn virtual_type_icon(b: &mut Browser, id: u64, url: &str, _window: &mut Wind
         }
         Keeper::Bitwarden => match bitwarden::list_for_url(url, require_https) {
             Ok(items) => {
-                let chosen = if items.len() == 1 {
+                let chosen = if items.len() == 1 && items[0].on.is_empty() {
                     items.first()
                 } else if !prefer.is_empty() {
-                    items.iter().find(|i| i.user == prefer)
+                    items.iter().find(|i| i.user == prefer && i.on.is_empty())
                 } else {
                     None
                 };
@@ -871,7 +1023,7 @@ pub fn virtual_type_icon(b: &mut Browser, id: u64, url: &str, _window: &mut Wind
                         virtual_type_start(b, id, url, sec.pass.to_string(), &hit.user, "pass", false, cx);
                         return;
                     }
-                } else if items.len() > 1 {
+                } else if !items.is_empty() {
                     message(b, id, r#"{"kind":"focus","mode":"pass"}"#, cx);
                     return;
                 }
@@ -881,10 +1033,10 @@ pub fn virtual_type_icon(b: &mut Browser, id: u64, url: &str, _window: &mut Wind
         },
         Keeper::App => {
             let items = b.vault_items.get(&id).cloned().unwrap_or_default();
-            let chosen = if items.len() == 1 {
+            let chosen = if items.len() == 1 && items[0].on.is_empty() {
                 items.first().cloned()
             } else if !prefer.is_empty() {
-                items.into_iter().find(|i| i.user.as_deref().unwrap_or("") == prefer)
+                items.into_iter().find(|i| i.user.as_deref().unwrap_or("") == prefer && i.on.is_empty())
             } else {
                 None
             };
@@ -1009,10 +1161,57 @@ pub struct PasskeyAsk {
 
 const PASSKEY_KEY_USER: &str = "__bitwarden_vault_key__";
 
-/// Where passkeys work without the master password, the open vault's key goes to the system's keyring;
+/// Where passkeys work without the master password, or the vault stays open over a restart, the open vault's key goes to the system's keyring;
 /// where they don't (or nobody is signed in), it is taken out of there.
+fn keeps_key(s: &store::Settings) -> bool {
+    !s.passkey_password || s.vault_stay_open
+}
+
+/// At a start: a vault that was open when the browser closed opens again, where that is chosen.
+pub fn resume(b: &Browser, cx: &mut Context<Browser>) {
+    if !b.settings.vault_stay_open || keeper(&b.settings) == Keeper::Extension || cfg!(test) {
+        return;
+    }
+    let (bw, own) = (uses_bitwarden(&b.settings), core_vault::has_master());
+    // The keyring may take its time.
+    let task = cx.background_executor().spawn(async move {
+        let key = |user: &str| {
+            let kept = keyring::Entry::new(KEYRING_SERVICE, user).ok()?.get_password().ok().map(crypto::Secret::new)?;
+            B64.decode(kept.as_bytes()).ok().map(crypto::Secret::new)
+        };
+        if let Some(k) = bw.then(|| key(PASSKEY_KEY_USER)).flatten() {
+            let _ = bitwarden::resume(&k);
+        }
+        if let Some(k) = own.then(|| key(DEVICE_KEY_USER)).flatten() {
+            let _ = core_vault::resume(&k);
+        }
+    });
+    cx.spawn(async move |this, cx| {
+        task.await;
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
+/// The switch was turned: the keyring has the open vault's key if it needs it.
+pub fn stay_open_changed(b: &Browser) {
+    passkey_keep_key(b);
+    if b.settings.vault_stay_open && keeper(&b.settings) != Keeper::Extension {
+        keep_device_key();
+    }
+}
+
+/// The built-in vault's key, for the next start. It is there already unless the vault came from another device.
+fn keep_device_key() {
+    if let Some(key) = core_vault::current_sym_key() {
+        std::thread::spawn(move || keyring::Entry::new(KEYRING_SERVICE, DEVICE_KEY_USER).map(|e| e.set_password(&crypto::Secret::new(B64.encode(&*key)))));
+    }
+}
+
 pub fn passkey_keep_key(b: &Browser) {
-    let keep = !b.settings.passkey_password && keeper(&b.settings) == Keeper::Bitwarden && bitwarden::status().connected;
+    let s = &b.settings;
+    let wanted = s.vault_stay_open && uses_bitwarden(s) || !s.passkey_password && keeper(s) == Keeper::Bitwarden;
+    let keep = wanted && bitwarden::status().connected;
     std::thread::spawn(move || {
         let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, PASSKEY_KEY_USER) else { return };
         if !keep {
@@ -1030,7 +1229,10 @@ fn passkey_trust(free: bool) -> passkey::Trust {
 }
 
 /// Answers the page, if it is still the page that asked.
-fn passkey_reply(b: &Browser, a: &PasskeyAsk, said: &serde_json::Value) {
+fn passkey_reply(b: &mut Browser, a: &PasskeyAsk, said: &serde_json::Value) {
+    if b.passkey_waits.get(&a.tab).is_some_and(|w| w.0 == a.n) {
+        b.passkey_waits.remove(&a.tab);
+    }
     if passkey::page_origin(&a.url).is_some() && on_page(b, a.tab, &a.url) {
         crate::web::run_js(b, a.tab, &address::only_at(&a.url, &format!("window.__searchPasskey && window.__searchPasskey({}, {said})", a.n)));
     }
@@ -1040,10 +1242,12 @@ fn refusal(name: &str) -> serde_json::Value {
     serde_json::json!({ "error": { "name": name, "message": if name == "InvalidStateError" { "There is a passkey for this account already." } else { "The request was not allowed." } } })
 }
 
-/// Not now, Close, Escape: the page is told no.
+/// Not now, Close, Escape: the page is told no, unless it only waits for one picked under its field.
 pub fn passkey_decline(b: &mut Browser, cx: &mut Context<Browser>) {
     if let Some(a) = b.passkey.take() {
-        passkey_reply(b, &a, &refusal(&a.fail));
+        if b.passkey_waits.get(&a.tab).map(|w| w.0) != Some(a.n) {
+            passkey_reply(b, &a, &refusal(&a.fail));
+        }
         b.refocus = true;
         b.overlay();
         cx.notify();
@@ -1065,6 +1269,7 @@ pub fn passkey_gone(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
     if b.passkey_code.0 == id {
         b.passkey_code.1.clear();
     }
+    b.passkey_waits.remove(&id);
     if b.passkey.as_ref().is_some_and(|a| a.tab == id) {
         b.passkey = None;
         b.overlay();
@@ -1086,9 +1291,14 @@ pub fn passkey_message(b: &mut Browser, id: u64, text: &str, w: &mut Window, cx:
         return;
     }
     if kind == "cancel" {
+        if b.passkey_waits.get(&id).is_some_and(|w| w.0 == n) {
+            b.passkey_waits.remove(&id);
+        }
         // Once it is being saved it is done; the page just hears no more of it.
         if b.passkey.as_ref().is_some_and(|a| a.tab == id && a.n == n) {
-            passkey_gone(b, id, cx);
+            b.passkey = None;
+            b.overlay();
+            cx.notify();
         }
         return;
     }
@@ -1097,6 +1307,16 @@ pub fn passkey_message(b: &mut Browser, id: u64, text: &str, w: &mut Window, cx:
     }
     b.passkey_code.1.clear();
     let url = b.passkey_code.2.clone();
+    if m["list"] == true && kind == "get" {
+        b.passkey_waits.insert(id, (n, url, m["options"].clone()));
+        return;
+    }
+    passkey_put(b, id, n, kind, url, m["options"].clone(), w, cx);
+}
+
+/// Puts a page's request to the person.
+#[allow(clippy::too_many_arguments)]
+fn passkey_put(b: &mut Browser, id: u64, n: u64, kind: String, url: String, options: serde_json::Value, w: &mut Window, cx: &mut Context<Browser>) {
     let input = cx.new(|cx| gpui_kit::component::input::InputState::new(w, cx).placeholder(tr("Master password").to_string()).masked(true));
     let enter = cx.subscribe_in(&input, w, |b, _, ev: &gpui_kit::component::input::InputEvent, w, cx| {
         if matches!(ev, gpui_kit::component::input::InputEvent::PressEnter { .. }) {
@@ -1105,7 +1325,7 @@ pub fn passkey_message(b: &mut Browser, id: u64, text: &str, w: &mut Window, cx:
     });
     b.stamp += 1;
     let ask = PasskeyAsk {
-        tab: id, n, kind, url, options: m["options"].clone(), text: String::new(), password: false, choices: vec![],
+        tab: id, n, kind, url, options, text: String::new(), password: false, choices: vec![],
         fail: "NotAllowedError".into(), busy: true, say: String::new(), input, _enter: enter, stamp: b.stamp,
     };
     // Only a page in front asks, and not while another's is being answered.
@@ -1194,7 +1414,7 @@ pub fn passkey_yes(b: &mut Browser, choice: &str, w: &mut Window, cx: &mut Conte
                 }
                 None => {
                     b.passkey.as_mut().unwrap().say.clear();
-                    if is_bw && !b.settings.passkey_password {
+                    if is_bw && keeps_key(&b.settings) {
                         passkey_keep_key(b);
                     }
                     passkey_look(b, cx)
@@ -1226,9 +1446,54 @@ pub fn passkey_yes(b: &mut Browser, choice: &str, w: &mut Window, cx: &mut Conte
     cx.notify();
 }
 
+/// The unlocked store's logins of a page's site, for one name.
+fn of_name(keeper: Keeper, url: &str, user: &str) -> Vec<core_vault::VaultSummary> {
+    let all = match keeper {
+        Keeper::Browser => core_vault::list_for_url(url, false),
+        Keeper::Bitwarden => bitwarden::list_for_url(url, false),
+        _ => return vec![],
+    };
+    all.unwrap_or_default().into_iter().filter(|i| i.user == user).collect()
+}
+
+/// The login a new password updates: only one saved for this very address. Another of the site's may be a
+/// different account there, so it is never written over.
+fn own_login(keeper: Keeper, url: &str, user: &str) -> Option<String> {
+    of_name(keeper, url, user).into_iter().find(|i| i.on.is_empty()).map(|i| i.id)
+}
+
+/// Whether this name and password are kept already: in this address's own login, or with none, in one of the site's.
+fn known(keeper: Keeper, url: &str, user: &str, pass: &str) -> bool {
+    let all = of_name(keeper, url, user);
+    let own = all.iter().any(|i| i.on.is_empty());
+    all.iter().filter(|i| !own || i.on.is_empty()).any(|i| {
+        let sec = if keeper == Keeper::Bitwarden { bitwarden::get_secret(&i.id, None, false) } else { core_vault::get_secret(&i.id, None, false) };
+        sec.is_ok_and(|s| s.pass.as_str() == pass)
+    })
+}
+
+/// Where a page is, less the page: an app is told the site as it is, http and port included, or it won't offer it there again.
+fn site_of(url: &str) -> String {
+    url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/") + "/"
+}
+
+/// Filled in from another than the one in use: signing in with it is no reason to save it there too.
+fn lent(b: &mut Browser, id: u64, pass: &str) {
+    if b.vault_by.is_empty() {
+        b.vault_lent.remove(&id);
+    } else {
+        b.vault_lent.insert(id, crypto::Secret::new(pass.to_string()));
+    }
+}
+
 /// What the page's sign-in script says.
 pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) {
     let Ok(m) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    let by = m["by"].as_str().unwrap_or("").to_string();
+    as_keeper(b, &by, |b| message_from(b, id, text, &m, cx));
+}
+
+fn message_from(b: &mut Browser, id: u64, text: &str, m: &serde_json::Value, cx: &mut Context<Browser>) {
     let get = |k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let Some((url, host, private)) = b.tab(id).map(|t| (t.url.clone(), address::host(&t.url), t.private)) else { return };
     if host.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) || !on_page(b, id, &url) {
@@ -1250,33 +1515,36 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         .unwrap_or_default();
     match (get("kind").as_str(), keeper) {
         (_, Keeper::Extension) => {}
+        ("passkey", _) => {
+            let Some((n, at, options)) = b.passkey_waits.get(&id).cloned() else { return };
+            b.link.clone().send(move |b, w, cx| passkey_put(b, id, n, "get".into(), at, options, w, cx));
+        }
+        // The first step of a sign-in: who, with the password on the next page.
+        ("named", _) => {
+            b.vault_last_user.insert(id, (host.clone(), get("user")));
+        }
         ("sent" | "typed", _) if !private => {
-            let user = get("user");
+            let user = Some(get("user")).filter(|u| !u.is_empty()).unwrap_or(prefer);
             let pass = get("pass");
             if !user.is_empty() {
                 b.vault_last_user.insert(id, (host.clone(), user.clone()));
             }
+            if !pass.is_empty() && b.vault_lent.get(&id).is_some_and(|p| p.as_str() == pass) {
+                return;
+            }
             // Only one that was sent is saved when the page moves on.
             if get("kind") == "sent" {
-                b.vault_pending = Some((id, host.clone(), user.clone(), pass.clone()));
+                b.vault_pending = Some((id, host.clone(), user.clone(), pass.clone(), site_of(&url)));
             }
             // Keep a quiet pending indicator right away on password-change/signup so it survives navigation.
             if !pass.is_empty() {
-                let existing = match keeper {
-                    Keeper::Browser => core_vault::list_for_url(&url, false).ok().and_then(|l| l.into_iter().find(|i| i.user == user)).map(|i| i.id),
-                    Keeper::Bitwarden => bitwarden::list_for_url(&url, false).ok().and_then(|l| l.into_iter().find(|i| i.user == user)).map(|i| i.id),
-                    _ => None,
-                };
-                let same_pw = match (keeper, existing.as_deref()) {
-                    (Keeper::Browser, Some(eid)) => core_vault::get_secret(eid, None, false).map(|s| s.pass.as_str() == pass.as_str()).unwrap_or(false),
-                    (Keeper::Bitwarden, Some(eid)) => bitwarden::get_secret(eid, None, false).map(|s| s.pass.as_str() == pass.as_str()).unwrap_or(false),
-                    _ => false,
-                };
+                let existing = own_login(keeper, &url, &user);
+                let same_pw = known(keeper, &url, &user, &pass);
                 if !same_pw {
                     b.vault_save = Some(crate::browser::PendingSave {
                         tab: id,
                         host: host.clone(),
-                        url: format!("https://{host}/"),
+                        url: if keeper == Keeper::App { site_of(&url) } else { format!("https://{host}/") },
                         user,
                         pass,
                         is_update: existing.is_some(),
@@ -1300,7 +1568,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 b.vault_save = Some(crate::browser::PendingSave {
                     tab: id,
                     host: host.clone(),
-                    url: format!("https://{host}/"),
+                    url: if keeper == Keeper::App { site_of(&url) } else { format!("https://{host}/") },
                     user,
                     pass: pw,
                     is_update: false,
@@ -1318,11 +1586,11 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 }
                 return;
             }
-            let users: Vec<String> = core_vault::list_for_url(&url, require_https)
+            let users: Vec<Shown> = core_vault::list_for_url(&url, require_https)
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|i| mode != "totp" || i.has_totp)
-                .map(|i| i.user)
+                .map(Shown::from)
                 .collect();
             show_accounts(b, id, &url, &users, None, &mode, &prefer);
         }
@@ -1333,7 +1601,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             }
             if ensure_self_vault_open() {
                 if let Ok(items) = core_vault::list_for_url(&url, require_https) {
-                    if let Some(hit) = items.into_iter().find(|i| i.user == user) {
+                    if let Some(hit) = picked(items, &get("id"), &user, false) {
                         if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
                             type_in(b, id, &url, &user, &sec.pass);
                             return;
@@ -1351,7 +1619,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             let user = get("user");
             if ensure_self_vault_open() {
                 if let Ok(items) = core_vault::list_for_url(&url, require_https) {
-                    if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                    if let Some(hit) = picked(items, &get("id"), &user, true) {
                         if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
                             if let Some(code) = sec.totp_code {
                                 if on_page(b, id, &url) {
@@ -1365,11 +1633,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         }
         ("focus", Keeper::Bitwarden) => match bitwarden::list_for_url(&url, require_https) {
             Ok(items) => {
-                let users: Vec<String> = items
-                    .iter()
-                    .filter(|i| mode != "totp" || i.has_totp)
-                    .map(|i| i.user.clone())
-                    .collect();
+                let users: Vec<Shown> = items.into_iter().filter(|i| mode != "totp" || i.has_totp).map(Shown::from).collect();
                 show_accounts(b, id, &url, &users, None, &mode, &prefer);
             }
             Err(_) => {
@@ -1384,7 +1648,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 b.vault_last_user.insert(id, (host.clone(), user.clone()));
             }
             if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
-                if let Some(hit) = items.into_iter().find(|i| i.user == user) {
+                if let Some(hit) = picked(items, &get("id"), &user, false) {
                     if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
                         if on_page(b, id, &url) {
                             type_in(b, id, &url, &user, &sec.pass);
@@ -1396,7 +1660,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         ("fill_totp", Keeper::Bitwarden) => {
             let user = get("user");
             if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
-                if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                if let Some(hit) = picked(items, &get("id"), &user, true) {
                     if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
                         if let Some(code) = sec.totp_code {
                             if on_page(b, id, &url) {
@@ -1409,16 +1673,16 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         }
         ("unlock", Keeper::Bitwarden) | ("unlock", Keeper::Browser) => {
             b.settings_section = "passwords".into();
-            b.note("Open Settings › Passwords to unlock your vault", cx);
-            cx.notify();
+            b.link.clone().send(|b, w, cx| b.open_settings(w, cx));
         }
         ("focus", Keeper::App) => {
-            if mode == "totp" && auto && prefer.is_empty() {
+            // KeePassXC asks its owner each time: not for a field nobody has pressed.
+            if auto && (mode == "totp" && prefer.is_empty() || b.settings.password_app == "keepassxc") {
                 return;
             }
             app_list(b, &url.clone(), cx, move |b, r, cx| match r {
                 Ok(items) => {
-                    let users: Vec<String> = items.iter().map(|i| i.user.clone().unwrap_or_default()).collect();
+                    let users: Vec<Shown> = items.iter().map(|i| Shown { user: i.user.clone().unwrap_or_default(), id: i.id.clone(), host: i.on.clone() }).collect();
                     b.vault_items.insert(id, items);
                     show_accounts(b, id, &url, &users, None, &mode, &prefer);
                 }
@@ -1434,7 +1698,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             if !user.is_empty() {
                 b.vault_last_user.insert(id, (host.clone(), user.clone()));
             }
-            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| if get("id").is_empty() { i.user.as_deref().unwrap_or("") == user } else { i.id == get("id") })).cloned() else { return };
             if !item.uris.iter().any(|u| same_site(&host, u)) {
                 return;
             }
@@ -1449,7 +1713,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         }
         ("fill_totp", Keeper::App) => {
             let user = get("user");
-            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| if get("id").is_empty() { i.user.as_deref().unwrap_or("") == user } else { i.id == get("id") })).cloned() else { return };
             if !item.uris.iter().any(|u| same_site(&host, u)) {
                 return;
             }
@@ -1499,7 +1763,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             }
             if ensure_self_vault_open() {
                 if let Ok(items) = core_vault::list_for_url(&url, require_https) {
-                    if let Some(hit) = items.into_iter().find(|i| i.user == user) {
+                    if let Some(hit) = picked(items, &get("id"), &user, false) {
                         if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
                             virtual_type_start(b, id, &url, sec.pass.to_string(), &user, "pass", false, cx);
                             return;
@@ -1517,7 +1781,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             let user = get("user");
             if ensure_self_vault_open() {
                 if let Ok(items) = core_vault::list_for_url(&url, require_https) {
-                    if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                    if let Some(hit) = picked(items, &get("id"), &user, true) {
                         if let Ok(sec) = core_vault::get_secret(&hit.id, Some(&url), require_https) {
                             if let Some(code) = sec.totp_code {
                                 virtual_type_start(b, id, &url, code, &user, "totp", false, cx);
@@ -1533,7 +1797,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
                 b.vault_last_user.insert(id, (host.clone(), user.clone()));
             }
             if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
-                if let Some(hit) = items.into_iter().find(|i| i.user == user) {
+                if let Some(hit) = picked(items, &get("id"), &user, false) {
                     if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
                         virtual_type_start(b, id, &url, sec.pass.to_string(), &user, "pass", false, cx);
                     }
@@ -1543,7 +1807,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         ("vtype_totp", Keeper::Bitwarden) => {
             let user = get("user");
             if let Ok(items) = bitwarden::list_for_url(&url, require_https) {
-                if let Some(hit) = items.into_iter().find(|i| i.has_totp && (i.user == user || user.is_empty())) {
+                if let Some(hit) = picked(items, &get("id"), &user, true) {
                     if let Ok(sec) = bitwarden::get_secret(&hit.id, Some(&url), require_https) {
                         if let Some(code) = sec.totp_code {
                             virtual_type_start(b, id, &url, code, &user, "totp", false, cx);
@@ -1557,7 +1821,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             if !user.is_empty() {
                 b.vault_last_user.insert(id, (host.clone(), user.clone()));
             }
-            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| if get("id").is_empty() { i.user.as_deref().unwrap_or("") == user } else { i.id == get("id") })).cloned() else { return };
             if !item.uris.iter().any(|u| same_site(&host, u)) {
                 return;
             }
@@ -1572,7 +1836,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
         }
         ("vtype_totp", Keeper::App) => {
             let user = get("user");
-            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| i.user.as_deref().unwrap_or("") == user)).cloned() else { return };
+            let Some(item) = b.vault_items.get(&id).and_then(|l| l.iter().find(|i| if get("id").is_empty() { i.user.as_deref().unwrap_or("") == user } else { i.id == get("id") })).cloned() else { return };
             if !item.uris.iter().any(|u| same_site(&host, u)) {
                 return;
             }
@@ -1589,7 +1853,7 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
             });
         }
         ("unlock", Keeper::App) => app_do(b, vec!["unlock".into()], None, 300, cx, move |b, r, cx| match r {
-            Ok(_) => message(b, id, &serde_json::json!({ "kind": "focus", "mode": mode }).to_string(), cx),
+            Ok(_) => message(b, id, &serde_json::json!({ "kind": "focus", "mode": mode, "by": b.vault_by }).to_string(), cx),
             Err(f) => say_fail(b, f, cx),
         }),
         _ => {}
@@ -1598,7 +1862,8 @@ pub fn message(b: &mut Browser, id: u64, text: &str, cx: &mut Context<Browser>) 
 
 /// The page moved on after a sign-in was sent: that is when it is offered or auto-saved with Undo.
 pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
-    let Some((tab, host, user, pass)) = b.vault_pending.clone() else { return };
+    b.vault_lent.remove(&id);
+    let Some((tab, host, user, pass, at)) = b.vault_pending.clone() else { return };
     if tab != id {
         return;
     }
@@ -1608,17 +1873,13 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
     match keeper(&b.settings) {
         Keeper::Extension => {}
         Keeper::Browser => {
-            if lookup(&host, &user).as_deref() == Some(pass.as_str()) {
+            if lookup(&host, &user).as_deref() == Some(pass.as_str()) || known(Keeper::Browser, &format!("https://{host}/"), &user, &pass) {
                 if b.vault_save.as_ref().is_some_and(|p| p.tab == id && p.host == host && p.user == user) {
                     b.vault_save = None;
                 }
                 return;
             }
-            let existing_id = core_vault::list_for_url(&format!("https://{host}/"), false)
-                .ok()
-                .and_then(|l| l.into_iter().find(|i| i.user == user))
-                .map(|i| i.id)
-                .unwrap_or_default();
+            let existing_id = own_login(Keeper::Browser, &format!("https://{host}/"), &user).unwrap_or_default();
             let pending_save = crate::browser::PendingSave {
                 tab: id,
                 host: host.clone(),
@@ -1676,18 +1937,14 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
                 return;
             }
             let url = format!("https://{host}/");
-            let existing = bitwarden::list_for_url(&url, false)
-                .ok()
-                .and_then(|l| l.into_iter().find(|i| i.user == user));
-            if let Some(ex) = &existing {
-                if bitwarden::get_secret(&ex.id, None, false).map(|s| s.pass.as_str() == pass.as_str()).unwrap_or(false) {
-                    if b.vault_save.as_ref().is_some_and(|p| p.tab == id && p.host == host && p.user == user) {
-                        b.vault_save = None;
-                    }
-                    return;
+            if known(Keeper::Bitwarden, &url, &user, &pass) {
+                if b.vault_save.as_ref().is_some_and(|p| p.tab == id && p.host == host && p.user == user) {
+                    b.vault_save = None;
                 }
+                return;
             }
-            let existing_id = existing.as_ref().map(|e| e.id.clone()).unwrap_or_default();
+            let existing = own_login(Keeper::Bitwarden, &url, &user);
+            let existing_id = existing.clone().unwrap_or_default();
             let pending_save = crate::browser::PendingSave {
                 tab: id,
                 host: host.clone(),
@@ -1777,7 +2034,7 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
             .detach();
         }
         Keeper::App => {
-            let url = format!("https://{host}/");
+            let url = at;
             app_list(b, &url.clone(), cx, move |b, r, cx| {
                 let Ok(items) = r else { return };
                 let same = items.into_iter().find(|i| i.user.as_deref().unwrap_or("") == user);
@@ -1839,6 +2096,155 @@ pub fn moved_on(b: &mut Browser, id: u64, cx: &mut Context<Browser>) {
     }
 }
 
+/// Logins read from another manager's file: what adding them would do, and whether it is done.
+pub struct Bring {
+    path: std::path::PathBuf,
+    logins: Vec<core_vault::VaultEntry>,
+    pub left: usize,
+    pub sorted: core_vault::Sorted,
+    pub added: bool,
+}
+
+/// The system's own file window, then what is in the file.
+pub fn bring_choose(b: &mut Browser, cx: &mut Context<Browser>) {
+    let ask = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+    let _ = b;
+    cx.spawn(async move |this, cx| {
+        let got = ask.await;
+        let _ = this.update(cx, |b, cx| match got {
+            Ok(Ok(Some(paths))) => paths.into_iter().next().map(|p| bring_read(b, p, cx)).unwrap_or(()),
+            Ok(Err(e)) => b.note(&e.to_string(), cx),
+            _ => {}
+        });
+    })
+    .detach();
+}
+
+pub fn bring_read(b: &mut Browser, path: std::path::PathBuf, cx: &mut Context<Browser>) {
+    b.bring = None;
+    match antarjala_core::import::read_file(&path) {
+        Ok(found) => match core_vault::add_new(found.logins.clone(), true) {
+            Ok(sorted) => b.bring = Some(Bring { path, logins: found.logins, left: found.left, sorted, added: false }),
+            Err(e) => b.note(if e == "locked" { "Unlock your vault first" } else { &e }, cx),
+        },
+        Err(e) => b.note(&e, cx),
+    }
+    cx.notify();
+}
+
+pub fn bring_add(b: &mut Browser, cx: &mut Context<Browser>) {
+    let Some(got) = &mut b.bring else { return };
+    let said = match core_vault::add_new(std::mem::take(&mut got.logins), false) {
+        Ok(sorted) => {
+            got.added = true;
+            fill("Added {n} logins", &[("n", &sorted.new.to_string())])
+        }
+        Err(e) => {
+            b.bring = None;
+            if e == "locked" { tr("Unlock your vault first").into() } else { e }
+        }
+    };
+    b.note(&said, cx);
+    cx.notify();
+}
+
+pub fn bring_delete(b: &mut Browser, cx: &mut Context<Browser>) {
+    let Some(got) = b.bring.take() else { return };
+    let said = std::fs::remove_file(&got.path).map_or_else(|e| e.to_string(), |_| tr("Deleted the file").into());
+    b.note(&said, cx);
+    cx.notify();
+}
+
+/// Another browser's bookmarks, under its name; from one of ours, or a file, in the folders they have.
+pub fn marks_add(b: &mut Browser, from: &str, marks: Vec<store::Bookmark>, cx: &mut Context<Browser>) {
+    let ours = from.starts_with("Antarjāla") || from.starts_with("Jñānadvāra");
+    let n = antarjala_core::marks::add(&mut b.bookmarks, if ours { "" } else { from }, marks);
+    b.save_soon(cx);
+    let n = n.to_string();
+    let said = if from.is_empty() { fill("Brought in {n} bookmarks", &[("n", &n)]) } else { fill("Brought in {n} bookmarks from {name}", &[("n", &n), ("name", from)]) };
+    b.note(&said, cx);
+    cx.notify();
+}
+
+pub fn marks_read(b: &mut Browser, path: &std::path::Path, cx: &mut Context<Browser>) {
+    match antarjala_core::marks::read_file(path) {
+        Ok(marks) => marks_add(b, "", marks, cx),
+        Err(e) => b.note(&e, cx),
+    }
+}
+
+pub fn marks_choose(_: &mut Browser, cx: &mut Context<Browser>) {
+    let ask = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+    cx.spawn(async move |this, cx| {
+        let got = ask.await;
+        let _ = this.update(cx, |b, cx| match got {
+            Ok(Ok(Some(paths))) => paths.first().map(|p| marks_read(b, p, cx)).unwrap_or(()),
+            Ok(Err(e)) => b.note(&e.to_string(), cx),
+            _ => {}
+        });
+    })
+    .detach();
+}
+
+/// Logins, or bookmarks, to a file other browsers bring in: the system's window asks where.
+/// The folder downloads go to, from the desktop's own window.
+pub fn choose_downloads(_: &mut Browser, cx: &mut Context<Browser>) {
+    let ask = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+    cx.spawn(async move |this, cx| {
+        let got = ask.await;
+        let _ = this.update(cx, |b, cx| match got {
+            Ok(Ok(Some(paths))) => {
+                if let Some(p) = paths.first() {
+                    downloads_in(b, p, cx);
+                }
+            }
+            Ok(Err(e)) => b.note(&e.to_string(), cx),
+            _ => {}
+        });
+    })
+    .detach();
+}
+
+pub fn downloads_in(b: &mut Browser, folder: &std::path::Path, cx: &mut Context<Browser>) {
+    // The usual folder, chosen, is no choice of its own: it follows the desktop's.
+    b.settings.download_folder = if folder == crate::store::desktop_downloads() { String::new() } else { folder.to_string_lossy().to_string() };
+    crate::store::downloads_to(&b.settings.download_folder);
+    b.save_soon(cx);
+    cx.notify();
+}
+
+pub fn take_out(b: &mut Browser, logins: bool, cx: &mut Context<Browser>) {
+    // Said before the window opens, not after a place was chosen.
+    if logins && !core_vault::is_unlocked() {
+        return b.note("Unlock your vault first", cx);
+    }
+    let name = if logins { "Antarjala passwords.csv" } else { "Antarjala bookmarks.html" };
+    let ask = cx.prompt_for_new_path(&store::user_home(), Some(name));
+    cx.spawn(async move |this, cx| {
+        let got = ask.await;
+        let _ = this.update(cx, |b, cx| match got {
+            Ok(Ok(Some(path))) => write_out(b, logins, &path, cx),
+            Ok(Err(e)) => b.note(&e.to_string(), cx),
+            _ => {}
+        });
+    })
+    .detach();
+}
+
+pub fn write_out(b: &mut Browser, logins: bool, path: &std::path::Path, cx: &mut Context<Browser>) {
+    let done = if logins {
+        core_vault::write_csv(path)
+    } else if b.bookmarks.is_empty() {
+        Err("No bookmarks yet".into())
+    } else { store::write_private_at(path, &antarjala_core::marks::write(&b.bookmarks)).map(|_| b.bookmarks.len()) };
+    let said = match done {
+        Ok(n) => fill(if logins { "Saved {n} logins. Delete the file once it has been brought in" } else { "Saved {n} bookmarks" }, &[("n", &n.to_string())]),
+        Err(e) if e == "locked" => tr("Unlock your vault first").into(),
+        Err(e) => tr(&e).to_string(),
+    };
+    b.note(&said, cx);
+}
+
 /// Copies a secret string; clipboard clears it after `vault_clipboard_seconds`.
 pub fn copy_secret(b: &mut Browser, secret: String, cx: &mut Context<Browser>) {
     let secs = b.settings.vault_clipboard_seconds.clamp(15, 60);
@@ -1887,8 +2293,8 @@ mod tests {
     fn sign_ins_show_only_on_their_own_site() {
         assert!(same_site("example.com", "https://example.com/login"));
         assert!(same_site("www.example.com", "https://example.com/"));
-        assert!(!same_site("login.example.com", "https://example.com/"));
-        assert!(!same_site("example.com", "https://login.example.com/"));
+        assert!(same_site("login.example.com", "https://example.com/"));
+        assert!(same_site("example.com", "https://login.example.com/"));
         assert!(same_site("127.0.0.1", "http://127.0.0.1:8765/"));
         assert!(!same_site("a.github.io", "https://b.github.io/"));
         assert!(!same_site("a.co.uk", "https://b.co.uk/"));

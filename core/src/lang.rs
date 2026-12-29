@@ -84,6 +84,31 @@ pub fn tr(en: &str) -> &str {
     NOW.read().unwrap().and_then(|n| n.1.get(en)).map_or(en, |s| s.as_str())
 }
 
+/// What the menu under a sign-in field on a page says (`shared/forms.js`), in the language chosen.
+pub const MENU: [&str; 16] = [
+    "Vault is locked",
+    "Unlock vault",
+    "{name} is locked",
+    "Unlock {name}…",
+    "Authenticator code",
+    "Generate strong password…",
+    "Type from clipboard…",
+    "Type",
+    "Type with the virtual keyboard",
+    "(no name)",
+    "No login saved for {name}",
+    "Choose a passkey for {site}",
+    "Look in {name}…",
+    "Look in this browser…",
+    "This browser",
+    "No code saved for {name}",
+];
+
+/// Those words as the script takes them: the English, and what to show for it.
+pub fn menu_words() -> serde_json::Value {
+    MENU.iter().map(|en| (en.to_string(), serde_json::Value::from(tr(en)))).collect::<serde_json::Map<_, _>>().into()
+}
+
 /// A sentence with {names} in it. `{app}` is always the browser. One pass: a value is never itself filled.
 pub fn fill(en: &str, with: &[(&str, &str)]) -> String {
     let (mut out, mut rest) = (String::new(), tr(en));
@@ -127,6 +152,34 @@ mod tests {
             bad.extend(words.iter().filter(|(k, w)| slots(k) != slots(w)).map(|(k, w)| format!("{code}: {k} / {w}")));
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// A language written in a script of its own has no letters of another Indian one: a phrase copied from the wrong file.
+    #[test]
+    fn every_language_keeps_to_its_script() {
+        let blocks = [("hi mr", 0x900), ("bn as", 0x980), ("pa", 0xa00), ("gu", 0xa80), ("or", 0xb00), ("ta", 0xb80), ("te", 0xc00), ("kn", 0xc80), ("ml", 0xd00)];
+        let mut bad = vec![];
+        for (code, _, text) in LANGS {
+            let words: Words = serde_json::from_str(text).unwrap();
+            for (k, w) in &words {
+                // । and ॥ are shared by most of them.
+                let strays = |c: char| !matches!(c, '\u{964}' | '\u{965}') && blocks.iter().any(|(who, at)| (*at..at + 0x80).contains(&(c as u32)) && !who.split(' ').any(|x| x == *code));
+                if w.chars().any(strays) {
+                    bad.push(format!("{code}: {k} / {w}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// The page's menu asks for exactly the words it is given, and each has its translation.
+    #[test]
+    fn the_page_menu_says_what_it_is_given() {
+        let en: Words = serde_json::from_str(include_str!("../../shared/lang/en.json")).unwrap();
+        let script = include_str!("../../shared/forms.js");
+        let asked: std::collections::BTreeSet<&str> = script.split("word('").skip(1).filter_map(|p| p.split('\'').next()).collect();
+        assert_eq!(asked, MENU.into_iter().collect());
+        assert!(MENU.iter().all(|w| en.contains_key(*w)));
     }
 
     /// Every word the source asks for by name is in the list translators work from.

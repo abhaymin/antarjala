@@ -1,0 +1,32 @@
+# The sign-in script on Android: it fills and types, and a page can neither post as it nor reach it.
+expect shield ready
+tap menu
+choose Settings
+choose Passwords
+choose HTTPS only
+choose Show
+choose Add login
+fill http://127.0.0.1:8765 | Test | ann | not-a-real-one
+choose Save
+wait 800
+choose Back
+choose Back
+choose Back
+tap field
+letters 127.0.0.1:8765/signin.html
+press enter
+expect title Sign in
+# The page's own world has neither the handler nor the functions, and a post through its bridge does nothing.
+js typeof webkit.messageHandlers.searchForms => undefined
+js typeof window.__searchFill + typeof window.__searchAccounts + typeof window.__searchVTypeChar => undefinedundefinedundefined
+js void (p.focus(), __searchPost('searchForms', JSON.stringify({kind: 'fill', user: 'ann'})), __searchPost('searchForms', JSON.stringify({kind: 'vtype', user: 'ann'}))) => undefined
+wait 2000
+js '[' + p.value + ']' => []
+# The script itself still can.
+vault {"kind":"fill","user":"ann"}
+wait 800
+js u.value + ' ' + p.value => ann not-a-real-one
+js void (u.value = '', p.value = '', p.focus()) => undefined
+vault {"kind":"vtype","user":"ann"}
+wait 1500
+js p.value => not-a-real-one

@@ -136,6 +136,15 @@ class Pages(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"forbidden")
             return
+        # One that comes at once.
+        if path == "/small.txt":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Disposition", 'attachment; filename="small.txt"')
+            self.send_header("Content-Length", "6")
+            self.end_headers()
+            self.wfile.write(b"small\n")
+            return
         if path not in ("/slow.bin", "/expiring.bin", "/big.bin"):
             return super().do_GET()
         size, body = (BIG, BIG_BODY) if path == "/big.bin" else (SIZE, BODY)

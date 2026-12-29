@@ -1,0 +1,66 @@
+# Up to three sync places at once: each gets the copy, one away stops none, one let go moves the next up.
+settings
+section sync
+click choice sync-mode Folder
+wait 700
+mark first
+dblclick sync_folder
+press mod-a
+type /tmp/sync-antarjala-a
+dblclick sync_passphrase
+press mod-a
+type correct-horse-battery
+click button Save & sync
+wait 3500
+expect setting sync_mode "folder"
+mark one
+click choice sync-place Add a backup
+wait 700
+click choice sync-mode Folder
+wait 700
+dblclick sync_folder
+press mod-a
+type /tmp/sync-antarjala-a
+click button Save & sync
+wait 1500
+mark twice
+dblclick sync_folder
+press mod-a
+type /tmp/sync-antarjala-b
+click button Save & sync
+wait 3500
+expect setting sync_folder "/tmp/sync-antarjala-a"
+click choice sync-place Add a backup
+wait 700
+click choice sync-mode SSH
+wait 700
+mark sftp
+click choice sync-mode WebDAV
+wait 700
+dblclick sync_webdav_url
+press mod-a
+type http://127.0.0.1:9
+click button Save & sync
+wait 4000
+mark three
+# Another setting changed leaves the places as they are.
+section general
+click switch set-peek
+wait 1500
+section sync
+wait 800
+expect part choice sync-place 3. WebDAV
+expect part choice sync-place 2. Folder
+click choice sync-place 1. Folder
+wait 700
+click button Sync now
+wait 3500
+mark away
+click choice sync-place 1. Folder
+wait 500
+click button Remove
+wait 1500
+expect setting sync_folder "/tmp/sync-antarjala-b"
+expect part choice sync-place 2. WebDAV
+mark moved
+quit

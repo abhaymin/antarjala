@@ -81,6 +81,8 @@ class Script(first: MainActivity, script: String) {
                 }
                 look(12)
             }
+            // A message as the sign-in script posts it: a page has no way to.
+            "vault" -> { app.front?.let { app.vault.onFormMessage(it, rest) }; then(500) }
             "look" -> { (app.layers.lastOrNull() as? Shelf)?.field?.setText(rest); then(500) }
             "entry" -> { (app.layers.lastOrNull() as? Shelf)?.open(rest.toInt()); then(1200) }
             "remove" -> { (app.layers.lastOrNull() as? Shelf)?.remove(rest.toInt()); then(800) }

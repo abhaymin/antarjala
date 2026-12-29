@@ -1,7 +1,7 @@
 // The phones' one way in: a JSON request, a JSON answer. Kotlin and Swift draw the screens; what
 // an address means, and every word on screen, is decided here as on the desktop.
 
-use crate::{address, ai, bitwarden, crypto, hibp, lang, passkey, store, sync, vault};
+use crate::{address, ai, bitwarden, crash, crypto, hibp, lang, passkey, store, sync, vault};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 
@@ -114,6 +114,7 @@ fn answer(request: &str) -> Result<Value, String> {
                     s.vault_lock_minutes = v;
                 }
                 "vault_biometric" => s.vault_biometric = yes()?,
+                "vault_stay_open" => s.vault_stay_open = yes()?,
                 "vault_clipboard_seconds" => {
                     let v = r["value"].as_u64().ok_or("not a number")? as u32;
                     if ![15, 30, 60].contains(&v) {
@@ -165,6 +166,7 @@ fn answer(request: &str) -> Result<Value, String> {
         "sync_status" => serde_json::to_value(sync::status()).map_err(|e| e.to_string())?,
         "sync_configure" => {
             let cfg = sync::SyncConfig {
+                place: r["place"].as_u64().unwrap_or(0) as usize,
                 mode: r["mode"].as_str().unwrap_or("off").into(),
                 passphrase: r["passphrase"].as_str().unwrap_or("").into(),
                 folder: r["folder"].as_str().unwrap_or("").into(),
@@ -191,7 +193,7 @@ fn answer(request: &str) -> Result<Value, String> {
             let prov = arg("provider")?;
             let cid = r["client_id"].as_str().unwrap_or("");
             let csec = r["client_secret"].as_str().unwrap_or("");
-            serde_json::to_value(sync::start_oauth_login(prov, cid, csec)?).map_err(|e| e.to_string())?
+            serde_json::to_value(sync::start_oauth_login(r["place"].as_u64().unwrap_or(0) as usize, prov, cid, csec)?).map_err(|e| e.to_string())?
         }
         "sync_oauth_poll" => serde_json::to_value(sync::oauth_poll()).map_err(|e| e.to_string())?,
         "sync_detect_icloud" => json!({ "path": sync::detect_icloud_dir() }),
@@ -212,9 +214,18 @@ fn answer(request: &str) -> Result<Value, String> {
                 .unwrap_or_default();
             serde_json::to_value(sync::sync_now(tabs)?).map_err(|e| e.to_string())?
         }
+        // Taken away here, so not brought back from another device.
+        "sync_gone" => {
+            r["url"].as_str().map(sync::mark_bookmark_deleted);
+            r["keyword"].as_str().map(sync::mark_keyword_deleted);
+            json!({ "ok": true })
+        }
         "sync_devices" => json!({ "devices": sync::other_devices() }),
         "sync_reset" => {
-            sync::reset()?;
+            match r["place"].as_u64() {
+                Some(n) => sync::remove_place(n as usize)?,
+                None => sync::reset()?,
+            }
             json!({ "ok": true })
         }
         "ai_status" => serde_json::to_value(ai::status(&settings())).map_err(|e| e.to_string())?,
@@ -302,6 +313,7 @@ fn answer(request: &str) -> Result<Value, String> {
             let word = arg("keyword")?;
             let mut s = settings();
             s.keywords.retain(|k| k.keyword != word);
+            sync::mark_keyword_deleted(word);
             store::save(SETTINGS, &s);
             json!({ "ok": true })
         }
@@ -338,6 +350,8 @@ fn answer(request: &str) -> Result<Value, String> {
         // What stands for a site with no picture of its own.
         "letter" => json!({ "text": address::letter(arg("title")?, arg("url")?) }),
         "word" => json!({ "text": lang::tr(arg("text")?) }),
+        // What the menu under a sign-in field says: the last argument of its `__searchAccounts`.
+        "menu_words" => lang::menu_words(),
         // What goes into every page: the bridge, the page's scripts, ease.js, forms.js, and the ad blocker's rules for WebKit.
         "page" => json!({
             "bridge": include_str!("../../shared/bridge.js"),
@@ -418,12 +432,19 @@ fn answer(request: &str) -> Result<Value, String> {
             Some(k) => json!({ "device_key": B64.encode(&*k) }),
             None => json!({ "locked": true }),
         },
+        // For what keeps its own list: whether a login saved for `saved` belongs on the page, and its address where
+        // that is another of the site's.
+        "same_site" => json!({
+            "yes": crate::crypto::same_site(arg("url")?, arg("saved")?, 0, false),
+            "on": crate::crypto::other_host(arg("url")?, arg("saved")?),
+        }),
         "vault_list" => {
             let s = settings();
+            let keeper = r["keeper"].as_str().unwrap_or(&s.passwords);
             let url = arg("url")?;
-            let res = if s.passwords == "bitwarden" {
+            let res = if keeper == "bitwarden" {
                 bitwarden::list_for_url(url, s.vault_require_https)
-            } else if s.passwords == "browser" {
+            } else if keeper == "browser" {
                 vault::list_for_url(url, s.vault_require_https)
             } else {
                 Ok(vec![])
@@ -434,7 +455,7 @@ fn answer(request: &str) -> Result<Value, String> {
                     "items": items.iter().map(|i| json!({
                         "id": i.id, "name": i.name, "host": i.host, "url": i.url, "user": i.user,
                         "has_totp": i.has_totp, "has_passkey": i.has_passkey, "favorite": i.favorite, "source": i.source,
-                        "is_weak": i.is_weak, "is_reused": i.is_reused
+                        "is_weak": i.is_weak, "is_reused": i.is_reused, "on": i.on
                     })).collect::<Vec<_>>()
                 }),
                 Err(e) if e == "locked" => json!({ "locked": true, "items": [] }),
@@ -466,7 +487,7 @@ fn answer(request: &str) -> Result<Value, String> {
             let s = settings();
             let id = arg("id")?;
             let verify_url = r["url"].as_str().filter(|u| !u.is_empty());
-            let res = if s.passwords == "bitwarden" {
+            let res = if r["keeper"].as_str().unwrap_or(&s.passwords) == "bitwarden" {
                 bitwarden::get_secret(id, verify_url, s.vault_require_https)
             } else {
                 vault::get_secret(id, verify_url, s.vault_require_https)
@@ -566,8 +587,19 @@ fn answer(request: &str) -> Result<Value, String> {
         // A script for the page at `url` and no other (what fills a password, what answers for a passkey).
         "only_at" => json!({ "text": address::only_at(arg("url")?, arg("js")?) }),
         "passkey_ask" => passkey::ask(arg("kind")?, arg("url")?, &r["options"], &trust()),
+        "passkey_listed" => json!({ "yes": passkey::listed(arg("url")?, &r["options"]) }),
         "passkey_answer" => passkey::answer(arg("kind")?, arg("url")?, &r["options"], arg("choice")?, &trust()),
         // For the system's keyring or keystore, where `passkey_password` is off; handed back as `key`.
+        // At a start, where `vault_stay_open` is on: the kept key opens the vault that was open.
+        "vault_resume" => {
+            let key = crypto::Secret::new(B64.decode(arg("key")?).map_err(|_| "no key")?);
+            json!({ "yes": if r["keeper"] == "bitwarden" { bitwarden::resume(&key) } else { vault::resume(&key) } })
+        }
+        // A desktop keeps its own crash logs; the phones' stores have theirs.
+        "crash_watch" => json!({ "news": crash::watch(arg("app")?, arg("engine")?) }),
+        #[cfg(target_os = "linux")]
+        "keepassxc" => crate::keepassxc::call(&r),
+        "crash_logs" => json!({ "n": crash::logs().len(), "dir": crash::dir(), "latest": crash::latest() }),
         "bw_key" => json!({ "key": bitwarden::vault_key().map(|k| B64.encode(&*k)) }),
         "vault_generate" if r["mode"].as_str() == Some("passphrase") || (r["words"].is_u64() && r["mode"].as_str() != Some("password")) => {
             let words = r["words"].as_u64().unwrap_or(6) as usize;
@@ -589,13 +621,33 @@ fn answer(request: &str) -> Result<Value, String> {
             let bits = crypto::entropy_bits_password(len, upper, lower, digits, symbols, avoid);
             json!({ "password": pw, "bits": bits })
         }
-        "vault_import" => {
-            let text = arg("text")?;
-            match vault::import_text(text) {
-                Ok(n) => json!({ "ok": true, "imported": n }),
-                Err(e) => json!({ "error": e }),
-            }
+        // The logins of another manager's file, for a browser that keeps its own: where, who, the password, and whether
+        // there is a code or a note with it.
+        "import_read" => match crate::import::read_file(std::path::Path::new(arg("path")?)) {
+            Ok(f) => json!({ "left": f.left, "logins": f.logins.iter().map(|e| json!({ "hosts": e.uris.iter().map(|u| address::host(&u.uri)).collect::<Vec<_>>(), "user": e.user, "pass": e.pass, "more": !e.totp.is_empty() || !e.notes.is_empty() })).collect::<Vec<_>>() }),
+            Err(e) => json!({ "error": e }),
+        },
+        // Bookmarks and logins, from and to other browsers (marks.rs), for a browser that keeps its own.
+        "marks_nearby" => json!({ "found": crate::marks::nearby(std::path::Path::new(arg("me")?)).into_iter().map(|(name, marks)| json!({ "name": name, "marks": marks })).collect::<Vec<_>>() }),
+        "marks_read" => match crate::marks::read_file(std::path::Path::new(arg("path")?)) {
+            Ok(marks) => json!({ "marks": marks }),
+            Err(e) => json!({ "error": e }),
+        },
+        "marks_write" => {
+            let marks: Vec<store::Bookmark> = serde_json::from_value(r["marks"].clone()).map_err(|e| e.to_string())?;
+            store::write_private_at(std::path::Path::new(arg("path")?), &crate::marks::write(&marks))?;
+            json!({ "ok": true })
         }
+        "logins_write" => {
+            let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+            let logins: Vec<_> = r["logins"].as_array().into_iter().flatten().map(|l| vault::VaultEntry { name: s(&l["host"]), uris: vec![vault::VaultUri { uri: format!("https://{}/", s(&l["host"])), match_mode: 0 }], user: s(&l["user"]), pass: s(&l["pass"]), ..Default::default() }).collect();
+            store::write_private_at(std::path::Path::new(arg("path")?), &crate::import::csv_of(&logins))?;
+            json!({ "ok": true })
+        }
+        "vault_import" => match crate::import::read(arg("text")?.as_bytes()).and_then(|f| vault::add_new(f.logins, false)) {
+            Ok(n) => json!({ "ok": true, "imported": n.new, "same": n.same, "other": n.other }),
+            Err(e) => json!({ "error": e }),
+        },
         "vault_export" => match vault::export_bitwarden_json() {
             Ok(data) => json!({ "ok": true, "data": data }),
             Err(e) => json!({ "error": e }),
@@ -726,7 +778,9 @@ fn answer(request: &str) -> Result<Value, String> {
             let url = arg("url")?;
             let mut marks: Vec<store::Bookmark> = store::load(MARKS);
             marks.retain(|b| b.url != url);
-            if r["on"].as_bool().ok_or("no on")? {
+            if !r["on"].as_bool().ok_or("no on")? {
+                sync::mark_bookmark_deleted(url);
+            } else {
                 marks.push(store::Bookmark { url: url.into(), title: arg("title")?.into(), folder: String::new() });
             }
             store::save(MARKS, &marks);
@@ -761,14 +815,14 @@ fn answer(request: &str) -> Result<Value, String> {
             } else if let Some(i) = at {
                 all.remove(i);
             }
-            store::save(DOWNLOADS, &store::downloads_for_disk(&all));
+            store::save(DOWNLOADS, &store::downloads_for_disk(&all, false));
             json!({ "ok": true })
         }
         // The finished ones off the list; their files stay.
         "downloads_tidy" => {
             let mut all = phone_downloads();
             store::clear_finished_downloads(&mut all);
-            store::save(DOWNLOADS, &store::downloads_for_disk(&all));
+            store::save(DOWNLOADS, &store::downloads_for_disk(&all, false));
             json!({ "ok": true })
         }
         "reader" => json!({ "text": include_str!("../../shared/reader.js").trim_end().trim_end_matches(';') }),

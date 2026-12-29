@@ -198,6 +198,27 @@ mod imp {
         }
     }
 
+    /// The self-test's click in the page: a real button press at a point of it, to this view alone.
+    pub fn press_page(b: &Browser, id: u64, x: f64, y: f64) -> bool {
+        let Some(p) = page(b, id) else { return false };
+        let Some(win) = p.window() else { return false };
+        let Some(dev) = win.display().default_seat().and_then(|s| s.pointer()) else { return false };
+        unsafe {
+            let widget: *mut gtk::ffi::GtkWidget = p.upcast_ref::<gtk::Widget>().to_glib_none().0;
+            let gdk_win: *mut gdk::ffi::GdkWindow = win.to_glib_none().0;
+            for (kind, state) in [(gdk::ffi::GDK_BUTTON_PRESS, 0), (gdk::ffi::GDK_BUTTON_RELEASE, gdk::ffi::GDK_BUTTON1_MASK)] {
+                let ev = gdk::ffi::gdk_event_new(kind);
+                let e = &mut (*ev).button;
+                e.window = glib::gobject_ffi::g_object_ref(gdk_win as *mut _) as *mut _;
+                (e.x, e.y, e.button, e.state) = (x, y, 1, state);
+                gdk::ffi::gdk_event_set_device(ev, dev.to_glib_none().0);
+                gtk::ffi::gtk_widget_event(widget, ev);
+                gdk::ffi::gdk_event_free(ev);
+            }
+        }
+        true
+    }
+
     /// Delivers one sanitized character directly to this tab's WebKitWebView widget
     /// as a GDK key press/release pair (no OS-global injection, zeroed before free).
     pub fn virtual_type_char(b: &Browser, id: u64, ch: char) -> bool {
@@ -205,6 +226,16 @@ mod imp {
         if code < 0x20 || code == 0x7f {
             return false;
         }
+        page_key(b, id, unsafe { gdk::ffi::gdk_unicode_to_keyval(code) }, Some(ch))
+    }
+
+    /// The self-test's key into the page by its name (`Down`, `Return`, `a`), as `press_page` is its click.
+    pub fn press_page_key(b: &Browser, id: u64, name: &str) -> bool {
+        let key = *gdk::keys::Key::from_name(name);
+        key != gdk::ffi::GDK_KEY_VoidSymbol as u32 && page_key(b, id, key, name.chars().next().filter(|_| name.chars().count() == 1))
+    }
+
+    fn page_key(b: &Browser, id: u64, keyval: u32, ch: Option<char>) -> bool {
         let Some(p) = page(b, id) else { return false };
         if !p.is_realized() || !p.is_mapped() {
             return false;
@@ -216,11 +247,9 @@ mod imp {
         let keymap = gdk::Keymap::for_display(&display);
 
         let mut utf8 = [0u8; 8];
-        let encoded = ch.encode_utf8(&mut utf8);
-        let len = encoded.len();
+        let len = ch.map_or(0, |c| c.encode_utf8(&mut utf8).len());
 
         let ok = unsafe {
-            let keyval = gdk::ffi::gdk_unicode_to_keyval(code);
             let mut keys: *mut gdk::ffi::GdkKeymapKey = std::ptr::null_mut();
             let mut n_keys: std::ffi::c_int = 0;
             let found = gdk::ffi::gdk_keymap_get_entries_for_keyval(keymap.to_glib_none().0, keyval, &mut keys, &mut n_keys) != 0 && n_keys > 0;
