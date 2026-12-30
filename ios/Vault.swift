@@ -145,9 +145,11 @@ final class Vault {
             return (prev.host == curHost || curHost.hasSuffix(".\(prev.host)") || prev.host.hasSuffix(".\(curHost)")) ? prev.user : ""
         }()
         switch m["kind"] as? String {
+        case "named":   // the first step of a sign-in: who, with the password on the next page
+            if !curHost.isEmpty { lastUserByTab[ObjectIdentifier(tab)] = (curHost, m["user"] as? String ?? "") }
         case "sent":
             if !tab.secret {
-                let user = m["user"] as? String ?? ""
+                let said = m["user"] as? String ?? "", user = said.isEmpty ? prefer : said
                 if !user.isEmpty && !curHost.isEmpty { lastUserByTab[ObjectIdentifier(tab)] = (curHost, user) }
                 pending = (tab, url, user, m["pass"] as? String ?? "")
             }
@@ -163,20 +165,19 @@ final class Vault {
             let items = res["items"] as? [[String: Any]] ?? []
             let users = items
                 .filter { mode != "totp" || ($0["has_totp"] as? Bool == true) }
-                .compactMap { $0["user"] as? String }
+                .map { ["user": $0["user"] as? String ?? "", "id": $0["id"] as? String ?? "", "host": $0["on"] as? String ?? ""] }
             showAccounts(tab, origin, users, locked: nil, mode: mode, prefer: prefer)
         case "fill":
             let user = m["user"] as? String ?? ""
             if !user.isEmpty && !curHost.isEmpty { lastUserByTab[ObjectIdentifier(tab)] = (curHost, user) }
             let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
-            guard let id = items.first(where: { $0["user"] as? String == user })?["id"] as? String else { return }
+            guard let id = picked(items, m, totp: false) else { return }
             let sec = Core.ask("vault_get", ["id": id, "url": url])
             guard let pass = sec["pass"] as? String else { return }
             fill(tab, origin, user: user, pass: pass)
         case "fill_totp":
-            let user = m["user"] as? String ?? ""
             let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
-            guard let id = items.first(where: { ($0["has_totp"] as? Bool == true) && (($0["user"] as? String == user) || user.isEmpty) })?["id"] as? String else { return }
+            guard let id = picked(items, m, totp: true) else { return }
             guard let code = Core.ask("vault_get", ["id": id, "url": url])["totp"] as? String, !code.isEmpty else { return }
             run(tab, at: origin, "window.__searchFillTotp && window.__searchFillTotp(\(enc(code)))")
         case "unlock":
@@ -185,13 +186,13 @@ final class Vault {
             let user = m["user"] as? String ?? ""
             if !user.isEmpty && !curHost.isEmpty { lastUserByTab[ObjectIdentifier(tab)] = (curHost, user) }
             let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
-            guard let id = items.first(where: { $0["user"] as? String == user })?["id"] as? String,
+            guard let id = picked(items, m, totp: false),
                   let pass = Core.ask("vault_get", ["id": id, "url": url])["pass"] as? String else { return }
             typeOut(tab, origin, pass, user: user, mode: "pass")
         case "vtype_totp":
             let user = m["user"] as? String ?? ""
             let items = Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []
-            guard let id = items.first(where: { ($0["has_totp"] as? Bool == true) && (($0["user"] as? String == user) || user.isEmpty) })?["id"] as? String,
+            guard let id = picked(items, m, totp: true),
                   let code = Core.ask("vault_get", ["id": id, "url": url])["totp"] as? String else { return }
             typeOut(tab, origin, code, user: user, mode: "totp")
         case "vtype_clip":
@@ -207,6 +208,22 @@ final class Vault {
         default:
             break
         }
+    }
+
+    /// The login a row stands for; by its name where the row said no more.
+    private func picked(_ items: [[String: Any]], _ m: [String: Any], totp: Bool) -> String? {
+        let id = m["id"] as? String ?? "", user = m["user"] as? String ?? ""
+        return items.first {
+            if !id.isEmpty { return $0["id"] as? String == id }
+            return ($0["user"] as? String == user || totp && user.isEmpty) && (!totp || $0["has_totp"] as? Bool == true)
+        }?["id"] as? String
+    }
+
+    /// Whether this name and password are kept already for another address of the site, with none for this one.
+    private func knownElsewhere(_ url: String, _ user: String, _ pass: String) -> Bool {
+        let same = (Core.ask("vault_list", ["url": url])["items"] as? [[String: Any]] ?? []).filter { $0["user"] as? String == user }
+        return !same.contains { ($0["on"] as? String ?? "").isEmpty }
+            && same.contains { Core.ask("vault_get", ["id": $0["id"] ?? ""])["pass"] as? String == pass }
     }
 
     /// What waits for the page to say that its field is ready.
@@ -237,7 +254,7 @@ final class Vault {
         return String(decoding: d, as: UTF8.self).dropFirst().dropLast().description
     }
 
-    private func showAccounts(_ tab: Tab, _ origin: String, _ users: [String], locked: String?, mode: String, prefer: String) {
+    private func showAccounts(_ tab: Tab, _ origin: String, _ users: [[String: String]], locked: String?, mode: String, prefer: String) {
         let uData = (try? JSONSerialization.data(withJSONObject: users)) ?? Data("[]".utf8)
         let uJson = String(decoding: uData, as: UTF8.self)
         let lJson = locked.map { "\"\($0)\"" } ?? "null"
@@ -261,6 +278,7 @@ final class Vault {
         let who = p.user.isEmpty ? Core.word("this sign-in") : p.user
         let saving = app.prefs["password_saving"] as? String ?? "save"
         if keeper == "browser" && !ensureSelfOpen() { return }
+        if knownElsewhere(p.url, p.user, p.pass) { return }
         if saving == "ask" {
             let alert = UIAlertController(
                 title: Core.fill("Save the password for {who} on {site}?", ["who": who, "site": host]),
