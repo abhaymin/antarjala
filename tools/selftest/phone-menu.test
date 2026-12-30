@@ -40,6 +40,7 @@ choose Reading mode
 js !!document.querySelector('nav') => true
 
 # The strip while one reads.
+# not with the door
 expect small off
 scroll 400
 expect small on
@@ -51,6 +52,7 @@ scroll 300
 expect small on
 tap strip
 expect small off
+# with either
 expect place ok
 
 # The ad blocker, off for this site alone, and on again.

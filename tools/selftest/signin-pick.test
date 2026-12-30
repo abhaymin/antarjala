@@ -1,0 +1,98 @@
+# Picking a login by hand, and those saved for another address of the same site (see signin.py). Real clicks and keys.
+set passwords "bitwarden"
+set vault_require_https false
+set password_saving "ask"
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+click choice bw-preset Custom
+wait 600
+click bw-server
+type http://localhost:8233
+click bw-email
+type sign@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 6000
+expect part button Lock
+key Close
+wait 600
+# A list that came by itself: a stray Enter is the page's, a key made by the page does nothing, an arrow and Enter fill.
+go http://same.localhost:8795/auto
+wait 1500
+js ['ArrowDown','Enter'].map(function (k) { return document.getElementById('p').dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true, cancelable: true})); }).join() => true,true
+wait 300
+js document.getElementById('p').value.length => 0
+js (window.n = 0, addEventListener('keydown', function (e) { if (e.isTrusted && e.key === 'Enter') window.n++; }), 'heard') => heard
+pagekey Return
+wait 1200
+js window.n + '/' + document.getElementById('p').value.length => 1/0
+pagekey Down
+pagekey Return
+wait 800
+js window.n + document.getElementById('p').value => 1pw-same@example.local
+# Saved for the whole site, offered on a part of it with where it is from. Pressed: Enter takes the first.
+go http://accounts.wide.localhost:8795/plain
+wait 1000
+pageclick 120 57
+mark wide
+pagekey Return
+wait 800
+js document.getElementById('u').value + '/' + document.getElementById('p').value + location.search => wide@example.local/pw-wide@example.local
+# One name, two addresses, two passwords: this address's own first, each row its own password.
+go http://in.two.localhost:8795/plain
+wait 1000
+pageclick 120 57
+mark two
+pagekey Return
+wait 800
+js document.getElementById('p').value => pw-in-two
+go http://in.two.localhost:8795/plain
+wait 1000
+pageclick 120 57
+pagekey Down
+pagekey Return
+wait 800
+js document.getElementById('p').value => pw-two@example.local
+# Typing the name narrows the list; Escape closes it, and Enter is the page's again.
+go http://many.localhost:8795/plain
+wait 1000
+pageclick 120 57
+mark many
+pagekey b
+wait 300
+mark narrow
+pagekey Down
+pagekey Return
+wait 800
+js document.getElementById('u').value + '/' + document.getElementById('p').value => ben@example.local/pw-ben@example.local
+go http://many.localhost:8795/plain
+wait 1000
+pageclick 120 57
+pagekey Escape
+pagekey Return
+wait 1200
+js document.getElementById('u').value.length + document.getElementById('p').value.length => 0
+# Nothing saved: Enter stays the page's, and what is on the clipboard isn't typed by it.
+go http://nobody.localhost:8795/plain
+wait 1000
+js (window.n = 0, addEventListener('keydown', function (e) { if (e.isTrusted && e.key === 'Enter') window.n++; }), 'heard') => heard
+pageclick 120 57
+mark nothing
+pagekey Return
+wait 800
+js window.n + '/' + document.getElementById('u').value.length => 1/0
+# The field's keyboard mark never types one of another address unseen: it shows the list.
+go http://in.wide.localhost:8795/plain
+wait 1000
+pageclick 120 117
+pagekey Escape
+pageclick 324 117
+wait 1200
+mark icon
+js document.getElementById('p').value.length => 0
+quit

@@ -43,6 +43,8 @@ class AiChat(app: MainActivity) : Sheet(app, Core.word("AI Assistant")) {
     private val sendBtn = Look.text(app, Core.word("Send"), 15f, Look.ground, 600)
     private val statusLine = Look.text(app, "", 13f, Look.quiet)
 
+    override fun inset() { getChildAt(0).setPadding(0, app.top, 0, app.navigation) }   // the phone was turned
+
     init {
         val enabled = app.prefs.optBoolean("ai_enabled")
         val root = LinearLayout(app).apply {

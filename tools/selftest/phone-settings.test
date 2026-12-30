@@ -43,7 +43,9 @@ set wall gradient
 tap menu
 choose Settings
 choose Appearance
+# not with the door
 choose Top
+# with either
 expect room ok
 # The desktop's backgrounds: none, a colour, a gradient, a picture; how strongly it shows; the page as a card or not.
 choose Off
@@ -101,7 +103,9 @@ mark top-offers
 tap away
 scroll 400
 expect small off
+# not with the door
 set bar bottom
+# with either
 expect place ok
 
 tap menu

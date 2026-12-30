@@ -1,0 +1,30 @@
+# No crash, nothing to tell; and still locked.
+wait 1500
+go http://same.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 600
+mark locked
+js document.getElementById('u').value + '/' + document.getElementById('p').value => /
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+expect nopart button Lock
+click bw-password
+type Correct-Horse-7
+click button Unlock
+wait 3500
+expect part button Lock
+click find-setting
+press mod-a
+type Stay unlocked
+wait 900
+click switch set-stay-open
+wait 1500
+expect setting vault_stay_open false
+key Close
+wait 600
+crash

@@ -1,4 +1,4 @@
-//! Which browser this build is: Antarjāla, or Jñānadvāra for iPhone and Mac when built with `APP_BRAND=jnanadvara`.
+//! Which browser this build is: Antarjāla, or Jñānadvāra for iPhone, Mac and Android when built with `APP_BRAND=jnanadvara`.
 //! Only what a person sees, and where the system keeps their passwords, differs. Names the two sync by stay the same.
 
 const JNANADVARA: bool = match option_env!("APP_BRAND") {
@@ -21,6 +21,8 @@ pub const ID: &str = pick("antarjala", "jnanadvara");
 pub const FOLDER: &str = pick("antarjala", if cfg!(target_os = "linux") { "jnanadvara-trial" } else { "jnanadvara" });
 /// As a password server lists this device.
 pub const DEVICE: &str = pick("Antarjala", "Jnanadvara");
+/// What a password server is told is asking.
+pub const AGENT: &str = pick("Antarjala/0.3", "Jnanadvara/0.3");
 /// The background a phone starts with.
 pub const WALL: &str = pick("wheat", "seaweed");
 /// The new tab's first background on a desktop: its kind and its value.
@@ -49,8 +51,8 @@ mod tests {
     #[test]
     fn each_browser_has_its_own_names() {
         // Antarjāla's own never change: saved passwords are found by them.
-        let own = [NAME, ID, WALL, PASSWORDS, VIRUSTOTAL, SYNC_KEYS, DESKTOP_WALL.0, FOLDER];
-        let antarjala = ["Antarjāla", "antarjala", "wheat", "Search (search-rs)", "antarjala.virustotal", "Antarjala.Sync.Vault.v1", "none", "antarjala"];
+        let own = [AGENT, NAME, ID, WALL, PASSWORDS, VIRUSTOTAL, SYNC_KEYS, DESKTOP_WALL.0, FOLDER];
+        let antarjala = ["Antarjala/0.3", "Antarjāla", "antarjala", "wheat", "Search (search-rs)", "antarjala.virustotal", "Antarjala.Sync.Vault.v1", "none", "antarjala"];
         assert_eq!(JNANADVARA, option_env!("APP_BRAND") == Some("jnanadvara"));
         assert!(own.iter().zip(antarjala).all(|(a, b)| (*a == b) != JNANADVARA), "{own:?}");
         assert!(!about().contains("GTK") && about().contains("GPUI"));

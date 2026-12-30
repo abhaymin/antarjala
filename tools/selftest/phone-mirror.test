@@ -1,0 +1,11 @@
+# Android: every screen is mirrored in a language read from the right, and back again. (Android 12 needs it done by the app.)
+expect shield ready
+expect mirrored off
+speak ar
+expect mirrored on
+press back
+press back
+expect screen page
+expect place ok
+speak -
+expect mirrored off

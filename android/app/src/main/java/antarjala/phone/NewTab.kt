@@ -6,12 +6,15 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
@@ -106,13 +109,19 @@ class Backdrop(c: android.content.Context) : View(c) {
     }
 }
 
-/** The new tab: a background, and the sites of the bookmarks' Home folder within the thumb's reach. */
+/**
+ * The new tab: a background, and the sites of the bookmarks' Home folder within the thumb's reach.
+ * Jñānadvāra's has a doorway with a lamp in it, where one asks, and the sites in a list below.
+ */
 @SuppressLint("ViewConstructor")
 class NewTab(private val app: MainActivity) : FrameLayout(app) {
     val backdrop = Backdrop(app)
     private val tiles = GridLayout(app)
     private val heading = Look.text(app, "", 24f, weight = 600)
     private val hint = Look.text(app, "", 14f)
+    /** The doorway's place to ask, for the test. */
+    var asks: View? = null
+        private set
     var names = ""
         private set
 
@@ -121,15 +130,55 @@ class NewTab(private val app: MainActivity) : FrameLayout(app) {
         val inside = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(app.dp(16), app.dp(16), app.dp(16), app.dp(32))
+            if (Look.door) addView(doorway(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(12); bottomMargin = app.dp(16) })
             addView(heading)
             addView(hint, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(4) })
             // Few tiles lie at the bottom, near the thumb; many fill it and scroll.
-            addView(View(app), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            if (!Look.door) addView(View(app), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(tiles, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         addView(ScrollView(app).apply { isFillViewport = true; addView(inside, MATCH_PARENT, WRAP_CONTENT) }, MATCH_PARENT, MATCH_PARENT)
         heading.isAccessibilityHeading = true
         fill()
+    }
+
+    /** A door of the icon's green, lit from within, on any background; what is pressed in it is the address. */
+    private fun doorway(): View {
+        val across = minOf(app.resources.displayMetrics.widthPixels - app.dp(64), app.dp(300))
+        val ask = Look.text(app, Core.word("Search or enter address"), 16f, Look.GREEN, lines = 2).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = Look.pressable(app, Look.CREAM, 12)
+            setPadding(app.dp(12), 0, app.dp(12), 0)
+            minHeight = app.dp(48)
+            setCompoundDrawablesRelative(app.getDrawable(R.drawable.search)!!.mutate().apply { setTint(Look.GREEN); setBounds(0, 0, app.dp(20), app.dp(20)) }, null, null, null)
+            compoundDrawablePadding = app.dp(8)
+            setOnClickListener { app.edit() }
+        }
+        val round = across / 2f
+        val foot = app.dp(14).toFloat()
+        val radii = floatArrayOf(round, round, round, round, foot, foot, foot, foot)
+        val wall = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xff0b2c25.toInt(), 0xff195245.toInt())).apply {
+            cornerRadii = radii
+            setStroke(app.dp(3), Look.CREAM)
+        }
+        val glow = GradientDrawable().apply {
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            colors = intArrayOf(0x70ffc65c, 0x24f2a33a, 0x00f2a33a)
+            gradientRadius = across * 0.45f
+            setGradientCenter(0.5f, 0.5f)
+            cornerRadii = radii
+        }
+        return FrameLayout(app).apply {
+            addView(LinearLayout(app).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = LayerDrawable(arrayOf(wall, glow))
+                setPadding(app.dp(18), app.dp(68), app.dp(18), app.dp(18))
+                addView(ImageView(app).apply { setImageResource(R.drawable.flame); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(app.dp(36), app.dp(52)))
+                addView(ask, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(60) })
+            }, LayoutParams(across, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+            asks = ask
+        }
     }
 
     fun dress(prefs: JSONObject, night: Boolean, secret: Boolean) {
@@ -149,12 +198,12 @@ class NewTab(private val app: MainActivity) : FrameLayout(app) {
         tiles.removeAllViews()
         val width = app.resources.displayMetrics.widthPixels - app.dp(32)
         // As many as fit: four, as drawn, down to one at the largest text.
-        val n = (width / app.dp(72 * minOf(2f, app.resources.configuration.fontScale).coerceAtLeast(1f))).coerceIn(1, 4)
+        val n = if (Look.door) 1 else (width / app.dp(72 * minOf(2f, app.resources.configuration.fontScale).coerceAtLeast(1f))).coerceIn(1, 4)
         tiles.columnCount = n
         val each = width / n
         val all = sites.map { it.optString("url") to it.optString("title") } + if (sites.size < 12) listOf(null) else listOf()
         all.forEachIndexed { i, site ->
-            tiles.addView(tile(site), GridLayout.LayoutParams().apply { this.width = each; if (i >= n) topMargin = app.dp(24) })
+            tiles.addView(if (Look.door) line(site) else tile(site), GridLayout.LayoutParams().apply { this.width = each; if (i >= n && !Look.door) topMargin = app.dp(24) })
         }
     }
 
@@ -176,12 +225,32 @@ class NewTab(private val app: MainActivity) : FrameLayout(app) {
             contentDescription = name
             isClickable = true
             setOnClickListener { if (site == null) app.askForSite() else app.load(site.first) }
-            if (site != null) setOnLongClickListener {
-                PopupMenu(app, box).apply {
-                    menu.add(Core.word("Remove from Home")).setOnMenuItemClickListener { Core.ask("remove tile", "url" to site.first); fill(); true }
-                }.show()
-                true
-            }
+            if (site != null) setOnLongClickListener { more(box, site.first) }
+        }
+    }
+
+    private fun more(at: View, url: String): Boolean {
+        PopupMenu(app, at).apply {
+            menu.add(Core.word("Remove from Home")).setOnMenuItemClickListener { Core.ask("remove tile", "url" to url); fill(); true }
+        }.show()
+        return true
+    }
+
+    /** A site as a line of Jñānadvāra's list. */
+    private fun line(site: Pair<String, String>?): View = with(Look) {
+        val name = site?.let { it.second.ifEmpty { it.first } } ?: Core.word("Add a site")
+        val words = if (backdrop.dark) 0xffededed.toInt() else 0xff10312a.toInt()   // on the background, by day and by night
+        LinearLayout(app).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = app.dp(52)
+            setPadding(app.dp(4), app.dp(4), app.dp(4), app.dp(4))
+            background = pressable(app, 0, 12)
+            addView(if (site == null) icon(app, R.drawable.plus, words, 26)
+                else chip(app, Core.ask("letter", "title" to site.second, "url" to site.first).optString("text"), site.first, 26))
+            addView(text(app, name, 16f, words, lines = 1), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = app.dp(12) })
+            contentDescription = name
+            setOnClickListener { if (site == null) app.askForSite() else app.load(site.first) }
+            if (site != null) setOnLongClickListener { more(this, site.first) }
         }
     }
 }

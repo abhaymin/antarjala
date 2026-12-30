@@ -3,7 +3,7 @@
 #   tools/selftest/phone-vault.sh <apk> <out-dir> <serial>
 set -u
 D=$(cd "$(dirname "$0")" && pwd); A="${ADB:-$HOME/Android/Sdk/platform-tools/adb} -s $3"
-P=$(sed -n "s/^APPLICATION_ID = //p" "$D/../../os/android.properties"); bad=0
+P=$(sed -n "s/^APPLICATION_ID = //p" "$D/../../os/$([ "${APP_BRAND:-}" = jnanadvara ] && echo jnanadvara || echo android).properties"); bad=0
 run() { printf '%s\n' "$2" > "$D/tmp-$1.test"; KEEP=${3:-} TEST=tmp-$1.test LIMIT=100 bash "$D/run-android.sh" "$APK" "$O/$1" "$S" || bad=1; rm -f "$D/tmp-$1.test"; }
 APK=$1; O=$2; S=$3; mkdir -p "$O"
 In='tap menu

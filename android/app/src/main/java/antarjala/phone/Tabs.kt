@@ -107,6 +107,7 @@ class Tab(val secret: Boolean = false, private val kept: JSONObject = JSONObject
 /**
  * The open tabs, as pictures, two to a row. Its bar lies where the page's does: New tab where Back was, Done where the
  * count was, and between them which side is shown, the regular tabs or the private ones.
+ * Jñānadvāra's is a list of names below the page it came from, with the door between the other side and Done.
  */
 @SuppressLint("ViewConstructor")
 class Grid(private val app: MainActivity) : FrameLayout(app) {
@@ -121,6 +122,7 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
     private val cards = GridLayout(app)
     private val scroll = ScrollView(app)
     private val backdrop = Backdrop(app)
+    private val peek = FrameLayout(app)   // the page in front, its top alone
 
     init {
         isClickable = true   // nothing under it is pressed through it
@@ -135,18 +137,20 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
         heading.isAccessibilityHeading = true
         hint.setTextColor(quiet)
         for (kept in listOf(heading, hint, cards, scroll)) (kept.parent as? android.view.ViewGroup)?.removeView(kept)   // made again: they move to the new
-        cards.columnCount = 2
+        cards.columnCount = if (door) 1 else 2
         cards.useDefaultMargins = false
         val inside = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(app.dp(16), app.dp(16), app.dp(16), app.dp(16))
-            addView(heading, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = app.dp(16) })
+            val side = app.dp(if (door) 6 else 16)
+            setPadding(side, app.dp(16), side, app.dp(16))
+            for (words in listOf(heading, hint)) words.setPadding(app.dp(16) - side, 0, app.dp(16) - side, 0)
+            addView(heading, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = app.dp(if (door) 8 else 16) })
             addView(cards, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(hint, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = app.dp(24) })
         }
         scroll.removeAllViews()
         scroll.addView(inside)
-        plus = ImageButton(app).apply {
+        plus = if (door) leaf(app, R.drawable.plus, Core.word("New tab")) { app.open(secret) } else ImageButton(app).apply {
             setImageResource(R.drawable.plus)
             imageTintList = android.content.res.ColorStateList.valueOf(ink)
             background = pressable(app, 0, 24)
@@ -166,18 +170,32 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
         }
         regular = side("Tabs", false)
         secretly = side("Private", true).apply { contentDescription = Core.word("Private tabs") }
-        val choice = LinearLayout(app).apply {
+        val choice = if (door) null else LinearLayout(app).apply {
             background = round(app, wash, 16)
             addView(regular, LinearLayout.LayoutParams(app.dp(88), MATCH_PARENT))
             addView(secretly, LinearLayout.LayoutParams(app.dp(88), MATCH_PARENT))
         }
-        val bar = FrameLayout(app).apply {
+        val bar = if (door) FrameLayout(app).apply {
+            // One side is shown; the other is named, in its place.
+            for (side in listOf(regular, secretly)) {
+                side.background = pressable(app, 0, 16)
+                side.minWidth = app.dp(64)
+                side.setPadding(app.dp(8), 0, app.dp(8), 0)
+                addView(side, LayoutParams(WRAP_CONTENT, app.dp(48), Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = app.dp(12) })
+            }
+            addView(plus, LayoutParams(app.dp(48), app.dp(48), Gravity.CENTER))
+            addView(done, LayoutParams(WRAP_CONTENT, app.dp(48), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = app.dp(12) })
+        } else FrameLayout(app).apply {
             addView(plus, LayoutParams(app.dp(48), app.dp(48), Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = app.dp(8) })
             addView(choice, LayoutParams(WRAP_CONTENT, app.dp(40), Gravity.CENTER))
             addView(done, LayoutParams(WRAP_CONTENT, app.dp(48), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = app.dp(12) })
         }
         val whole = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
+            if (door) {
+                (peek.parent as? android.view.ViewGroup)?.removeView(peek)
+                addView(peek, LinearLayout.LayoutParams(MATCH_PARENT, app.dp(88)).apply { marginStart = app.dp(6); marginEnd = app.dp(6) })
+            }
             addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, app.dp(56)))
         }
@@ -205,7 +223,10 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
         hint.text = Core.fill("Private tabs are never saved. They close when you close {app}.")
         hint.visibility = if (private) VISIBLE else GONE
         behind()
-        for ((one, on) in listOf(regular to !private, secretly to private)) with(Look) {
+        if (Look.door) {
+            regular.visibility = if (private) VISIBLE else GONE
+            secretly.visibility = if (private) GONE else VISIBLE
+        } else for ((one, on) in listOf(regular to !private, secretly to private)) with(Look) {
             one.background = if (on) round(app, ground, 16).apply { setStroke(app.dp(2), wash) } else null
             one.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, if (on) 600 else 400, false)
             one.isSelected = on
@@ -215,6 +236,11 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
 
     fun fill() {
         cards.removeAllViews()
+        if (Look.door) {
+            look()
+            for (tab in app.tabs) if (tab.secret == secret) cards.addView(line(tab), GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, GridLayout.FILL, 1f)).apply { width = 0 })
+            return
+        }
         val width = (app.resources.displayMetrics.widthPixels - app.dp(16) * 3) / 2
         app.tabs.filter { it.secret == secret }.forEachIndexed { i, tab ->
             cards.addView(card(tab), GridLayout.LayoutParams().apply {
@@ -223,6 +249,55 @@ class Grid(private val app: MainActivity) : FrameLayout(app) {
                 if (i % 2 == 1) marginStart = app.dp(16)
                 if (i >= 2) topMargin = app.dp(16)
             })
+        }
+    }
+
+    /** The top of the page in front, as if the list had come up over it; pressed, the page again. */
+    private fun look() = with(Look) {
+        peek.removeAllViews()
+        val tab = app.front
+        peek.visibility = if (tab.blank || tab.secret != secret) GONE else VISIBLE
+        peek.background = round(app, ground, 14, line, 1).apply { val r = app.dp(14).toFloat(); cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r) }
+        peek.clipToOutline = true
+        peek.contentDescription = tab.name
+        peek.setOnClickListener { app.showGrid(false) }
+        val picture = ImageView(app).apply { scaleType = ImageView.ScaleType.MATRIX; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+        peek.addView(picture, MATCH_PARENT, MATCH_PARENT)
+        tab.fetch { made ->
+            made ?: return@fetch
+            picture.setImageBitmap(made)
+            picture.post { val by = picture.width.toFloat() / made.width; picture.imageMatrix = android.graphics.Matrix().apply { setScale(by, by) } }
+        }
+    }
+
+    /** A tab as a line: its letter, its name over its site, and what closes it. The one in front lies on a ground of its own. */
+    private fun line(tab: Tab): View = with(Look) {
+        val front = tab === app.front
+        val host = Core.ask("host", "url" to tab.url).optString("text")
+        val letter = chip(app, Core.ask("letter", "title" to tab.title, "url" to tab.url).optString("text").ifEmpty { "+" }, host, 26)
+        if (front) { letter.background = round(app, leaf, 8); letter.setTextColor(onLeaf) }
+        val light = !front && app.prefs.optBoolean("wall_behind") && backdrop.dark   // on the background itself
+        LinearLayout(app).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = app.dp(56)
+            setPadding(app.dp(12), app.dp(4), app.dp(4), app.dp(4))
+            background = pressable(app, if (front) wash else 0, 12)
+            addView(letter)
+            addView(LinearLayout(app).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text(app, tab.name, 16f, if (light) CREAM else ink, if (front) 600 else 400, 1))
+                if (host.isNotEmpty() && host != tab.name) addView(text(app, host, 13f, if (light) CREAM else quiet, lines = 1).apply { textDirection = View.TEXT_DIRECTION_LTR })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = app.dp(12) })
+            addView(ImageButton(app).apply {
+                setImageResource(R.drawable.close)
+                imageTintList = android.content.res.ColorStateList.valueOf(if (light) CREAM else ink)
+                background = pressable(app, 0, 24)
+                contentDescription = Core.word("Close") + ", " + tab.name
+                setOnClickListener { app.close(tab) }
+            }, LinearLayout.LayoutParams(app.dp(48), app.dp(48)))
+            contentDescription = listOf(tab.name, host).filter(String::isNotEmpty).distinct().joinToString(", ")
+            isSelected = front
+            setOnClickListener { app.bring(tab); app.showGrid(false) }
         }
     }
 

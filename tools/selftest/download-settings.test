@@ -1,0 +1,66 @@
+# Settings > Downloads: the folder, asking for each, and a folder that has gone. Needs tools/selftest/serve.py on
+# 127.0.0.1:8765 with a folder that has phone.html, and no /tmp/downloads-antarjala.
+savein /tmp/downloads-antarjala/one
+settings
+section downloads
+wait 900
+expect part button Choose folder…
+expect part button Use the usual folder
+expect part switch set-dl-ask
+expect part choice dl-list Until I clear it
+mark folder
+key Close
+go http://127.0.0.1:8765/phone.html
+js location.href = '/small.txt' => small
+wait 2000
+expect file /tmp/downloads-antarjala/one/small.txt
+expect listed 1
+# The same name again goes beside it.
+js location.href = '/small.txt' => small
+wait 2000
+expect file /tmp/downloads-antarjala/one/small (1).txt
+# Asked: the place given.
+set download_ask true
+saveas /tmp/downloads-antarjala/named.txt
+js location.href = '/small.txt' => small
+wait 2000
+expect file /tmp/downloads-antarjala/named.txt
+expect nofile /tmp/downloads-antarjala/one/small (2).txt
+expect listed 3
+# Over the same file again: one row, not two.
+js location.href = '/small.txt' => small
+wait 2000
+expect listed 3
+# Cancel leaves nothing, on disk or in the list.
+saveas cancel
+js location.href = '/small.txt' => small
+wait 2000
+expect nofile /tmp/downloads-antarjala/one/small (2).txt
+expect listed 3
+# A file the page makes itself.
+saveas /tmp/downloads-antarjala/made.txt
+js (function () { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['made'])); a.download = 'page.txt'; document.body.appendChild(a); a.click(); return 1 })() => 1
+wait 2500
+expect file /tmp/downloads-antarjala/made.txt
+expect nofile /tmp/downloads-antarjala/one/page.txt
+expect listed 4
+# The chosen folder is gone: files go to the desktop's, and the row says so.
+set download_ask false
+savein /tmp/downloads-antarjala/gone
+drop /tmp/downloads-antarjala/gone
+js location.href = '/small.txt' => small
+wait 2000
+expect nofile /tmp/downloads-antarjala/gone
+expect listed 5
+settings
+section downloads
+wait 900
+mark gone
+key Close
+key Downloads
+wait 900
+expect part button Settings
+mark page
+set download_forget true
+wait 1200
+quit

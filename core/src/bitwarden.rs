@@ -76,6 +76,8 @@ struct BwState {
     org_keys: HashMap<String, Zeroizing<[u8; 64]>>,
     entries: Vec<VaultEntry>,
     last_activity: Instant,
+    /// When `OPEN` was last written.
+    marked: Option<Instant>,
     /// When the master password was last given.
     verified: Option<Instant>,
     /// Open for one passkey call, with the key the computer keeps: to everything else it is locked.
@@ -94,6 +96,7 @@ impl Default for BwState {
             org_keys: HashMap::new(),
             entries: vec![],
             last_activity: Instant::now(),
+            marked: None,
             verified: None,
             lent: false,
             home_dir: String::new(),
@@ -122,18 +125,28 @@ impl BwState {
         self.verified = None;
         self.lent = false;
         self.unlocked = false;
+        self.marked = None;
     }
 
     fn check_auto_lock(&mut self, lock_minutes: u32) {
         if self.unlocked && lock_minutes > 0 && self.last_activity.elapsed() > Duration::from_secs(lock_minutes as u64 * 60) {
             self.lock();
+            store::unmark_open(OPEN);
         }
     }
 
     fn touch(&mut self) {
         self.last_activity = Instant::now();
+        // Written now and then: a minute more or less makes no difference to a restart.
+        if self.unlocked && self.marked.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+            self.marked = Some(Instant::now());
+            store::mark_open(OPEN);
+        }
     }
 }
+
+/// Here while this vault is open (`store::left_open`).
+const OPEN: &str = "bitwarden.open";
 
 fn state() -> &'static Mutex<BwState> {
     static STATE: OnceLock<Mutex<BwState>> = OnceLock::new();
@@ -271,7 +284,7 @@ pub fn prelogin(server: &str, email: &str, ca_pem: &str) -> Result<Prelogin, Str
     let agent = build_agent(ca_pem)?;
     let mut resp = agent
         .post(&format!("{identity}/accounts/prelogin"))
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .header("Bitwarden-Client-Name", "desktop")
         .header("Bitwarden-Client-Version", "2026.1.0")
         .send_json(json!({ "email": email.trim().to_ascii_lowercase() }))
@@ -374,7 +387,7 @@ pub fn login(
     let mut resp = agent
         .post(&format!("{identity}/connect/token"))
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .header("Bitwarden-Client-Name", "desktop")
         .header("Bitwarden-Client-Version", "2026.1.0")
         .send(body_str.as_str())
@@ -456,7 +469,7 @@ fn refresh_access_token(meta: &BwMeta) -> Result<(Zeroizing<String>, u64, String
     let mut resp = agent
         .post(&format!("{identity}/connect/token"))
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .send(body_str.as_str())
         .map_err(|e| format!("token refresh failed: {e}"))?;
     let (status, val) = read_json_body(&mut resp)?;
@@ -673,7 +686,7 @@ pub(crate) fn peek<T>(f: impl FnOnce(&[VaultEntry], bool) -> T) -> Result<T, Str
 }
 
 /// A time as the server writes it: 2026-12-21T18:05:09.000Z.
-fn iso(secs: u64) -> String {
+pub(crate) fn iso(secs: u64) -> String {
     let (days, s) = ((secs / 86_400) as i64, secs % 86_400);
     // Days to a date, by Howard Hinnant's civil_from_days.
     let z = days + 719_468;
@@ -791,7 +804,7 @@ pub fn sync() -> Result<usize, String> {
     let mut resp = agent
         .get(&format!("{api}/sync"))
         .header("Authorization", &format!("Bearer {}", token.as_str()))
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .header("Bitwarden-Client-Name", "desktop")
         .header("Bitwarden-Client-Version", "2026.1.0")
         .call()
@@ -873,6 +886,30 @@ pub(crate) fn lend<T>(key: Option<&[u8]>, f: impl FnOnce() -> T) -> T {
     out
 }
 
+/// Opens the vault at a start with the key the system's keyring kept, if it was open when the browser closed
+/// (`vault_stay_open`). The master password wasn't given: what asks for it still does.
+pub fn resume(key: &[u8]) -> bool {
+    let s = store::load_settings();
+    let Ok(key) = <&[u8; 64]>::try_from(key) else { return false };
+    if !s.vault_stay_open || !store::left_open(OPEN, s.vault_lock_minutes) {
+        return false;
+    }
+    let Some((meta, val)) = load_meta().zip(load_cache()).filter(|(m, _)| opens(m, key)) else { return false };
+    let (org_keys, entries) = parse_sync_json(&val, key);
+    let mut st = state().lock().unwrap();
+    st.sync_home();
+    if !st.unlocked {
+        st.meta = Some(meta);
+        st.sym_key = Some(Zeroizing::new(*key));
+        st.org_keys = org_keys;
+        st.entries = entries;
+        st.unlocked = true;
+        st.lent = false;
+        st.touch();
+    }
+    true
+}
+
 /// Whether a kept key is still the account's: it opens the account's private key.
 fn opens(meta: &BwMeta, key: &[u8; 64]) -> bool {
     let (enc, mac) = crypto::split_sym_key(key);
@@ -915,12 +952,14 @@ pub fn unlock_cached(master_password: &str) -> Result<usize, String> {
 pub fn lock() {
     let mut st = state().lock().unwrap();
     st.lock();
+    store::unmark_open(OPEN);
 }
 
 pub fn logout() {
     let mut st = state().lock().unwrap();
     st.lock();
     st.meta = None;
+    store::unmark_open(OPEN);
     let _ = std::fs::remove_file(store::home().join(BW_META_FILE));
     let _ = std::fs::remove_file(store::home().join(BW_CACHE_FILE));
 }
@@ -963,13 +1002,12 @@ pub fn list_for_url(page_url: &str, require_https: bool) -> Result<Vec<VaultSumm
             *counts.entry(e.pass.as_str()).or_insert(0) += 1;
         }
     }
-    Ok(st
-        .entries
-        .iter()
-        // A login with only a passkey has nothing to fill in.
-        .filter(|e| !e.pass.is_empty() || e.passkeys.is_empty())
-        .filter(|e| e.uris.iter().any(|u| crypto::same_site(page_url, &u.uri, u.match_mode, require_https)))
-        .map(|e| VaultSummary {
+    // A login with only a passkey has nothing to fill in.
+    let fillable = st.entries.iter().filter(|e| !e.pass.is_empty() || e.passkeys.is_empty());
+    Ok(crate::vault::for_page(fillable, page_url, require_https)
+        .into_iter()
+        .map(|(e, on)| VaultSummary {
+            on,
             id: e.id.clone(),
             name: if e.name.is_empty() { e.host() } else { e.name.clone() },
             host: e.host(),
@@ -1023,6 +1061,7 @@ pub fn search(query: &str) -> Result<Vec<VaultSummary>, String> {
             is_weak: !e.pass.is_empty() && e.pass.len() < 12,
             is_reused: !e.pass.is_empty() && counts.get(e.pass.as_str()).copied().unwrap_or(0) > 1,
             source: "bitwarden".into(),
+            on: String::new(),
         })
         .collect();
     out.sort_by(|a, b| b.favorite.cmp(&a.favorite).then_with(|| a.host.cmp(&b.host)).then_with(|| a.user.cmp(&b.user)));
@@ -1128,7 +1167,7 @@ fn save_login(entry: VaultEntry, passkey: Option<&Passkey>, edit: bool) -> Resul
         let mut resp = agent
             .get(&format!("{api}/ciphers/{}", prev.id))
             .header("Authorization", &format!("Bearer {}", token.as_str()))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .call()
             .map_err(|e| format!("update failed: {e}"))?;
         let (status, body) = read_json_body(&mut resp)?;
@@ -1191,14 +1230,14 @@ fn save_login(entry: VaultEntry, passkey: Option<&Passkey>, edit: bool) -> Resul
         agent
             .put(&format!("{api}/ciphers/{}", prev.id))
             .header("Authorization", &format!("Bearer {}", token.as_str()))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .send_json(payload)
             .map_err(|e| format!("update failed: {e}"))?
     } else {
         agent
             .post(&format!("{api}/ciphers"))
             .header("Authorization", &format!("Bearer {}", token.as_str()))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .send_json(payload)
             .map_err(|e| format!("create failed: {e}"))?
     };
@@ -1252,7 +1291,7 @@ pub fn delete_cipher(id: &str) -> Result<(), String> {
     let mut resp = agent
         .put(&format!("{api}/ciphers/{id}/delete"))
         .header("Authorization", &format!("Bearer {}", token.as_str()))
-        .header("User-Agent", "Antarjala/0.3")
+        .header("User-Agent", crate::brand::AGENT)
         .send_empty()
         .map_err(|e| format!("delete failed: {e}"))?;
     let (status, body) = read_json_body(&mut resp)?;
@@ -1309,6 +1348,44 @@ mod tests {
         let at = door.local_addr().unwrap();
         std::thread::spawn(move || drop(door.accept()));
         assert!(build_agent("").unwrap().get(format!("https://{at}/")).call().is_err());
+    }
+
+    /// Left open and chosen to stay so, it opens with the kept key; the master password hasn't been given by that.
+    #[test]
+    fn a_vault_left_open_opens_again_and_still_asks() {
+        let (_one, _home) = store::test_home();
+        let key = crypto::random_sym_key();
+        let (enc, mac) = crypto::split_sym_key(&key);
+        let x = |t: &str| crypto::encrypt_type2(&enc, &mac, t.as_bytes()).unwrap();
+        let ready = || {
+            save_meta(&BwMeta { protected_private_key: x("private"), ..Default::default() }).unwrap();
+            let one = json!({ "id": "1", "type": 1, "name": x("a"), "reprompt": 1, "login": { "username": x("al"), "password": x("p") } });
+            store::save_private(BW_CACHE_FILE, json!({ "ciphers": [one] }).to_string().as_bytes()).unwrap();
+            // As a start finds it: nothing in memory.
+            state().lock().unwrap().lock();
+        };
+        let set = |stay: bool, minutes: u32| store::save_private("settings.json", serde_json::to_string(&store::Settings { vault_stay_open: stay, vault_lock_minutes: minutes, ..Default::default() }).unwrap().as_bytes());
+        ready();
+        set(true, 0).unwrap();
+        assert!(!resume(&key[..]), "it was locked when the browser closed");
+        store::mark_open(OPEN);
+        set(false, 0).unwrap();
+        assert!(!resume(&key[..]), "not chosen");
+        set(true, 0).unwrap();
+        assert!(!resume(&crypto::random_sym_key()[..]), "another key");
+        assert!(resume(&key[..]), "0 minutes: it never locks by itself");
+        assert_eq!(peek(|all, verified| (all.len(), all[0].reprompt, verified)).unwrap(), (1, true, false));
+        // Longer ago than it stays open by itself.
+        ready();
+        store::mark_open(OPEN);
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(store::home().join(OPEN)).unwrap().set_modified(long_ago).unwrap();
+        set(true, 15).unwrap();
+        assert!(!resume(&key[..]));
+        set(true, 0).unwrap();
+        assert!(resume(&key[..]));
+        logout();
+        assert!(!store::left_open(OPEN, 0) && !resume(&key[..]));
     }
 
     #[test]
@@ -1420,7 +1497,7 @@ mod tests {
         let agent = build_agent(&ca_pem).unwrap();
         let mut ver_resp = agent
             .post(&format!("{identity}/accounts/register/send-verification-email"))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .send_json(json!({ "email": email, "name": "Test User", "receiveMarketingEmails": false }))
             .unwrap();
         assert!(ver_resp.status().as_u16() < 300, "send-verification-email failed: {}", ver_resp.status());
@@ -1434,7 +1511,7 @@ mod tests {
         let pub_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, pub_der.as_bytes());
         let mut reg = agent
             .post(&format!("{identity}/accounts/register/finish"))
-            .header("User-Agent", "Antarjala/0.3")
+            .header("User-Agent", crate::brand::AGENT)
             .send_json(json!({
                 "email": email,
                 "name": "Test User",
@@ -1474,7 +1551,7 @@ mod tests {
         assert!(list_for_url("https://example.com/", true).is_err());
         let cached_count = unlock_cached(password).unwrap();
         assert_eq!(cached_count, 1);
-        assert!(list_for_url("https://login.example.com/", true).unwrap().is_empty(), "another subdomain is another site");
+        assert_eq!(list_for_url("https://login.example.com/", true).unwrap()[0].on, "example.com");
         let hits = list_for_url("https://example.com/", true).unwrap();
         assert_eq!(hits.len(), 1);
         let sec = get_secret(&cid, Some("https://example.com/"), true).unwrap();

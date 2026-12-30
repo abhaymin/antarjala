@@ -1,0 +1,36 @@
+# Logins brought in from another manager's file (run with a copy of import.csv at /tmp/import-antarjala.csv, which it deletes).
+settings
+section passwords
+wait 1500
+click find-setting
+type Bring in
+wait 1500
+mark before
+import /tmp/import-antarjala.csv
+wait 1200
+expect part button Add
+mark found
+click button Cancel
+wait 600
+import /tmp/import-antarjala.csv
+wait 1000
+click button Add
+wait 2500
+mark added
+click button Keep it
+wait 600
+# The same file again has nothing new.
+import /tmp/import-antarjala.csv
+wait 1200
+mark again
+click button Cancel
+wait 500
+import /tmp/import-none.csv
+wait 800
+mark nothing
+import /tmp/import-antarjala2.csv
+wait 1200
+click button Delete the file
+wait 800
+mark deleted
+quit

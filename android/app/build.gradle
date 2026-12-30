@@ -12,8 +12,10 @@ def uploadFile = new File(System.getenv("ANTARJALA_UPLOAD") ?: "${System.getProp
 if (uploadFile.exists()) uploadFile.withInputStream { held.load(it) }
 
 // What every system shares, and what only Android changes: os/README.md.
+// APP_BRAND=jnanadvara makes Jñānadvāra, here as in core/src/brand.rs.
+def jnanadvara = System.getenv("APP_BRAND") == "jnanadvara"
 def os = new Properties()
-["app", "android"].each { file("../../os/${it}.properties").withInputStream { os.load(it) } }
+(["app", "android"] + (jnanadvara ? ["jnanadvara"] : [])).each { file("../../os/${it}.properties").withInputStream { os.load(it) } }
 
 android {
     namespace = "antarjala.phone"
@@ -26,6 +28,8 @@ android {
         targetSdk = os.TARGET_SDK as int
         versionCode = os.VERSION_CODE as int   // each upload to the store needs a higher one
         versionName = os.MARKETING_VERSION
+        manifestPlaceholders = [name: jnanadvara ? "Jñānadvāra" : "Antarjāla"]
+        buildConfigField "boolean", "DOOR", "$jnanadvara"   // Jñānadvāra's own layout and colours
         ndk { abiFilters abi }
     }
 

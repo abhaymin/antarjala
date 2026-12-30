@@ -189,6 +189,15 @@ pub fn ask(kind: &str, url: &str, o: &Value, t: &Trust) -> Value {
     ask_in(Store::current(), kind, url, o, t)
 }
 
+/// For the list under a sign-in field: whether the vault has a passkey this request takes. A locked one may.
+pub fn listed(url: &str, o: &Value) -> bool {
+    let Ok(a) = asked("get", url, o) else { return false };
+    match Store::current() {
+        Store::Bitwarden => bitwarden::status().connected && bitwarden::peek(|all, _| !matching(&a, all).is_empty()).unwrap_or(true),
+        Store::SelfVault => self_vault::peek(|all, _| !matching(&a, all).is_empty()).unwrap_or_else(|_| self_vault::has_file()),
+    }
+}
+
 fn ask_in(which: Store, kind: &str, url: &str, o: &Value, t: &Trust) -> Value {
     let a = asked(kind, url, o).map(|a| Asked { free: t.free, ..a });
     match (a, which) {

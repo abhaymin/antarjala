@@ -72,7 +72,7 @@ class App : WPEApplication() {
 
 /**
  * One screen: the tab in front, and the bar below it: Back, the site's name with the menu at its start, and the
- * number of tabs, which opens them. The tabs are kept as the iPhone keeps them (ios/App.swift).
+ * number of tabs, which opens them. Jñānadvāra's has the address above and a row of buttons below. The tabs are kept as the iPhone keeps them (ios/App.swift).
  */
 class MainActivity : Activity() {
     val tabs = ArrayList<Tab>()
@@ -85,6 +85,15 @@ class MainActivity : Activity() {
     lateinit var back: ImageButton
     lateinit var menu: ImageButton
     lateinit var count: TextView
+    // Jñānadvāra's: the address above the page, and below it a row of five with the door in the middle.
+    lateinit var foot: LinearLayout
+        private set
+    lateinit var ahead: ImageButton
+        private set
+    lateinit var door: ImageButton
+        private set
+    private lateinit var fresh: ImageButton
+    private lateinit var closed: android.widget.ImageView
     lateinit var grid: Grid
     lateinit var newTab: NewTab
     lateinit var offers: Offers
@@ -519,7 +528,12 @@ class MainActivity : Activity() {
     }
 
     /** Said a moment over the bar, or over what is in front. */
-    fun note(text: String) = Note.show(this, text, screen, if (layers.isEmpty() && !above) dock.height + root.paddingBottom - dock.translationY.toInt() else navigation)
+    fun note(text: String) = Note.show(this, text, screen, when {
+        layers.isNotEmpty() -> navigation
+        !above -> dock.height + root.paddingBottom - dock.translationY.toInt()
+        Look.door && foot.isShown -> foot.height + root.paddingBottom
+        else -> navigation
+    })
 
     /** A site for the new tab, asked for by its address. */
     fun askForSite() {
@@ -603,6 +617,26 @@ class MainActivity : Activity() {
             setTypeface(Typeface.create(Typeface.DEFAULT, 600, false))
             setOnClickListener { showGrid(true) }
         }
+        fresh = ImageButton(this).apply {
+            setImageResource(R.drawable.reload); background = null; contentDescription = Core.word("Reload"); setOnClickListener { again() }
+        }
+        closed = Look.icon(this, R.drawable.lock)
+        ahead = ImageButton(this).apply {
+            setImageResource(R.drawable.forward); background = null; contentDescription = Core.word("Forward"); setOnClickListener { page?.goForward() }
+        }
+        door = Look.leaf(this, R.drawable.search, Core.word("Search or enter address")) { edit() }
+        foot = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            if (Look.door) {
+                menu.setImageResource(R.drawable.menu)
+                count.gravity = Gravity.CENTER
+                for (one in listOf(back, ahead, door, count, menu)) {
+                    if (childCount > 0) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                    addView(one, LinearLayout.LayoutParams(if (one === count) dp(56) else dp(48), dp(48)))
+                }
+                setPadding(dp(16), 0, dp(16), 0)
+            }
+        }
         edge = Edge()
         newTab = NewTab(this)
         middle = FrameLayout(this)
@@ -621,13 +655,16 @@ class MainActivity : Activity() {
         middle.addView(room, MATCH_PARENT, MATCH_PARENT)
         bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(back, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+            if (!Look.door) addView(back, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
             addView(FrameLayout(context).apply {
                 addView(field, MATCH_PARENT, MATCH_PARENT)
-                addView(menu, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START))
+                if (Look.door) {
+                    addView(closed, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(14) })
+                    addView(fresh, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END))
+                } else addView(menu, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START))
                 addView(clear, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END))
             }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
-            addView(count, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) })
+            if (!Look.door) addView(count, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) })
         }
         // While one reads, the bar is a strip with the site's name; pressed, the bar again.
         strip = TextView(this).apply {
@@ -701,10 +738,11 @@ class MainActivity : Activity() {
             val edge = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val pages = !field.isFocused && (page?.inputFieldType ?: InputType.TYPE_NULL) != InputType.TYPE_NULL
             root.setPadding(edge.left, edge.top, edge.right, if (pages) maxOf(edge.bottom, keyboard(insets)) else edge.bottom)
+            foot.visibility = if (Look.door && !(pages && keyboard(insets) > 0)) View.VISIBLE else View.GONE   // what is typed in needs the room
             grid.setPadding(edge.left, edge.top, edge.right, edge.bottom)
             top = edge.top
             navigation = edge.bottom
-            for (layer in layers) if (layer is Sheet) layer.inset() else if (layer !is Menu) layer.setPadding(0, edge.top, 0, maxOf(edge.bottom, keyboard(insets)))   // a question stays above the keyboard
+            for (layer in layers) if (layer is Sheet) { layer.setPadding(edge.left, 0, edge.right, 0); layer.inset() } else if (layer !is Menu) layer.setPadding(0, edge.top, 0, maxOf(edge.bottom, keyboard(insets)))   // a question stays above the keyboard
             if (!moving) lift(insets)
             WindowInsets.CONSUMED
         }
@@ -715,6 +753,7 @@ class MainActivity : Activity() {
         })
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         window.setDecorFitsSystemWindows(false)
+        screen.layoutDirection = android.text.TextUtils.getLayoutDirectionFromLocale(Locale.getDefault())   // Android 12 leaves it as the phone's
         setContentView(screen)
         root.requestFocus()
     }
@@ -736,7 +775,9 @@ class MainActivity : Activity() {
         bar.setBackgroundColor(frame)
         edge.colour(frame, Look.line)
         middle.setBackgroundColor(ground)
-        for (one in listOf(back, clear, menu)) one.imageTintList = ColorStateList.valueOf(ink)
+        foot.setBackgroundColor(frame)
+        Look.dressLeaf(door)
+        for (one in listOf(back, clear, menu, ahead, fresh, closed)) one.imageTintList = ColorStateList.valueOf(ink)
         dock.setBackgroundColor(frame)
         strip.setTextColor(ink)
         found.setTextColor(Look.quiet)
@@ -750,7 +791,13 @@ class MainActivity : Activity() {
         field.setHintTextColor(Look.quiet)
         count.setTextSize(COMPLEX_UNIT_PX, dp(12) * grown)
         count.setTextColor(ink)
-        count.background = InsetDrawable(Look.round(this, 0, 5, ink, 1.5f), dp(12))
+        if (Look.door) {   // the list, and how many are on it
+            val list = getDrawable(R.drawable.list)!!.mutate().apply { setTint(ink); setBounds(0, 0, dp(24), dp(24)) }
+            count.setCompoundDrawablesRelative(list, null, null, null)
+            count.compoundDrawablePadding = dp(4)
+            count.setPaddingRelative(dp(if (count.length() > 1) 4 else 8), 0, 0, 0)
+            count.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        } else count.background = InsetDrawable(Look.round(this, 0, 5, ink, 1.5f), dp(12))
         fun look(shape: GradientDrawable.() -> Unit): InsetDrawable {
             val spare = dp(48) - dp(40)   // 40 to see, 48 to touch
             return InsetDrawable(GradientDrawable().apply { cornerRadius = dp(16).toFloat(); shape() }, 0, spare - spare / 2, 0, spare / 2)
@@ -777,13 +824,38 @@ class MainActivity : Activity() {
     /** While the address is edited it has the whole bar, a line around it and a button that empties it. */
     private fun editing() {
         val on = field.isFocused
-        back.visibility = if (on) View.GONE else View.VISIBLE
-        count.visibility = back.visibility
-        menu.visibility = back.visibility
+        if (Look.door) seat(on) else {
+            back.visibility = if (on) View.GONE else View.VISIBLE
+            count.visibility = back.visibility
+            menu.visibility = back.visibility
+        }
         clear.visibility = if (on) View.VISIBLE else View.GONE
         (field.parent as View).layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(8); marginEnd = dp(8) }
         field.background = if (on) edited else resting
-        field.setPaddingRelative(dp(48), 0, dp(48), 0)
+        field.setPaddingRelative(dp(if (Look.door && on) 16 else 48), 0, dp(48), 0)
+    }
+
+    /** Jñānadvāra's address: over the page, and away on a new tab, whose doorway asks for it, until it is typed in. */
+    private fun seat(on: Boolean) {
+        val bare = front.blank
+        fresh.visibility = if (on || bare) View.GONE else View.VISIBLE
+        closed.visibility = if (!on && url.startsWith("https:") && front.lost == null && page?.certificate != null) View.VISIBLE else View.GONE
+        dock.visibility = if (bare && !on && finder.visibility != View.VISIBLE) View.INVISIBLE else View.VISIBLE
+        dock.outlineProvider = null
+        dock.translationZ = dp(2).toFloat()   // the new tab lies under it, so nothing moves when it comes
+        val card = !bare && prefs.optBoolean("page_card", true)
+        val side = if (card) dp(6) else 0
+        val over = if (bare) -dp(56) else 0
+        (middle.layoutParams as LinearLayout.LayoutParams).let { if (it.leftMargin != side) { it.setMargins(side, 0, side, side); middle.requestLayout() } }
+        (dock.layoutParams as LinearLayout.LayoutParams).let { if (it.bottomMargin != over) { it.bottomMargin = over; dock.requestLayout() } }
+        newTab.asks?.alpha = if (on) 0f else 1f   // it is asked above now
+        edge.visibility = if (card) View.VISIBLE else View.GONE
+    }
+
+    /** The address, to be typed in: from the door, or the doorway of a new tab. */
+    fun edit() {
+        dock.visibility = View.VISIBLE   // what is not seen takes no focus
+        if (field.isFocused) keyboard() else field.requestFocus()
     }
 
     // Back ends the editing of the address, closes the tabs, then goes back a page, then leaves the app.
@@ -809,6 +881,8 @@ class MainActivity : Activity() {
     fun backward() {
         back.isEnabled = canGoBack()
         back.alpha = if (back.isEnabled) 1f else 0.4f
+        ahead.isEnabled = page?.canGoForward() == true
+        ahead.alpha = if (ahead.isEnabled) 1f else 0.4f
         val ours = ours()
         if (Build.VERSION.SDK_INT < 33 || ours == goesBack) return
         goesBack = ours
@@ -860,7 +934,15 @@ class MainActivity : Activity() {
         backward()
     }
 
+    /** The card of what is chosen in a list below it; another one's takes its place. */
+    fun card(page: Page) {
+        (layers.lastOrNull() as? Page)?.takeIf { it.low }?.leave()
+        page.under = layers.lastOrNull() as? Sheet
+        lay(page)
+    }
+
     fun away(layer: View) {
+        (layers.lastOrNull() as? Page)?.takeIf { it.low && it !== layer }?.leave()   // a list takes its card with it
         screen.removeView(layer)
         layers.remove(layer)
         backward()
@@ -1091,15 +1173,17 @@ class MainActivity : Activity() {
 
     // MARK: where the bar sits
 
-    private val above get() = prefs.optString("bar") == "top"
+    val above get() = Look.door || prefs.optString("bar") == "top"
 
     /** The bar below the page or above it, and the page as a card or from edge to edge. */
     fun place() {
         root.removeView(dock)
         root.removeView(middle)
+        root.removeView(foot)
         val bar = LinearLayout.LayoutParams(MATCH_PARENT, dp(if (small) 32 else 56))
         val pages = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
         if (above) { root.addView(dock, bar); root.addView(middle, pages) } else { root.addView(middle, pages); root.addView(dock, bar) }
+        if (Look.door) root.addView(foot, LinearLayout.LayoutParams(MATCH_PARENT, dp(56)))
         edge.above = above
         edge.visibility = if (prefs.optBoolean("page_card", true)) View.VISIBLE else View.GONE
         (offers.layoutParams as FrameLayout.LayoutParams).gravity = if (above) Gravity.TOP else Gravity.BOTTOM
@@ -1159,6 +1243,14 @@ class MainActivity : Activity() {
 
         // Painted over the page, which is on a surface of its own and cannot be cut.
         override fun onDraw(canvas: Canvas) {
+            if (Look.door) {   // a card on all sides
+                val whole = Path().apply { addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW) }
+                val card = Path().apply { addRoundRect(0.5f, 0.5f, width - 0.5f, height - 0.5f, round, round, Path.Direction.CW) }
+                whole.op(card, Path.Op.DIFFERENCE)
+                canvas.drawPath(whole, fill)
+                canvas.drawPath(card, line)
+                return
+            }
             if (above) canvas.scale(1f, -1f, width / 2f, height / 2f)   // round where it meets the bar, above
             val corners = Path().apply { addRect(0f, height - round, width.toFloat(), height.toFloat(), Path.Direction.CW) }
             corners.op(card(0f), Path.Op.DIFFERENCE)
