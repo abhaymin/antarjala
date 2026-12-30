@@ -23,6 +23,10 @@ case "${1:-}" in
   save)
     host=${2#*://}; host=${host%%/*}; host=${host%%:*}
     id=${4:-$host/${3:-login}}
-    head -n 1 | pass insert -m -f -- "$id" >/dev/null ;;
+    IFS= read -r new || [ -n "$new" ] || exit 1
+    # An entry's other lines are its notes and its code: they stay. One that doesn't open is left as it is.
+    old=''
+    [ ! -f "$store/$id.gpg" ] || old=$(pass show -- "$id") || exit 3
+    { printf '%s\n' "$new"; printf '%s\n' "$old" | sed 1d; } | pass insert -m -f -- "$id" >/dev/null ;;
   *) exit 2 ;;
 esac

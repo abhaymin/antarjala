@@ -125,6 +125,12 @@ Same JSON in both, so a file from one opens in the other.
 - `bookmarks.json` — `[{"url":"","title":"","folder":""}]`
 - `hidden.json` — `{"host":[{"selector":"","label":"","date":1733400000}]}`
 - `downloads.json` — `[{"url":"","path":"","done":true}]`
+- **Moving bookmarks** (Settings › General › Other browsers; `core/src/marks.rs`): read from the other browsers on the
+  computer (Chrome's kind, each profile; Firefox's kind, from its daily backup; and the other of ours) or from the HTML
+  file every browser exports, and written as that file. Folders are kept, one that is here already stays as it is, and
+  only http(s) addresses come in. History and open tabs aren't brought in. Tests: `marks`, `move.sh`, and the core's own.
+- **The two browsers sync with each other**: one format from one core, so a folder or account given to both carries
+  bookmarks and keywords both ways, deletions too. Test: `tools/selftest/both.sh` (in Antarjāla's repository).
 - Home tiles are the bookmarks whose `folder` is `Home` (any case), in their order in
   `bookmarks.json`; at most 12 are drawn.
 - Passwords: the OS's store. antarjala: the `keyring` crate (Secret Service, macOS Keychain,
@@ -151,7 +157,7 @@ Same JSON in both, so a file from one opens in the other.
 | Ctrl+F, Ctrl+G, Ctrl+Shift+G | find, next, previous |
 | Ctrl+D | duplicate tab |
 | Ctrl+Shift+C / Ctrl+Shift+V | copy address / paste and go |
-| Ctrl+Y / Ctrl+Shift+J / Ctrl+, / Ctrl+Alt+L | history / downloads / settings / passwords |
+| Ctrl+Y / Ctrl+Shift+O / Ctrl+Shift+J / Ctrl+, / Ctrl+Alt+L | history / bookmarks / downloads / settings / passwords |
 | Ctrl+R, F5 / Ctrl+Alt+R | reload / reload from origin |
 | Ctrl+= Ctrl+- Ctrl+0 | zoom in, out, actual size |
 | Ctrl+Alt+N / Ctrl+Alt+← → | split the current page / move between its pages |
@@ -436,6 +442,12 @@ servers only:
 
 Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
 - `browser` (default): Built-in encrypted self-vault (`vault.enc`, Argon2id + CipherString Type 2 AES-256-CBC + HMAC-SHA256 Encrypt-then-MAC) in `antarjala-core`, shared across Desktop, Android, iOS, and Jñānadvāra (via `libantarjala_core.so`). Supports device-key wrapping in OS keyring / Android Keystore / iOS Keychain, optional master password, auto-lock (`vault_lock_minutes`), clipboard auto-clear (`vault_clipboard_seconds`), HTTPS-only autofill (`vault_require_https`), password generator, health check, TOTP (RFC 6238), and Bitwarden JSON / CSV import & export.
+- `vault_stay_open` (Settings › "Stay unlocked after a restart", off by default; `bitwarden`, and a `browser` vault with a
+  master password): the vault's key is kept in the system's keyring, and a start opens the vault with it. Only if it was
+  open when the browser closed or crashed (`bitwarden.open` / `vault.open` in the browser's folder, dated when last used),
+  and not for longer than `vault_lock_minutes`: what was locked, by hand or by itself, stays locked. It is not the master
+  password given: a passkey whose login is marked for a re-prompt, or whose site requires verification, still asks. Signing out, or the
+  switch turned off with `passkey_password` on, takes Bitwarden's key out. Tests: `TEST="stay-1 stay-2 stay-3 stay-4"`.
 - `bitwarden`: Direct zero-plugin Bitwarden / Vaultwarden integration in `antarjala-core` (US `vault.bitwarden.com`, EU `vault.bitwarden.eu`, or any self-hosted Vaultwarden URL + optional custom CA PEM via `bitwarden_ca_pem`). Supports PBKDF2-SHA256 & Argon2id, HKDF-Expand-only stretch, 2FA/TOTP, RSA-OAEP org keys, encrypted offline cache (`bitwarden_cache.enc`), and full cipher create/update (`encryptedFor`)/delete for Undo. Zero extensions and zero external `rbw` CLI required.
   **Passkeys** (`shared/passkeys.js`, `core/src/passkey.rs`; Linux, Android and iPhone, where the web view offers a
   browser none of its own): with
@@ -447,7 +459,8 @@ Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
   the last 5 minutes) puts the master password's box in the card. A new one replaces the same site and account's, else
   goes into your login for that account, else a new login; never an organization's. Whose page it is comes from the
   address the engine loaded (iPhone: of the frame that wrote), never from the page, and a request counts only once the top frame has said back a code
-  frames can't hear. ES256, no attestation, https (or localhost) only, not from a frame, no list under the field.
+  frames can't hear. ES256, no attestation, https (or localhost) only, not from a frame. On the desktop a page's conditional request (`mediation: "conditional"`)
+  waits until "Choose a passkey for …" is picked in the list under the field, which then shows the card; "Not now" there leaves it waiting. Phones refuse it.
   With `passkey_password` off (Settings › "Ask for the master password for passkeys", on by default) the yes on the card
   is enough: also where a site requires verification, which is then told it was done, and while the vault is locked. Its
   key is then kept in the system's keyring (Android: wrapped by the Keystore; iPhone: the Keychain, for this
@@ -457,9 +470,17 @@ Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
   told the person was checked only if the vault's master password was given in the last 5 minutes (or the setting is
   off); a vault without one never asks for it, and says so to a site that requires it. In Jñānadvāra, whose own
   passwords are in the keyring, that vault holds the passkeys alone, its key in the keyring.
-- Which page a saved sign-in is for: the same host, `www.` aside (`crypto::same_site`, mode 0). One saved on
-  `one.example.com` is not offered on `two.example.com` or `example.com`. This holds for `browser`, `bitwarden` and `app`, and is
-  stricter than Bitwarden's own base-domain match; its host, starts-with, exact, pattern and never matches are kept.
+- Which page a saved sign-in is for (`crypto::same_site`, mode 0): the same site, as Bitwarden has it. One saved on
+  `example.com` is offered on `login.example.com` too, and the other way. What a site is comes from the Public Suffix
+  List, built in as `core/src/suffixes.txt`: `a.github.io` and `b.github.io` are two sites, and so are `a.co.uk` and
+  `b.co.uk`; an IP address and a name of one word are only themselves. This holds for `browser`, `bitwarden` and `app` (there, of what its adapter
+  lists: `pass.sh` looks for the page's whole host alone, KeePassXC matches in its own way);
+  Bitwarden's host, starts-with, exact, pattern and never matches are kept.
+- One saved for another address of the site says which under its name, and comes after this address's own; it is left out
+  where one with the same name and password is there already. It is only ever filled by picking its row: the
+  keyboard mark in the field types this address's own login alone, and shows the list for any other.
+- A new password never writes over another address's login: with none for this address it is saved as one of its own, and
+  not offered at all where the site has that name and password already.
 - iPhone: sign-ins are looked up by the page that asked (`WKFrameInfo.securityOrigin`, top frame), never by the
   tab's address, and are written only where `location.origin` is still that site.
 - iPhone: a new key for the built-in vault is made only where the Keychain says there is none and there is no vault
@@ -469,8 +490,27 @@ Settings › Passwords › "Who keeps your passwords" (setting `passwords`):
 - `app`: a password manager's app, through an adapter (setting `password_app`): `rbw` (Bitwarden, any
   server, Vaultwarden included, through [rbw](https://github.com/doy/rbw)), `pass` (browserpass's layout,
   `<site>/<user>`), or the full path of your own. `password_app` is set only from Settings, never by an
-  extension, a page or sync: it is a program the browser runs. `shared/keepers` also has drafts for 1Password and
-  KeePassXC, offered once they have been run against the real programs.
+  extension, a page or sync: it is a program the browser runs. `shared/keepers` also has a draft for 1Password,
+  not offered: it has not been run against the real program, and 1Password's developer terms don't allow it here.
+  `keepassxc` (Linux, `core/src/keepassxc.rs`) is no script: the core speaks to the running KeePassXC over its own
+  browser socket (NaCl box), with no extension. "Connect" asks once, in KeePassXC's own dialog; the key it gives is kept
+  in the system's keyring. It asks its owner itself before it hands anything out, so nothing is asked of it by a page or
+  by focus, only when a row is picked. It is told the site as it is, http and port included, since it matches on them. A changed password is asked about
+  once more in its own window, where Cancel is the default; refused, nothing changes and the browser says so.
+- **One in use, two behind it.** `passwords` is the one in use: it alone lists under a field, is asked when a page opens,
+  and is saved to. `password_second` (Settings › "Look here second"; empty, `bitwarden`, or an app's name) is behind it,
+  and the browser's own vault is always the last. Each is a row at the list's end ("Look in {name}…") and is
+  contacted only when that row is picked, for that list alone. A password filled from one of them isn't offered for
+  saving in the one in use. Tests: `signin-second`, `keepassxc` (needs the real program and a made-up database).
+- **Bring in passwords** (Settings › Passwords; `core/src/import.rs`): a CSV from Google, Apple, 1Password, Dashlane,
+  KeePass and others, or Bitwarden's JSON, read on the device. It says first what is new, already here, different, or left
+  out, and adds only new ones: a login that has another password here keeps it. They go
+  to the browser's own passwords whichever manager is in use: Antarjāla's vault, Jñānadvāra's keyring. Then it offers to delete the file, which
+  anyone can read. Locked files, ZIPs and KeePass databases are refused with what to do instead. Test: `import`.
+- **Save passwords to a file** (beside it): the browser's own logins as a CSV in Apple's columns, which the others read and
+  either of ours brings in. Written whole or not at all, readable by the user alone (0600); a locked vault or an empty
+  one writes nothing. Passkeys never go into it. Sync doesn't carry passwords between Antarjāla's vault and
+  Jñānadvāra's keyring: this file does. Tests: `marks`, `tools/selftest/move.sh` (in Antarjāla's repository).
 - `extension`: a password manager's extension (Bitwarden, 1Password, Proton Pass, KeePassXC-Browser).
   The browser injects no sign-in script, offers nothing and fills nothing.
 
@@ -479,6 +519,17 @@ The sign-in script runs in the top frame only, in a script world of its own wher
 world and the page's bridge is refused for it. It fills only on a real click (`isTrusted`), and draws
 the accounts in a closed shadow root. Its words come with the accounts, as `__searchAccounts`'s last argument, in the
 language chosen (`lang::MENU`); English without it.
+The list comes up on a press in a sign-in field, and once by itself where the page puts the cursor in an empty
+password field. A sign-in that asks for the name on a page of its own counts: `autocomplete="username"` or `webauthn`,
+a field named so, or an email field on a page that says it is a sign-in; not a search box, a phone number or a
+newsletter. The name given there is kept in memory for the password asked for next. Fields in open web components are
+found; those in closed ones and in frames are not. A press in a sign-in field with nothing saved for the site says so. The list's
+looks are a sheet made in script (`adoptedStyleSheets`): a site's `style-src` refuses a `<style>`, and the list then
+lies unstyled under the page. Tests: `signin*.test`, with real clicks (`pageclick`).
+The list by hand: a row is one login, by its id, so two with one name fill each their own. Up and Down choose a row, Enter
+takes it, Escape and Tab close the list; typing in a name field keeps the rows that have what is typed. The first row is
+chosen at once where the field was pressed or the account was just named; a list that came by itself waits for an arrow,
+and with no row chosen Enter is the page's. Real keys only (`isTrusted`), and only from the field the list is for.
 Whatever is said back to a page (accounts, a password, a passkey) runs only if `location.origin` is the site it is
 for: the engine can give the address of a page still on its way while the one before is there.
 What the script says of a password: `sent` (a form submitted, its button, Enter), which is saved or offered when the
@@ -507,15 +558,36 @@ An adapter is a program run with arguments (never through a shell), the browser 
 
 Exit 0 is done, 3 locked (the menu under the field offers "Unlock …"), 4 not set up, anything else an
 error whose last stderr line is shown. The browser keeps only the entries whose `uris` belong to the
-page's host (the same host, `www.` aside), and checks again before filling.
+page's host (the same site, as above), and checks again before filling.
+
+## Versions and crash logs
+
+- About names the version, and for any build GitHub didn't make from a tag " beta" and the day it was made.
+- Desktop: a failure (a panic, a signal, Jñānadvāra ending with a code) is written to `crashes/` in the browser's folder,
+  readable by its owner alone: version, system, engine, where it failed and the calls that led there, as places in the
+  program. What a failure's words quote, addresses, and the folders files lie in are left out. The last ten stay.
+- The next start says so, once, with Report…: it copies the newest log and opens the repository's new-issue page. The
+  person reads it, pastes it and sends it. The browser itself sends nothing. About has Copy and Report too.
+- The phones keep none of their own: TestFlight and Google Play collect theirs.
 
 ## Settings is a tab
 
 - Opened by the gear in the column's foot, the menu or the keyboard: the Settings tab already in this space, else a new one beside the current tab. Its address is `search://settings`, its row shows the gear.
 - Only the app opens it. Typed text never becomes that address (it is searched), a new tab is never made at it, nothing navigates a tab to it or away from it, extensions' `tabs.create` / `tabs.update` included. It has no web page, so nothing can script it.
-- Left: "Settings", a "Find a setting" box, and the sections General, Appearance, Tabs, Browsing, Privacy, Passwords, Extensions, About, each with its icon. Right: the section's title, then its settings in boxes by group (a small upper-case group name above each box). A row is a title (13 px, medium) and one line saying what it does (12 px, muted), its control at the right, or under it when wide (chips, swatches, pictures, a text box).
+- Left: "Settings", a "Find a setting" box, and the sections General, Appearance, Tabs, Browsing, Downloads, Privacy, Passwords, Extensions, About, each with its icon. Right: the section's title, then its settings in boxes by group (a small upper-case group name above each box). A row is a title (13 px, medium) and one line saying what it does (12 px, muted), its control at the right, or under it when wide (chips, swatches, pictures, a text box).
 - "Find a setting" searches every section's titles and lines; matches are grouped by section.
 - Tabs and The page are chosen by pictures of the window they give. About names Search as the idea this browser began from.
+
+## Where downloads go
+
+Settings › Downloads, in both desktop browsers, and the Settings button on the Downloads page.
+
+- `download_folder`: a folder's full path, "" for the desktop's own Downloads. Chosen in the desktop's window, never by a page or an agent. While it isn't there (a drive unplugged), files go to the desktop's folder and the row says so.
+- `download_ask`: each download asks for its place and name first; Cancel stops it. In Antarjāla a file only the engine can fetch (a page's own, a form's answer) is asked about when it has come, and Cancel leaves it in the folder.
+- `download_forget`: finished downloads aren't written to `downloads.json`, so the list goes with the browser. Files stay, and so do rows of downloads that didn't finish.
+- An agent's `browser_download` goes to the same folder, never asks and never takes another file's name.
+
+Tests: `download-settings`, and the core's and `downloads_test.v`'s own.
 
 ## Passwords and Downloads in Jñānadvāra (managers.v)
 
@@ -530,6 +602,10 @@ User-owned encrypted storage must support Google Drive, OneDrive, iCloud Drive, 
 
 ## Features and where they stand (both ports)
 
+- [x] Jñānadvāra's own colours (Settings › Appearance › Colours, `skin`): `plain` (these), `lamp` (green and cream, as its
+  phones; the lamp's doorway stands around the field on a new tab where there is room) and `desktop` (the GTK theme's own,
+  only where it suits light or dark and its words are at least 7:1 on its ground, else plain). Test: `skins`
+- [x] Cards keep inside a small window, find is put away with its page, and tabs on top have the column's buttons. Test: `layout`
 - [x] Look: column, pins, rows, + New tab, door, lights; tabs across the top; fold; light/dark; Glass
 - [x] The field: suggestions (tabs, bookmarks, history), inline completion, the site's switches; Ctrl+K switcher
 - [x] Session restored lazily (a restored tab has no page until shown); tab sleep + keep awake
@@ -548,6 +624,7 @@ User-owned encrypted storage must support Google Drive, OneDrive, iCloud Drive, 
 - [x] Chrome extensions, with the limits above
 - [x] The page as a card, the top band's back / forward / reload, the drawn icon set
 
+- [x] Up to three sync places at once (desktop), each with a method, address and secrets of its own and a full encrypted copy. A sync goes to all of them together; of each device's copies the newest counts; one that can't be reached is named and stops none. Place 1 is always the first in use: removing it moves the others up. `sync_more` holds places 2 and 3, `sync.key` their secrets. The phones have one place. Test: `sync-places`
 - [x] Zero-server E2E encrypted Sync (Folder, Google Drive `appDataFolder`, OneDrive `approot`, iCloud+ Drive, Dropbox, WebDAV, SSH/SFTP, FTP/FTPS, SMB, and NFS; Argon2id + CipherString Type 2, tombstones, open-tab handoff, optional `vault.enc` sync, periodic auto-sync interval, secrets exclusively in `0o600` `sync.key`)
 - [x] Built-in MCP server (`antarjala --mcp` stdio bridge + live `mcp.sock` on Unix / authenticated `mcp.port` loopback TCP on Windows, 15 tools including background-first `browser_tab_open`/`navigate`, `browser_name_session`, `browser_snapshot`, `browser_read`, `browser_grep`, `browser_wait`, `browser_act` batch+diff, `browser_run`, `browser_download`, `browser_screenshot` (the page alone, also of a background tab), idle agent tab auto-cleanup, dedicated session tab group + Stop banner, secret firewall)
 - [x] Calm BYOK / local-first AI Assistant (`Ctrl+Shift+A` / `Cmd+Shift+A`, Ollama / Gemini / OpenAI / Anthropic / OpenRouter, `0o600` `ai.key`, `<untrusted_page_content>` framing, Summarize / Multi-turn Ask / Compare tabs / Tidy Tabs)

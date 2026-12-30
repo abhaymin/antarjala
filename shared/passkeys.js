@@ -3,6 +3,8 @@
 // before its scripts, in the top frame only. Nothing here is trusted: the browser reads the page's
 // address itself, asks the person each time, and does all the signing.
 (function () {
+  // Whether the browser can hold a page's request until the person picks a passkey in the list under the field.
+  var underField = false;
   if (window.__searchPasskey || !window.isSecureContext || !/^https?:$/.test(location.protocol)) return;
   function tell(m) {
     m = JSON.stringify(m);
@@ -48,10 +50,9 @@
   Key.prototype.toJSON = function () { return JSON.parse(JSON.stringify(held.get(this).json)); };
   var yes = function (v) { return function () { return Promise.resolve(v); }; };
   Key.isUserVerifyingPlatformAuthenticatorAvailable = yes(true);
-  // No passkeys in the list under a sign-in field: a page is not to wait for one there.
-  Key.isConditionalMediationAvailable = yes(false);
+  Key.isConditionalMediationAvailable = yes(underField);
   Key.getClientCapabilities = yes({
-    conditionalCreate: false, conditionalGet: false, hybridTransport: false, passkeyPlatformAuthenticator: true,
+    conditionalCreate: false, conditionalGet: underField, hybridTransport: false, passkeyPlatformAuthenticator: true,
     userVerifyingPlatformAuthenticator: true, relatedOrigins: false,
   });
   function opened(list) { return (list || []).map(function (c) { return Object.assign({}, c, { id: bytes(c.id) }); }); }
@@ -105,13 +106,14 @@
     return new Promise(function (yes, no) {
       var o = options.publicKey, signal = options.signal, id = ++n;
       if (signal && signal.aborted) throw signal.reason;
-      // Asked on load by many sign-in pages, for the list under the field: never a card.
-      if (options.mediation === 'conditional') throw new DOMException('Not available here.', 'NotSupportedError');
+      // Asked on load by many sign-in pages, for the list under the field: never a card of its own.
+      var list = what === 'get' && options.mediation === 'conditional';
+      if (options.mediation === 'conditional' && !(list && underField)) throw new DOMException('Not available here.', 'NotSupportedError');
       if (options.mediation === 'silent') return yes(null);
-      var m = { kind: what, id: id, options: asked(what, o) };
+      var m = { kind: what, id: id, options: asked(what, o), list: list };
       function give(why) { if (settle(id)) { tell({ kind: 'cancel', id: id }); no(why); } }
       var stop = function () { give(signal.reason); };
-      waiting[id] = { ask: m, what: what, rawOptions: options, yes: yes, no: no, signal: signal, stop: stop, timer: setTimeout(function () {
+      waiting[id] = { ask: m, what: what, rawOptions: options, yes: yes, no: no, signal: signal, stop: stop, timer: list ? 0 : setTimeout(function () {
         give(new DOMException('The request timed out.', 'NotAllowedError'));
       }, Math.min(600000, Math.max(60000, Number(o.timeout) || 300000))) };
       if (signal) signal.addEventListener('abort', stop);

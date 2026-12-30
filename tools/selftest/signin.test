@@ -1,0 +1,51 @@
+# What a person gets on sign-in pages, with real clicks: signin.py says what it needs running.
+set passwords "bitwarden"
+set vault_require_https false
+set password_saving "ask"
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+click choice bw-preset Custom
+wait 600
+click bw-server
+type http://localhost:8233
+click bw-email
+type sign@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 6000
+expect part button Lock
+key Close
+wait 600
+go http://same.localhost:8795/plain
+wait 1000
+pageclick 120 117
+mark listed
+pageclick 120 157
+js document.getElementById('u').value + '/' + document.getElementById('p').value => same@example.local/pw-same@example.local
+# The site put the cursor in its password field itself.
+go http://same.localhost:8795/auto
+wait 1500
+mark by-itself
+pageclick 120 157
+js document.getElementById('p').value => pw-same@example.local
+# Each field in a web component of its own.
+go http://same.localhost:8795/parts
+wait 1000
+pageclick 120 117
+wait 300
+pageclick 120 157
+js document.querySelectorAll('x-l')[0].shadowRoot.querySelector('input').value + '/' + document.querySelectorAll('x-l')[1].shadowRoot.querySelector('input').value => same@example.local/pw-same@example.local
+# The name first, the password on the next page.
+go http://same.localhost:8795/first
+wait 1000
+pageclick 120 117
+wait 300
+pageclick 120 157
+js document.getElementById('u').value => same@example.local
+mark first
+quit

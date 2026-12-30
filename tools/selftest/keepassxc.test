@@ -1,0 +1,86 @@
+# The real KeePassXC, as the second place to look and then the one in use (Linux). Needs signin.py, and a KeePassXC with a
+# throwaway database that has cat / pw-kp for http://kp.localhost:8795/, its browser integration on, and someone to accept its dialogs.
+set passwords "browser"
+set password_second "keepassxc"
+set vault_require_https false
+set password_saving "ask"
+go http://kp.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 600
+pagekey Down
+pagekey Return
+wait 2500
+mark not-yet
+settings
+section passwords
+mark settings-kp
+click button Connect
+wait 9000
+key Close
+wait 600
+go http://kp.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 600
+mark look-kp
+pagekey Down
+pagekey Return
+wait 5000
+mark in-kp
+pagekey Return
+wait 1500
+js document.getElementById("u").value + "/" + document.getElementById("p").value => cat/pw-kp
+js (document.forms[0].requestSubmit(), "sent") => sent
+wait 2000
+expect nooffer Save
+# In use: a new one is saved there, a changed one is changed there.
+settings
+section passwords
+click choice keeper A password manager app
+wait 800
+click choice keeper-app KeePassXC
+wait 800
+mark settings-app
+key Close
+wait 600
+go http://new.localhost:8795/first
+wait 1000
+js document.getElementById("u").value = "dog@example.local" => dog
+pageclick 120 317
+wait 1500
+expect url /second
+js document.getElementById("p").value = "pw-dog" => pw
+pageclick 120 317
+wait 4000
+expect offer Save the password for dog@example.local on new.localhost to KeePassXC
+accept
+wait 4000
+go http://new.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 5000
+mark in-use
+pagekey Return
+wait 1500
+js document.getElementById("u").value + "/" + document.getElementById("p").value => dog@example.local/pw-dog
+go http://new.localhost:8795/first
+wait 1000
+js document.getElementById("u").value = "dog@example.local" => dog
+pageclick 120 317
+wait 1500
+expect url /second
+js document.getElementById("p").value = "pw-dog-2" => pw
+pageclick 120 317
+wait 3500
+expect offer Update the password for dog@example.local on new.localhost in KeePassXC
+accept
+wait 5000
+go http://new.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 5000
+pagekey Return
+wait 1500
+js document.getElementById("u").value + "/" + document.getElementById("p").value => dog@example.local/pw-dog-2
+quit

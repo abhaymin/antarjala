@@ -23,6 +23,7 @@ while IFS= read -r line; do
     PASS*|FAIL*|DONE*) echo "$line" | tee -a "$R/report.txt";;
     TAP*) $A shell input tap ${line#TAP } </dev/null;;
     TYPE*) $A shell input text "'${line#TYPE }'" </dev/null;;
+    "KEY tap "*) $A shell input tap ${line#KEY tap } </dev/null;;   # a finger on the page, in the screen's own points
     "KEY enter") $A shell input keyevent 66 </dev/null;;
     "KEY back") $A shell input keyevent 4 </dev/null;;
     KILL*) $A shell "kill -9 \$(ps -A -o PID,NAME | grep -i webprocess | awk '{print \$1}')" </dev/null;;   # private tabs have a process of their own

@@ -152,6 +152,28 @@ pub struct VaultSummary {
     pub is_weak: bool,
     pub is_reused: bool,
     pub source: String,
+    /// In a page's list: the address it is saved for, where that is another of the site's than the page's own.
+    pub on: String,
+}
+
+/// The logins that belong on a page, its own address's first. One of another address is left out when there is
+/// already one with the same name and password: it would only be the same row twice.
+pub(crate) fn for_page<'a>(entries: impl Iterator<Item = &'a VaultEntry>, page: &str, require_https: bool) -> Vec<(&'a VaultEntry, String)> {
+    let mut all: Vec<(&VaultEntry, String)> = entries
+        .filter_map(|e| {
+            let mut fits = e.uris.iter().filter(|u| crypto::same_site(page, &u.uri, u.match_mode, require_https)).map(|u| if u.match_mode == 0 { crypto::other_host(page, &u.uri) } else { String::new() });
+            let first = fits.next()?;
+            Some((e, if first.is_empty() || fits.any(|h| h.is_empty()) { String::new() } else { first }))
+        })
+        .collect();
+    all.sort_by_key(|(_, on)| !on.is_empty());
+    let mut out: Vec<(&VaultEntry, String)> = vec![];
+    for (e, on) in all {
+        if on.is_empty() || !out.iter().any(|(o, _)| o.user == e.user && o.pass == e.pass && o.totp.trim().is_empty() == e.totp.trim().is_empty()) {
+            out.push((e, on));
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug)]
@@ -167,6 +189,8 @@ struct VaultState {
     sym_key: Option<Zeroizing<[u8; 64]>>,
     entries: Vec<VaultEntry>,
     last_activity: Instant,
+    /// When `OPEN` was last written.
+    marked: Option<Instant>,
     has_master: bool,
     /// When the master password was last given.
     verified: Option<Instant>,
@@ -180,6 +204,7 @@ impl Default for VaultState {
             sym_key: None,
             entries: vec![],
             last_activity: Instant::now(),
+            marked: None,
             has_master: false,
             verified: None,
             home_dir: String::new(),
@@ -205,18 +230,28 @@ impl VaultState {
         self.sym_key = None;
         self.verified = None;
         self.unlocked = false;
+        self.marked = None;
     }
 
     fn check_auto_lock(&mut self, lock_minutes: u32) {
         if self.unlocked && lock_minutes > 0 && self.last_activity.elapsed() > Duration::from_secs(lock_minutes as u64 * 60) {
             self.lock();
+            store::unmark_open(OPEN);
         }
     }
 
     fn touch(&mut self) {
         self.last_activity = Instant::now();
+        // Written now and then: a minute more or less makes no difference to a restart.
+        if self.unlocked && self.marked.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+            self.marked = Some(Instant::now());
+            store::mark_open(OPEN);
+        }
     }
 }
+
+/// Here while this vault is open (`store::left_open`).
+const OPEN: &str = "vault.open";
 
 fn state() -> &'static Mutex<VaultState> {
     static STATE: OnceLock<Mutex<VaultState>> = OnceLock::new();
@@ -278,6 +313,7 @@ pub fn is_unlocked() -> bool {
 pub fn lock() {
     let mut st = state().lock().unwrap();
     st.lock();
+    store::unmark_open(OPEN);
 }
 
 pub fn count() -> usize {
@@ -318,6 +354,12 @@ pub fn unlock_device_key(key_bytes: &[u8]) -> Result<(), String> {
     st.unlocked = true;
     st.touch();
     persist(&st)
+}
+
+/// Opens a vault with a master password at a start, as `bitwarden::resume` does.
+pub fn resume(key: &[u8]) -> bool {
+    let s = store::load_settings();
+    s.vault_stay_open && has_master() && store::left_open(OPEN, s.vault_lock_minutes) && unlock_device_key(key).is_ok()
 }
 
 /// Unlocks an existing master-password-protected vault.
@@ -442,12 +484,7 @@ pub fn list_for_url(page_url: &str, require_https: bool) -> Result<Vec<VaultSumm
             *counts.entry(e.pass.as_str()).or_insert(0) += 1;
         }
     }
-    Ok(st
-        .entries
-        .iter()
-        .filter(|e| e.uris.iter().any(|u| crypto::same_site(page_url, &u.uri, u.match_mode, require_https)))
-        .map(|e| summary(e, &counts))
-        .collect())
+    Ok(for_page(st.entries.iter(), page_url, require_https).into_iter().map(|(e, on)| VaultSummary { on, ..summary(e, &counts) }).collect())
 }
 
 pub fn search(query: &str) -> Result<Vec<VaultSummary>, String> {
@@ -497,6 +534,7 @@ fn summary(e: &VaultEntry, counts: &HashMap<&str, usize>) -> VaultSummary {
         is_weak,
         is_reused,
         source: if e.source.is_empty() { "self".into() } else { e.source.clone() },
+        on: String::new(),
     }
 }
 
@@ -731,6 +769,20 @@ pub fn compute_health(entries: &[VaultEntry]) -> HealthReport {
     HealthReport { total: entries.len(), reused, weak }
 }
 
+/// Every login here in a file others can bring in (`import::csv_of`); how many. Not its passkeys: no such file holds them.
+pub fn write_csv(path: &std::path::Path) -> Result<usize, String> {
+    let st = state().lock().unwrap();
+    if !st.unlocked {
+        return Err("locked".into());
+    }
+    let all: Vec<VaultEntry> = st.entries.iter().filter(|e| !e.pass.is_empty() && !e.uris.is_empty()).cloned().collect();
+    if all.is_empty() {
+        return Err("No saved passwords yet".into());
+    }
+    store::write_private_at(path, &Zeroizing::new(crate::import::csv_of(&all)))?;
+    Ok(all.len())
+}
+
 /// Exports the unlocked self-vault in Bitwarden-compatible unencrypted JSON format.
 pub fn export_bitwarden_json() -> Result<String, String> {
     let st = state().lock().unwrap();
@@ -760,120 +812,75 @@ pub fn export_bitwarden_json() -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Imports entries from either a Bitwarden JSON export or a standard CSV (`name,url,username,password`).
-pub fn import_text(text: &str) -> Result<usize, String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err("empty import data".into());
-    }
-    let mut imported = 0usize;
-    if trimmed.starts_with('{') {
-        let v: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| format!("invalid JSON: {e}"))?;
-        if v["encrypted"].as_bool() == Some(true) {
-            return Err("export an unencrypted JSON or connect Bitwarden directly".into());
-        }
-        let items = v["items"].as_array().ok_or("no items array in JSON")?;
-        for it in items {
-            if it["type"].as_u64() != Some(1) {
-                continue;
-            }
-            let login = &it["login"];
-            let uris: Vec<VaultUri> = login["uris"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|u| {
-                            Some(VaultUri {
-                                uri: u["uri"].as_str()?.to_string(),
-                                match_mode: u["match"].as_u64().unwrap_or(0) as u8,
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let entry = VaultEntry {
-                id: String::new(),
-                name: it["name"].as_str().unwrap_or("").into(),
-                uris,
-                user: login["username"].as_str().unwrap_or("").into(),
-                pass: login["password"].as_str().unwrap_or("").into(),
-                totp: login["totp"].as_str().unwrap_or("").into(),
-                notes: it["notes"].as_str().unwrap_or("").into(),
-                favorite: it["favorite"].as_bool().unwrap_or(false),
-                ..Default::default()
-            };
-            if save_entry(entry).is_ok() {
-                imported += 1;
-            }
-        }
-        return Ok(imported);
-    }
-    // Simple CSV fallback (header line optional: name,url,username,password or login_uri,login_username,login_password).
-    let mut lines = trimmed.lines();
-    let first = lines.next().unwrap_or("");
-    let header: Vec<String> = first.split(',').map(|c| c.trim().trim_matches('"').to_ascii_lowercase()).collect();
-    let (idx_name, idx_url, idx_user, idx_pass, idx_totp, skip_first) = if header.iter().any(|h| h.contains("url") || h.contains("uri") || h.contains("password")) {
-        (
-            header.iter().position(|h| h == "name"),
-            header.iter().position(|h| h.contains("url") || h.contains("uri")),
-            header.iter().position(|h| h.contains("user")),
-            header.iter().position(|h| h.contains("pass")),
-            header.iter().position(|h| h.contains("totp")),
-            true,
-        )
-    } else {
-        (Some(0), Some(1), Some(2), Some(3), None, false)
-    };
-    let iter = if skip_first { None } else { Some(first) }.into_iter().chain(lines);
-    for line in iter {
-        let cols: Vec<String> = parse_csv_line(line);
-        let get = |idx: Option<usize>| idx.and_then(|i| cols.get(i)).cloned().unwrap_or_default();
-        let url = get(idx_url);
-        let pass = get(idx_pass);
-        if url.is_empty() && pass.is_empty() {
-            continue;
-        }
-        let entry = VaultEntry {
-            name: get(idx_name),
-            uris: if url.is_empty() { vec![] } else { vec![VaultUri { uri: url, match_mode: 0 }] },
-            user: get(idx_user),
-            pass,
-            totp: get(idx_totp),
-            ..Default::default()
-        };
-        if save_entry(entry).is_ok() {
-            imported += 1;
-        }
-    }
-    Ok(imported)
+/// How the logins of a file (`import.rs`) sort against those here.
+#[derive(Default, Debug, PartialEq, serde::Serialize)]
+pub struct Sorted {
+    pub new: usize,
+    /// Here already, password and all.
+    pub same: usize,
+    /// Here with another password, which stays: nothing is written over.
+    pub other: usize,
 }
 
-fn parse_csv_line(line: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' if in_quotes && chars.peek() == Some(&'"') => {
-                cur.push('"');
-                chars.next();
-            }
-            '"' => in_quotes = !in_quotes,
-            ',' if !in_quotes => {
-                out.push(cur.trim().to_string());
-                cur.clear();
-            }
-            _ => cur.push(c),
+/// Adds the ones that are new, all in one go or, where it can't be written, none; with `look`, only says how many they are.
+pub fn add_new(logins: Vec<VaultEntry>, look: bool) -> Result<Sorted, String> {
+    let s = store::load_settings();
+    let mut st = state().lock().unwrap();
+    st.sync_home();
+    st.check_auto_lock(s.vault_lock_minutes);
+    if !st.unlocked {
+        return Err("locked".into());
+    }
+    st.touch();
+    let (mut sorted, had, now) = (Sorted::default(), st.entries.len(), store::now());
+    let mut here: std::collections::HashMap<(String, String), Vec<Zeroizing<String>>> = Default::default();
+    let places = |e: &VaultEntry| -> Vec<(String, String)> { e.uris.iter().map(|u| (crate::address::host(&u.uri), e.user.to_lowercase())).collect() };
+    for e in &st.entries {
+        for at in places(e) {
+            here.entry(at).or_default().push(Zeroizing::new(e.pass.clone()));
         }
     }
-    out.push(cur.trim().to_string());
-    out
+    for mut e in logins {
+        let at = places(&e);
+        let known: Vec<_> = at.iter().filter_map(|k| here.get(k)).collect();
+        // One with a site that isn't here is new; the sites it shares stay as they are.
+        if known.len() == at.len() {
+            if known.iter().all(|p| p.iter().any(|p| **p == e.pass)) { sorted.same += 1 } else { sorted.other += 1 }
+            continue;
+        }
+        e.uris.retain(|u| !here.contains_key(&(crate::address::host(&u.uri), e.user.to_lowercase())));
+        for at in places(&e) {
+            here.entry(at).or_default().push(Zeroizing::new(e.pass.clone()));
+        }
+        sorted.new += 1;
+        if !look {
+            if e.name.trim().is_empty() {
+                e.name = e.host();
+            }
+            (e.id, e.source, e.created, e.updated) = (new_id(), "self".into(), now, now);
+            st.entries.push(e);
+        }
+    }
+    if st.entries.len() > had {
+        if let Err(why) = persist(&st) {
+            st.entries.truncate(had);
+            return Err(why);
+        }
+    }
+    Ok(sorted)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn its_own_address_first_and_no_row_twice() {
+        let e = |id: &str, uri: &str, pass: &str, m: u8| VaultEntry { id: id.into(), user: "ann".into(), pass: pass.into(), uris: vec![VaultUri { uri: uri.into(), match_mode: m }], ..Default::default() };
+        let all = [e("wide", "https://example.com/", "a", 0), e("same-again", "https://shop.example.com/", "b", 0), e("own", "https://login.example.com/", "b", 0), e("host-only", "https://example.com/", "c", 1), e("other", "https://example.org/", "d", 0)];
+        let got: Vec<(String, String)> = for_page(all.iter(), "https://login.example.com/in", true).into_iter().map(|(e, on)| (e.id.clone(), on)).collect();
+        assert_eq!(got, [("own".into(), "".into()), ("wide".into(), "example.com".into())]);
+    }
 
     #[test]
     fn self_vault_lifecycle_save_undo_lock_import_export() {
@@ -894,8 +901,8 @@ mod tests {
         assert!(prev.is_none());
 
         // Another subdomain has its own sign-ins, and is neither offered this one nor given it by its id.
-        assert!(list_for_url("https://login.example.com/", true).unwrap().is_empty());
-        assert!(get_secret(&id, Some("https://login.example.com/"), true).is_err());
+        assert_eq!(list_for_url("https://login.example.com/", true).unwrap()[0].on, "example.com");
+        assert!(get_secret(&id, Some("https://login.example.org/"), true).is_err());
         let hits = list_for_url("https://www.example.com/", true).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].user, "alice@example.com");
@@ -916,6 +923,26 @@ mod tests {
         let sec = get_secret(&id, Some("https://example.com/"), true).unwrap();
         assert_eq!(sec.pass.as_str(), "Sup3r!LongPassword");
         assert!(sec.totp_code.is_some());
+
+        // After a restart (all that was in memory gone) it opens only if that is chosen and it was left open.
+        let restart = || state().lock().unwrap().lock();
+        set_master_password(None, "correct horse", |_| true).unwrap();
+        restart();
+        assert!(!resume(&*key), "every start asks, unless told otherwise");
+        store::save("settings.json", &store::Settings { vault_stay_open: true, ..Default::default() });
+        assert!(resume(&*key) && is_unlocked());
+        assert!(state().lock().unwrap().verified.is_none(), "nobody gave the master password");
+        restart();
+        assert!(!resume(&[1; 64]), "another vault's key opens nothing");
+        let used = |ago: u64| std::fs::File::options().write(true).open(dir.join(OPEN)).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(ago)).unwrap();
+        used(16 * 60);
+        assert!(!resume(&*key), "it would have locked by itself meanwhile");
+        used(60);
+        assert!(resume(&*key));
+        lock();
+        assert!(!resume(&*key), "locked by hand, it stays so");
+        unlock_master("correct horse").unwrap();
+        set_master_password(Some("correct horse"), "", |_| true).unwrap();
 
         // Update returns previous entry for Undo.
         let (_, prev2) = save_entry(VaultEntry {
@@ -978,6 +1005,11 @@ mod tests {
         assert!(set_master_password(Some("a new password"), "", |_| false).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), with);
         assert!(has_master());
+        // Locked, no file of passwords is written.
+        lock();
+        let out = store::home().join("out.csv");
+        assert_eq!(write_csv(&out).unwrap_err(), "locked");
+        assert!(!out.exists());
         let mut kept = vec![];
         set_master_password(Some("a new password"), "", |k| { kept = k.to_vec(); true }).unwrap();
         lock();
@@ -1007,5 +1039,25 @@ mod tests {
         assert_eq!(count(), 0);
         lock();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_of_logins_adds_only_what_is_new() {
+        let (_one, _dir) = store::test_home();
+        unlock_device_key(&*crypto::random_sym_key()).unwrap();
+        let e = |sites: &[&str], user: &str, pass: &str| VaultEntry { user: user.into(), pass: pass.into(), uris: sites.iter().map(|s| VaultUri { uri: format!("https://{s}/"), match_mode: 0 }).collect(), ..Default::default() };
+        save_entry(e(&["a.example"], "ann", "mine")).unwrap();
+        save_entry(e(&["b.example"], "ann", "old")).unwrap();
+        let file = || vec![e(&["a.example"], "Ann", "mine"), e(&["b.example"], "ann", "theirs"), e(&["c.example"], "ann", "c"), e(&["c.example"], "ann", "c"), e(&["a.example", "d.example"], "ann", "d")];
+        let is = Sorted { new: 2, same: 2, other: 1 };
+        assert_eq!(add_new(file(), true).unwrap(), is);
+        assert_eq!(count(), 2);
+        assert_eq!(add_new(file(), false).unwrap(), is);
+        let mut all = password_pairs().unwrap();
+        all.sort();
+        assert_eq!(all.iter().map(|p| p.1.as_str()).collect::<std::collections::BTreeSet<_>>(), ["c", "d", "mine", "old"].into());
+        assert_eq!(add_new(file(), true).unwrap().new, 0);
+        lock();
+        assert!(add_new(file(), false).is_err());
     }
 }

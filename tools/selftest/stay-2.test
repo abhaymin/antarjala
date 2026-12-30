@@ -1,0 +1,24 @@
+# It tells of the crash, and the vault is open: nobody is asked for a password.
+expect offer Something went wrong last time. A crash log is kept on this device
+mark told
+go http://same.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 600
+pagekey Return
+wait 1200
+js document.getElementById('u').value + '/' + document.getElementById('p').value => same@example.local/pw-same@example.local
+# Locked by hand, it stays locked over a restart.
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+expect part button Lock
+click button Lock
+wait 900
+expect nopart button Lock
+key Close
+wait 600
+quit
