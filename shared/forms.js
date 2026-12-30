@@ -241,7 +241,6 @@
     });
     if (line) line.style.display = said ? 'none' : '';
     choose(-1);
-    placeMenu();   // shorter now: one over its field comes down to it
     return left > 0;
   }
 
@@ -330,6 +329,9 @@
     menu.style.top = r.bottom + 4 + 'px';
     settle(menu, Math.max(8, Math.min(r.left, innerWidth - 8 - menu.getBoundingClientRect().width)), up ? r.top - 4 - menu.getBoundingClientRect().height : r.bottom + 4);
   }
+  // Placed again when its size changes: narrowed, or in its own looks at last, as WebKit has not taken up a sheet made
+  // in script yet when it is first measured.
+  var sized = typeof ResizeObserver === 'function' ? new ResizeObserver(function () { positionVkIcon(); }) : null;
   function positionVkIcon() {
     placeMenu();
     if (!vkHost || !vkField) return;
@@ -372,6 +374,7 @@
       var btn = document.createElement('div');
       btn.className = 'b';
       vkButton = btn;
+      if (sized) sized.observe(btn);
       btn.title = word('Type with the virtual keyboard');
       btn.innerHTML = VK_SVG;
       btn.addEventListener('mousedown', function (e) {
@@ -578,6 +581,7 @@
     var box = document.createElement('div');
     box.className = 'm';
     menuBox = box;
+    if (sized) sized.observe(box);
     dress(root, CSS);
     root.appendChild(box);
     function note(text) {
