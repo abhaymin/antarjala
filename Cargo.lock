@@ -301,7 +301,7 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
 name = "antarjala"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "antarjala-core",
  "async-channel",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "antarjala-core"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "aes 0.8.4",
  "argon2",
@@ -8174,7 +8174,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "svg_fmt"
-version = "0.4.5"
+version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0193cc4331cfd2f3d2011ef287590868599a2f33c3e69bc22c1a3d3acf9e02fb"
 
