@@ -1,0 +1,43 @@
+# Logins of one site's other addresses on the Mac: shown with where they are from, picked by id, never filled by themselves.
+# Run with tools/selftest/login served on 127.0.0.1:8766. The pick is sent as the list sends it: a test can't make a real press in a page here.
+set vault_require_https false
+go http://one.wide.localhost:8766/login.html
+wait 1500
+expect title Sign in
+vault {"kind":"sent","user":"ann","pass":"one-secret"}
+go http://one.wide.localhost:8766/done.html
+wait 1500
+expect offer Saved the password for ann on one.wide.localhost
+go http://two.wide.localhost:8766/login.html
+wait 1500
+vault {"kind":"sent","user":"ann","pass":"two-secret"}
+go http://two.wide.localhost:8766/done.html
+wait 1500
+expect offer Saved the password for ann on two.wide.localhost
+# A site that only ends the same is another site.
+go http://one.other.localhost:8766/login.html
+wait 1500
+forms (window.keep = window.__searchAccounts, window.__searchAccounts = function (l) { window.list = l; return keep.apply(this, arguments) }, 0)
+js (document.getElementById('p').focus(), 'ok') => ok
+vault {"kind":"focus","mode":"pass"}
+wait 1000
+forms document.body.dataset.said = JSON.stringify(window.list || []).indexOf('ann') < 0 ? 'none' : 'offered'
+wait 400
+js document.body.dataset.said => none
+go http://two.wide.localhost:8766/login.html
+wait 1500
+forms (window.roots = [], window.make = Element.prototype.attachShadow, Element.prototype.attachShadow = function (o) { var r = make.call(this, o); roots.push(r); return r }, window.keep = window.__searchAccounts, window.__searchAccounts = function (l) { window.list = typeof l === 'string' ? JSON.parse(l) : l; return keep.apply(this, arguments) }, window.pick = function (host) { var u = list.filter(function (u) { return (u.host || '') === host })[0]; webkit.messageHandlers.searchForms.postMessage(JSON.stringify({ kind: 'fill', user: u.user, id: u.id })) }, 0)
+js (document.getElementById('p').focus(), 'ok') => ok
+vault {"kind":"focus","mode":"pass"}
+wait 1000
+forms document.body.dataset.said = roots.filter(function (r) { return r.host.isConnected }).map(function (r) { return Array.from(r.querySelectorAll('.lbl')).map(function (e) { return e.firstChild.textContent + '@' + (e.querySelector('.at') || { textContent: '' }).textContent }).join(' ') }).join('')
+wait 400
+js document.body.dataset.said.indexOf('ann@ ann@one.wide.localhost') >= 0 ? 'both' : document.body.dataset.said => both
+js '[' + document.getElementById('u').value + document.getElementById('p').value + ']' => []
+forms pick('one.wide.localhost')
+wait 1000
+js document.getElementById('u').value + ' ' + document.getElementById('p').value => ann one-secret
+forms pick('')
+wait 1000
+js document.getElementById('u').value + ' ' + document.getElementById('p').value => ann two-secret
+quit
