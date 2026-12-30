@@ -1,0 +1,79 @@
+# Where the list under a sign-in field lies: by its field and on the page, wherever the field is (see signin.py).
+set passwords "bitwarden"
+set vault_require_https false
+set password_saving "ask"
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+click choice bw-preset Custom
+wait 600
+click bw-server
+type http://localhost:8233
+click bw-email
+type sign@example.local
+click bw-password
+type Correct-Horse-7
+click button Sign in
+wait 6000
+expect part button Lock
+key Close
+wait 600
+# Under its field.
+go http://many.localhost:8795/plain
+wait 1000
+pageclick 120 57
+wait 700
+mark under
+js (function () { var f = document.getElementById('u').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => under level inside
+# No room under it: over it.
+go http://many.localhost:8795/plain
+wait 1000
+js (function () { var s = document.getElementById('u').style; s.setProperty('left', '40px', 'important'); s.setProperty('top', '650px', 'important'); s.setProperty('width', '300px', 'important'); return 'put'; })() => put
+pageclick 120 667
+wait 700
+mark over
+js (function () { var f = document.getElementById('u').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => over level inside
+# A narrow field near the right side.
+go http://many.localhost:8795/plain
+wait 1000
+js (function () { var s = document.getElementById('u').style; s.setProperty('left', '880px', 'important'); s.setProperty('top', '40px', 'important'); s.setProperty('width', '100px', 'important'); return 'put'; })() => put
+pageclick 900 57
+wait 700
+mark right
+js (function () { var f = document.getElementById('u').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => under moved inside
+# The page scrolls under an open list.
+go http://many.localhost:8795/plain
+wait 1000
+js (document.body.style.height = '3000px') => 3000px
+js (function () { var s = document.getElementById('u').style; s.setProperty('left', '40px', 'important'); s.setProperty('top', '300px', 'important'); s.setProperty('width', '300px', 'important'); return 'put'; })() => put
+pageclick 120 317
+wait 500
+js void scrollTo(0, 120) => undefined
+wait 500
+mark scrolled
+js (function () { var f = document.getElementById('u').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => under level inside
+pagekey Down
+pagekey Return
+wait 800
+js document.getElementById('p').value.length > 0 => true
+# Over its field and made shorter by typing: still right above it.
+go http://many.localhost:8795/plain
+wait 1000
+js (function () { var s = document.getElementById('u').style; s.setProperty('left', '40px', 'important'); s.setProperty('top', '650px', 'important'); s.setProperty('width', '300px', 'important'); return 'put'; })() => put
+pageclick 120 667
+wait 700
+js (function () { var f = document.getElementById('u').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => over level inside
+js (function () { var m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect().height; }).sort(function (a, b) { return b - a; })[0]; document.documentElement.dataset.h = m; return m > 100; })() => true
+pagekey b
+wait 500
+mark narrowed
+js (function () { var f = document.getElementById('u').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => over level inside
+js (function () { var m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect().height; }).sort(function (a, b) { return b - a; })[0]; return m < +document.documentElement.dataset.h; })() => true
+pagekey Down
+pagekey Return
+wait 800
+js document.getElementById('p').value => pw-ben@example.local
+quit

@@ -1,0 +1,25 @@
+# A name with spaces, typed letter by letter into an email field: its value leaves out a space at the end while typing.
+set passwords "browser"
+set vault_require_https false
+set password_saving "ask"
+go http://typed.localhost:8795/first
+wait 1000
+js (document.forms[0].noValidate = true, document.getElementById("u").value = "ann lee ray") => ann lee ray
+pageclick 120 317
+wait 1500
+js document.getElementById("p").value = "pw typed" => pw typed
+pageclick 120 317
+wait 2000
+expect offer Save the password for ann lee ray on typed.localhost
+accept
+wait 1500
+go http://typed.localhost:8795/plain
+wait 1000
+js document.getElementById("u").type = "email" => email
+pageclick 120 57
+wait 700
+mark row
+pageclick 312 103
+wait 2500
+js document.getElementById("u").value + "/" + document.getElementById("p").value => ann lee ray/pw typed
+quit

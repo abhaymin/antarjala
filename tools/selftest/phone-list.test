@@ -1,0 +1,53 @@
+# Where the list under a sign-in field lies: by its field and on the screen, wherever the field is.
+expect shield ready
+tap menu
+choose Settings
+choose Passwords
+choose HTTPS only
+choose Show
+choose Add login
+fill http://wide.localhost:8765 | Test | ann lee ray | not-a-real-one
+choose Save
+wait 800
+choose Back
+choose Back
+choose Back
+tap field
+letters in.wide.localhost:8765/signin.html
+press enter
+expect title Sign in
+js void p.focus() => undefined
+wait 1500
+mark under
+js (function () { var f = document.getElementById('p').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => under level inside
+js void (location.href = 'http://in.wide.localhost:8765/signin.html?low') => undefined
+wait 2500
+js (p.style.cssText = 'position:absolute;left:8px;top:calc(100vh - 60px);width:200px', 'put') => put
+js void p.focus() => undefined
+wait 2000
+mark low
+js (function () { var f = document.getElementById('p').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => over level inside
+js void (location.href = 'http://in.wide.localhost:8765/signin.html?right') => undefined
+wait 2500
+js (p.style.cssText = 'position:absolute;left:calc(100vw - 110px);top:60px;width:90px', 'put') => put
+js void p.focus() => undefined
+wait 2000
+mark right
+js (function () { var f = document.getElementById('p').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => under moved inside
+js void (location.href = 'http://in.wide.localhost:8765/signin.html?scroll') => undefined
+wait 2500
+js (document.body.style.height = '3000px') => 3000px
+js (p.style.cssText = 'position:absolute;left:8px;top:260px;width:200px', 'put') => put
+js void p.focus() => undefined
+wait 2000
+js void scrollTo(0, 60) => undefined
+wait 700
+mark scrolled
+js (function () { var f = document.getElementById('p').getBoundingClientRect(), m = [].filter.call(document.documentElement.children, function (e) { return e.tagName === 'DIV'; }).map(function (e) { return e.getBoundingClientRect(); }).sort(function (a, b) { return b.height - a.height; })[0]; if (!m || m.height < 30) return 'no list'; var at = Math.abs(m.top - f.bottom - 4) <= 2 ? 'under' : Math.abs(f.top - 4 - m.bottom) <= 2 ? 'over' : 'adrift'; var ok = m.left >= 0 && m.right <= innerWidth + 1 && m.top >= 0 && m.bottom <= innerHeight + 1; return at + (Math.abs(m.left - f.left) <= 2 ? ' level' : ' moved') + (ok ? ' inside' : ' OUTSIDE'); })() => under level inside
+# A name with spaces, typed letter by letter into an email field.
+js void (location.href = 'http://in.wide.localhost:8765/signin.html?typed') => undefined
+wait 2500
+js void p.focus() => undefined
+vault {"kind":"vtype","user":"ann lee ray"}
+wait 2500
+js u.value + '/' + p.value => ann lee ray/not-a-real-one
