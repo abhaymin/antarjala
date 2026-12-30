@@ -1,11 +1,12 @@
 #!/bin/bash
 # Plays phone.test on a phone or emulator, and pulls a picture at each MARK.
 #   [TEST=phone-tabs.test] [KEEP=1, the app and what it saved] [PORTS="more of this computer's ports the test needs"] tools/selftest/run-android.sh <apk> <out-dir> [serial]
+#   APP_BRAND=jnanadvara for a Jñānadvāra build.
 #   (needs adb, python3; `kill` needs an emulator's root). The runs after the script are phone.test's own.
 set -u
 APK=$1; R=$2; D=$(cd "$(dirname "$0")" && pwd)
 A=${ADB:-$HOME/Android/Sdk/platform-tools/adb}; [ -n "${3:-}" ] && A="$A -s $3"
-P=$(sed -n "s/^APPLICATION_ID = //p" "$D/../../os/android.properties"); rm -rf "$R"; mkdir -p "$R"
+P=$(sed -n "s/^APPLICATION_ID = //p" "$D/../../os/$([ "${APP_BRAND:-}" = jnanadvara ] && echo jnanadvara || echo android).properties"); rm -rf "$R"; mkdir -p "$R"
 python3 -I "$D/serve.py" 8765 "$D/phone" >/dev/null 2>&1 & WEB=$!
 trap 'kill $WEB 2>/dev/null' EXIT
 $A root >/dev/null 2>&1; $A wait-for-device
@@ -22,7 +23,9 @@ while IFS= read -r line; do
     PASS*|FAIL*|DONE*) echo "$line" | tee -a "$R/report.txt";;
     TAP*) $A shell input tap ${line#TAP } </dev/null;;
     TYPE*) $A shell input text "'${line#TYPE }'" </dev/null;;
+    "KEY tap "*) $A shell input tap ${line#KEY tap } </dev/null;;   # a finger on the page, in the screen's own points
     "KEY enter") $A shell input keyevent 66 </dev/null;;
+    "KEY back") $A shell input keyevent 4 </dev/null;;
     KILL*) $A shell "kill -9 \$(ps -A -o PID,NAME | grep -i webprocess | awk '{print \$1}')" </dev/null;;   # private tabs have a process of their own
     MARK*) m=${line#MARK }
       # The plain page is white by day and by night, and black once darkened: the pixel itself, for up to 3 seconds.

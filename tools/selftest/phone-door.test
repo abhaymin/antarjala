@@ -1,0 +1,88 @@
+# Jñānadvāra's own layout on Android: the doorway, the address above, the row of five, and the list of
+# tabs (phone-door-lists.test: its lists). Played with APP_BRAND=jnanadvara.
+expect shield ready
+expect address off
+expect place ok
+site example.com
+mark door-new-tab
+# The door and the doorway both lead to the address.
+tap door
+expect editing on
+expect keyboard on
+expect address on
+expect place ok
+mark door-typing
+tap away
+expect editing off
+expect address off
+tap field
+expect editing on
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+expect address on
+expect bar 127.0.0.1
+expect place ok
+expect back off
+expect ahead off
+mark door-page
+# Back and forward, side by side.
+js location.hash = 'further' => further
+expect back on
+tap back
+expect back off
+expect ahead on
+tap forward
+expect ahead off
+js location.hash => #further
+# The page is as tall as before while the address is typed.
+js (window.tall = innerHeight) > 0 => true
+tap door
+expect keyboard on
+js innerHeight === window.tall => true
+type 127.0.0.1:8765/article.html
+press enter
+expect title The river at noon
+# Names in a list, the page peeking above it.
+tap tabs
+expect grid on
+tap new
+tap field
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+tap tabs
+mark door-tabs
+expect pressable The river at noon, 127.0.0.1
+expect pressable Close, The river at noon
+tap private
+expect pressable-not Private tabs
+mark door-tabs-private
+tap new
+expect secret on
+mark door-private-new
+tap tabs
+tap regular
+choose The river at noon, 127.0.0.1
+expect grid off
+expect title The river at noon
+close 1
+# By day, and on another background.
+set theme light
+wait 800
+mark door-page-light
+tap menu
+choose Passwords
+mark door-passwords-light
+choose Back
+tap tabs
+mark door-tabs-light
+tap new
+mark door-new-tab-light
+set wall_value wheat
+mark door-new-tab-wheat
+set theme dark
+set wall_behind on
+tap tabs
+mark door-tabs-wall
+expect place ok

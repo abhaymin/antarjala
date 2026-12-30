@@ -121,6 +121,25 @@ final class Script {
             case "form":
                 app.page?.evaluateJavaScript("window.webkit.messageHandlers.searchForms.postMessage(\(String(reflecting: what)))", in: nil, in: Vault.world)
                 await rest(700)
+            case "copy": UIPasteboard.general.string = what == "-" ? "" : what
+            case "focus":   // a field of the page by its id; the menu it brings is closed to scripts, so its roots are kept as they are made
+                _ = try? await app.page?.evaluateJavaScript("""
+                    if (!window.roots) { window.roots = []; const make = Element.prototype.attachShadow;
+                      Element.prototype.attachShadow = function (o) { const r = make.call(this, o); roots.push(r); return r; }; }
+                    document.activeElement.blur(); document.getElementById(\(String(reflecting: what))).focus(); 'ok'
+                    """, in: nil, contentWorld: Vault.world)
+                await rest(1000)
+            case "page-menu":   // what the menu under a field says
+                await check(step) {
+                    let said = try? await self.app.page?.evaluateJavaScript("(window.roots || []).filter(r => r.host.isConnected).flatMap(r => [...r.querySelectorAll('.n, .lbl, .vk')]).map(e => e.textContent).join(' | ')", in: nil, contentWorld: Vault.world) as? String
+                    return (said ?? "no answer", said == what)
+                }
+            case "take":   // the row of that menu that says so, as a press on it does
+                await check(step) {
+                    let said = try? await self.app.page?.evaluateJavaScript("(() => { const r = (window.roots || []).filter(r => r.host.isConnected).flatMap(r => [...r.querySelectorAll('.r')]).find(r => r.querySelector('.lbl').textContent === \(String(reflecting: what))); if (r) r.take(); return r ? 'taken' : 'no such row' })()", in: nil, contentWorld: Vault.world) as? String
+                    return (said ?? "no answer", said == "taken")
+                }
+                await rest(700)
             case "measure": await Measure.run(what, app)
             case "many": Measure.many(Int(what) ?? 0, app)
             case "site": _ = Core.ask("add tile", ["text": what]); app.newTab.fill()
@@ -239,7 +258,7 @@ final class Script {
         case "kept":
             let host = want.split(separator: " ").first.map(String.init) ?? ""
             let items = Core.ask("vault_list", ["url": "http://\(host):8765/"])["items"] as? [[String: Any]] ?? []
-            return host + " " + items.compactMap { $0["user"] as? String }.sorted().joined(separator: ",")
+            return (host + " " + items.compactMap { $0["user"] as? String }.sorted().joined(separator: ",")).trimmingCharacters(in: .whitespaces)
         // `expect login ann notes …`: what is kept for the login of that user name.
         case "login":
             let w = want.split(separator: " ", maxSplits: 2).map(String.init)

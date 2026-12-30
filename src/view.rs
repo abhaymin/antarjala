@@ -741,6 +741,7 @@ impl Browser {
                         d.child(div().ml(px(6.)).text_size(px(12.)).text_color(p.muted).child(s.name.clone()))
                     })
                     .child(div().flex_1())
+                    .child(panel_door("bm-door", "bookmark", "Bookmarks", "bookmarks", 26., p, cx))
                     .child({
                         let dl_active = crate::fetch::active_count(self);
                         div()
@@ -1116,6 +1117,7 @@ impl Browser {
                             .tooltip(named("Settings"))
                             .on_click(cx.listener(|b, _, w, cx| b.open_panel("settings", w, cx))),
                     )
+                    .child(panel_door("bm-door", "bookmark", "Bookmarks", "bookmarks", 28., p, cx))
                     .child({
                         let dl_active = crate::fetch::active_count(self);
                         div()
@@ -1551,6 +1553,8 @@ impl Browser {
                 }
             }))
             .children(self.helm(p, false, cx))
+            // With the tabs across the top there is no column, and these are in its foot.
+            .children([("bookmark", "Bookmarks", "bookmarks", "top-bookmarks"), ("download", "Downloads", "downloads", "top-downloads"), ("key", "Passwords", "passwords", "top-passwords"), ("puzzle", "Extensions", "extensions", "top-extensions"), ("settings", "Settings", "settings", "top-settings")].map(|(g, label, panel, id)| panel_door(id, g, label, panel, 26., p, cx)))
     }
 
     // ---- the page and what lies over it ----
@@ -2090,6 +2094,7 @@ impl Browser {
             .border_color(p.hairline)
             .rounded(px(10.))
             .child(corners(10.))
+            .child(probe("find-bar"))
             .px(px(6.))
             .py(px(4.))
             .child(div().w(px(220.)).child(Input::new(&self.find).appearance(false)))
@@ -2301,11 +2306,14 @@ impl Browser {
             _ => vec![],
         };
         let searchable = which != "settings" && which != "extensions" && which != "ai";
-        div().absolute().top(px(64.)).left_0().right_0().flex().justify_center().child(
+        // In a small window the card gives way, so its foot stays on the page.
+        div().absolute().top(px(64.)).left_0().right_0().bottom(px(16.)).px(px(16.)).flex().justify_center().items_start().child(
             self.card(p)
                 .id("panel")
                 .w(px(620.))
+                .min_w_0()
                 .h(px(520.))
+                .max_h_full()
                 .flex()
                 .flex_col()
                 .gap(px(4.))
@@ -2368,32 +2376,8 @@ impl Browser {
                     .flex()
                     .gap(px(6.))
                     .p(px(6.))
-                    .children(store::chrome_bookmarks().into_iter().filter(|(_, m)| !m.is_empty()).map(|(name, marks)| {
-                        let label = fill("Bring in from {name} ({n})", &[("name", &name), ("n", &marks.len().to_string())]);
-                        let id = SharedString::from(format!("import-{name}"));
-                        div()
-                            .id(id)
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(8.))
-                            .bg(p.wash)
-                            .hover(|st| st.bg(p.faint))
-                            .child(label)
-                            .on_click(cx.listener(move |b, _, _, cx| {
-                                let mut added = 0;
-                                for m in &marks {
-                                    if !b.bookmarks.iter().any(|x| x.url == m.url) {
-                                        let mut m = m.clone();
-                                        m.folder = if m.folder.is_empty() { name.clone() } else { format!("{name}/{}", m.folder) };
-                                        b.bookmarks.push(m);
-                                        added += 1;
-                                    }
-                                }
-                                b.save_soon(cx);
-                                b.close_panel(cx);
-                                b.note(&fill("Brought in {n} bookmarks from {name}", &[("n", &added.to_string()), ("name", &name)]), cx);
-                            }))
-                    }))
+                    .flex_wrap()
+                    .children(self.marks_buttons(p, cx))
                     .into_any_element(),
             ),
             "hidden" => {
@@ -3807,6 +3791,11 @@ impl Browser {
                             .child(icon_button("dl-open-dir", "folder", "Open folder", p, cx, move |_, _, cx| {
                                 cx.open_url(&format!("file://{}", dl_dir.display()));
                             }))
+                            .child(icon_button("dl-settings", "settings", "Settings", p, cx, |b, w, cx| {
+                                b.settings_section = "downloads".into();
+                                b.settings_find.update(cx, |s, cx| s.set_value("", w, cx));
+                                b.open_settings(w, cx);
+                            }))
                             .when(has_done, |d| {
                                 d.child(icon_button("dl-clear-done", "trash", "Clear completed", p, cx, |b, _, cx| {
                                     crate::fetch::clear_completed(b, cx);
@@ -4456,6 +4445,7 @@ impl Browser {
             let word = k.keyword.clone();
             let del = button(("del-kw", i), "Delete", p, cx, move |b, _, cx| {
                 b.settings.keywords.retain(|x| x.keyword != word);
+                antarjala_core::sync::mark_keyword_deleted(&word);
                 b.save_soon(cx);
             });
             kws.push(div().h(px(28.)).flex().items_center().gap(px(10.)).text_size(px(13.)).child(div().w(px(60.)).font_weight(FontWeight::MEDIUM).child(k.keyword.clone())).child(div().flex_1().text_color(p.muted).truncate().child(address::keyword_name(&k.template))).child(del).into_any_element());
@@ -4470,6 +4460,8 @@ impl Browser {
         langs.extend(lang::LANGS.iter().map(|l| (l.0.to_string(), l.1.to_string())));
         add("general", "Language", "Language", "The language of menus, buttons and messages", true, choices("language", &langs, &s.language, p, cx, |b, v| b.settings.language = v));
         add("general", "Language", "Translate pages to", "Translate Page sends the page's address to Google", true, choices("translate", &langs, &s.translate_to, p, cx, |b, v| b.settings.translate_to = v));
+        add("general", "Other browsers", "Bring in bookmarks", "From another browser on this computer, or from the HTML file any browser can export. Ones you already have stay as they are", true, div().mt(px(8.)).flex().flex_wrap().gap(px(6.)).children(self.marks_buttons(p, cx)).into_any_element());
+        add("general", "Other browsers", "Save bookmarks to a file", "An HTML file that any browser can bring in", false, icon_button("marks-save", "download", "Choose where…", p, cx, |b, _, cx| crate::vault::take_out(b, false, cx)).into_any_element());
         add("general", "Links", "Peek at links", "Shift-click a link to see it in a card over the page", false, toggle("set-peek", s.peek, p, cx, |b, _, _| b.settings.peek = !b.settings.peek));
 
         // Appearance
@@ -4538,6 +4530,30 @@ impl Browser {
         }
         add("browsing", "Spaces", "Separate cookies per space", "Keep Work and Personal sign-ins isolated in each space", false, toggle("set-containers", s.space_containers, p, cx, |b, _, _| b.settings.space_containers = !b.settings.space_containers));
 
+        // Downloads
+        let folder = store::downloads();
+        let goes = if s.download_folder.is_empty() || folder == std::path::Path::new(&s.download_folder) {
+            fill("Files you download go to {folder}", &[("folder", &folder.to_string_lossy())])
+        } else {
+            fill("{folder} isn't there now, so files go to {other}", &[("folder", &s.download_folder), ("other", &folder.to_string_lossy())])
+        };
+        let places = div()
+            .mt(px(8.))
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .child(icon_button("dl-choose", "folder", "Choose folder…", p, cx, |b, _, cx| crate::vault::choose_downloads(b, cx)))
+            .when(!s.download_folder.is_empty(), |d| {
+                d.child(icon_button("dl-usual", "reload", "Use the usual folder", p, cx, |b, w, cx| {
+                    b.settings.download_folder.clear();
+                    b.settings_changed(w, cx);
+                }))
+            });
+        add("downloads", "Downloads", "Save files to", &goes, true, places.into_any_element());
+        add("downloads", "Downloads", "Ask where to save each file", "You pick the place and name for every download. Files an agent downloads go to the folder above", false, toggle("set-dl-ask", s.download_ask, p, cx, |b, _, _| b.settings.download_ask = !b.settings.download_ask));
+        let lists = [("keep", "Until I clear it"), ("quit", "Until I close the browser")].map(|(a, b)| (a.to_string(), b.to_string()));
+        add("downloads", "Downloads", "Keep the list of downloads", "Only the list is cleared. The files stay where they are", true, choices("dl-list", &lists, if s.download_forget { "quit" } else { "keep" }, p, cx, |b, v| b.settings.download_forget = v == "quit"));
+
         // Privacy
         let paused = if s.shield_paused.is_empty() { tr("none").into() } else { s.shield_paused.join(", ") };
         add("privacy", "Blocking", "Block ads and trackers", &fill("Paused on: {sites}. Pause it for a site under its address ({keys})", &[("sites", &paused), ("keys", shortcut("⌘L", "Ctrl+L"))]), false, toggle("set-shield", s.shield, p, cx, |b, _, _| b.settings.shield = !b.settings.shield));
@@ -4558,11 +4574,74 @@ impl Browser {
         .map(|(a, b)| (a.to_string(), b.to_string()));
         add("passwords", "", "Who keeps your passwords", "Choose a password manager to have it save and fill sign-ins instead", true, choices("keeper", &keepers, &s.passwords, p, cx, |b, v| b.settings.passwords = v));
         let keeper_kind = crate::vault::keeper(&s);
+        let shown = keeper_kind != crate::vault::Keeper::Extension;
+        if keeper_kind == crate::vault::Keeper::App {
+                let own = if crate::vault::APPS.iter().any(|a| a.0 == s.password_app) { s.password_app.clone() } else { "own".into() };
+                let mut apps: Vec<(String, String)> = crate::vault::APPS.iter().map(|a| (a.0.to_string(), a.1.to_string())).collect();
+                apps.push(("own".into(), "Your own adapter".into()));
+                let what = match own.as_str() {
+                    "keepassxc" => "KeePassXC on this computer, with no extension",
+                    "rbw" => "Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window",
+                    "pass" => "The standard Unix password manager, in browserpass's layout: site/user",
+                    _ => "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes",
+                };
+                add("passwords", "", "Which app", what, true, choices("keeper-app", &apps, &own, p, cx, |b, v| b.settings.password_app = if v == "own" { String::new() } else { v }));
+                if own == "own" {
+                    if let Some(i) = input("password_app_path") {
+                        add("passwords", "", "Your adapter", "Its full path. Only this box can set it", true, div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i))).child(button("pw-use", "Use", p, cx, |b, w, cx| {
+                            let typed = b.settings_inputs.iter().find(|(k, _)| k == "password_app_path").map(|(_, i)| i.read(cx).value().trim().to_string()).unwrap_or_default();
+                            if std::path::Path::new(&typed).is_absolute() && std::path::Path::new(&typed).is_file() {
+                                b.settings.password_app = typed;
+                                b.settings_changed(w, cx);
+                                b.note("Your adapter is set", cx);
+                            } else {
+                                b.note("That isn't the full path of a file", cx);
+                            }
+                        })).into_any_element());
+                    }
+                }
+                if own == "keepassxc" {
+                    add("passwords", "", "Connect", KEEPASSXC_HOW, false, icon_button("pw-connect", "key", "Connect", p, cx, |b, _, cx| crate::vault::connect(b, cx)).into_any_element());
+                }
+                add("passwords", "", "Check the connection", "Asks the app whether it is set up and unlocked", false, icon_button("pw-check", "check", "Check", p, cx, |b, _, cx| crate::vault::check(b, cx)).into_any_element());
+        }
+        let seconds: Vec<(String, String)> = [("", "None"), ("bitwarden", "Bitwarden / Vaultwarden")]
+            .into_iter()
+            .chain(crate::vault::APPS.iter().map(|a| (a.0, a.1)))
+            .filter(|a| a.0.is_empty() || a.0 != s.passwords && (s.passwords != "app" || a.0 != s.password_app))
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        let second = seconds.iter().find(|a| a.0 == s.password_second).map(|a| a.0.clone()).unwrap_or_default();
+        if shown {
+            let what = if keeper_kind == crate::vault::Keeper::Browser {
+                "One more place to look. It's asked only when you choose it under a sign-in field"
+            } else {
+                "One more place to look, before this browser's own vault. Each is asked only when you choose it under a sign-in field"
+            };
+            add("passwords", "", "Look here second", what, true, choices("keeper-second", &seconds, &second, p, cx, |b, v| {
+                b.settings.password_second = v;
+                crate::vault::passkey_keep_key(b);
+            }));
+            if let Some(app) = crate::vault::APPS.iter().find(|a| a.0 == second) {
+                if app.0 == "keepassxc" {
+                    add("passwords", "", "Connect", KEEPASSXC_HOW, false, icon_button("pw-connect-2", "key", "Connect", p, cx, |b, _, cx| crate::vault::as_keeper(b, "second", |b| crate::vault::connect(b, cx))).into_any_element());
+                }
+                add("passwords", "", "Check the connection", "Asks the app whether it is set up and unlocked", false, icon_button("pw-check-2", "check", "Check", p, cx, |b, _, cx| crate::vault::as_keeper(b, "second", |b| crate::vault::check(b, cx))).into_any_element());
+            }
+        }
         if matches!(keeper_kind, crate::vault::Keeper::Browser | crate::vault::Keeper::Bitwarden) {
             let saving = [("save", "Save on its own"), ("ask", "Ask each time")].map(|(a, b)| (a.to_string(), b.to_string()));
             add("passwords", "", "When you sign in", "Save new and changed passwords on their own, with Undo, or ask each time", true, choices("saving", &saving, &s.password_saving, p, cx, |b, v| b.settings.password_saving = v));
+        }
+        if shown {
             let locks = [("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "An hour"), ("0", "Never")].map(|(a, b)| (a.to_string(), b.to_string()));
             add("passwords", "Security", "Auto-lock vault", "Locks your passwords automatically after you step away", true, choices("vault-lock", &locks, &s.vault_lock_minutes.to_string(), p, cx, |b, v| b.settings.vault_lock_minutes = v.parse().unwrap_or(15)));
+            if crate::vault::uses_bitwarden(&s) || antarjala_core::vault::has_master() {
+                add("passwords", "Security", "Stay unlocked after a restart", "If your vault was open when the browser closed, it opens again at the next start. Its key is kept in this device's keyring. Off, every start asks for the master password", false, toggle("set-stay-open", s.vault_stay_open, p, cx, |b, _, _| {
+                    b.settings.vault_stay_open = !b.settings.vault_stay_open;
+                    crate::vault::stay_open_changed(b);
+                }));
+            }
             let clips = [("15", "15 s"), ("30", "30 s"), ("60", "60 s")].map(|(a, b)| (a.to_string(), b.to_string()));
             add("passwords", "Security", "Clipboard auto-clear", "Clears a copied password from the clipboard after a short time", false, choices("vault-clip", &clips, &s.vault_clipboard_seconds.to_string(), p, cx, |b, v| b.settings.vault_clipboard_seconds = v.parse().unwrap_or(30)));
             if keeper_kind == crate::vault::Keeper::Browser && !crate::native::NATIVE_PASSKEYS {
@@ -4570,7 +4649,18 @@ impl Browser {
             }
             add("passwords", "Security", "HTTPS only", "Fill passwords on secure https sites only", false, toggle("set-https-only", s.vault_require_https, p, cx, |b, _, _| b.settings.vault_require_https = !b.settings.vault_require_https));
         }
-        match keeper_kind {
+        // The one in use, the second, and the browser's own, which is always there.
+        let mut kinds = vec![keeper_kind];
+        if shown {
+            if second == "bitwarden" {
+                kinds.push(crate::vault::Keeper::Bitwarden);
+            }
+            if keeper_kind != crate::vault::Keeper::Browser {
+                kinds.push(crate::vault::Keeper::Browser);
+            }
+        }
+        for kind in kinds {
+        match kind {
             crate::vault::Keeper::Browser => {
                 let unlocked = crate::vault::open_now(cx, |_, _| {});
                 let has_master = antarjala_core::vault::has_master();
@@ -4594,7 +4684,7 @@ impl Browser {
                 }
                 if unlocked {
                     acts = acts
-                        .child(icon_button("show-pw", "key", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)))
+                        .children((kind == keeper_kind).then(|| icon_button("show-pw", "key", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx))))
                         .child(icon_button("gen-pw", "plus", "Generate", p, cx, |b, _, cx| {
                             let pw = antarjala_core::crypto::generate_password(20, true, true, true, true);
                             crate::vault::copy_secret(b, pw, cx);
@@ -4603,6 +4693,11 @@ impl Browser {
                         .child(icon_button("lock-pw", "lock", "Lock", p, cx, |b, _, cx| crate::vault::lock_all(b, cx)));
                 }
                 add("passwords", "Local vault", "Saved passwords", &status_line, false, acts.into_any_element());
+                if unlocked {
+                    let (say, row) = self.bring_row(p, cx);
+                    add("passwords", "Local vault", "Bring in passwords", &say, false, row);
+                    add("passwords", "Local vault", "Save passwords to a file", "For another browser or password manager. The file isn't locked: anyone who opens it can read your passwords. Passkeys stay here", false, icon_button("logins-save", "download", "Choose where…", p, cx, |b, _, cx| crate::vault::take_out(b, true, cx)).into_any_element());
+                }
                 if !unlocked && has_master {
                     if let Some(i) = input("vault_master") {
                         add("passwords", "Local vault", "Unlock vault", "Enter your master password", true, div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i))).child(icon_button("unlock-pw", "key", "Unlock", p, cx, |b, w, cx| {
@@ -4686,7 +4781,7 @@ impl Browser {
                     let mut acts = div().flex().items_center().gap(px(6.));
                     if bw.unlocked {
                         acts = acts
-                            .child(icon_button("show-pw", "key", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx)))
+                            .children((kind == keeper_kind).then(|| icon_button("show-pw", "key", "Show", p, cx, |b, w, cx| b.open_panel("passwords", w, cx))))
                             .child(icon_button("bw-sync", "reload", "Sync", p, cx, |b, _, cx| crate::vault::bw_sync(b, cx)))
                             .child(icon_button("bw-lock", "lock", "Lock", p, cx, |b, _, cx| crate::vault::lock_all(b, cx)));
                     }
@@ -4716,32 +4811,8 @@ impl Browser {
                 let t = b.new_tab("https://chromewebstore.google.com/search/password%20manager", false, Some(b.active()));
                 b.select(t, w, cx);
             }).into_any_element()),
-            crate::vault::Keeper::App => {
-                let own = if crate::vault::APPS.iter().any(|a| a.0 == s.password_app) { s.password_app.clone() } else { "own".into() };
-                let mut apps: Vec<(String, String)> = crate::vault::APPS.iter().map(|a| (a.0.to_string(), a.1.to_string())).collect();
-                apps.push(("own".into(), "Your own adapter".into()));
-                let what = match own.as_str() {
-                    "rbw" => "Through rbw, with any Bitwarden server, Vaultwarden included. It unlocks in its own window",
-                    "pass" => "The standard Unix password manager, in browserpass's layout: site/user",
-                    _ => "A program that answers list, get, save and unlock, as SPEC.md's Password managers describes",
-                };
-                add("passwords", "", "Which app", what, true, choices("keeper-app", &apps, &own, p, cx, |b, v| b.settings.password_app = if v == "own" { String::new() } else { v }));
-                if own == "own" {
-                    if let Some(i) = input("password_app_path") {
-                        add("passwords", "", "Your adapter", "Its full path. Only this box can set it", true, div().flex().items_center().gap(px(6.)).child(div().flex_1().child(box_row(i))).child(button("pw-use", "Use", p, cx, |b, w, cx| {
-                            let typed = b.settings_inputs.iter().find(|(k, _)| k == "password_app_path").map(|(_, i)| i.read(cx).value().trim().to_string()).unwrap_or_default();
-                            if std::path::Path::new(&typed).is_absolute() && std::path::Path::new(&typed).is_file() {
-                                b.settings.password_app = typed;
-                                b.settings_changed(w, cx);
-                                b.note("Your adapter is set", cx);
-                            } else {
-                                b.note("That isn't the full path of a file", cx);
-                            }
-                        })).into_any_element());
-                    }
-                }
-                add("passwords", "", "Check the connection", "Asks the app whether it is set up and unlocked", false, icon_button("pw-check", "check", "Check", p, cx, |b, _, cx| crate::vault::check(b, cx)).into_any_element());
-            }
+            crate::vault::Keeper::App => {}
+        }
         }
         // Sync (zero-server E2E encrypted: Cloud, iCloud+, Folder, WebDAV, and local NAS)
         let sync_st = antarjala_core::sync::status();
@@ -4759,103 +4830,59 @@ impl Browser {
             ("nfs", "NFS"),
         ]
         .map(|(a, b)| (a.to_string(), b.to_string()));
+        let (at, place) = (self.sync_at, self.sync_place());
+        let kept = self.settings.sync_place(at);
+        if sync_st.configured {
+            let named = |n: usize| sync_modes.iter().find(|m| m.0 == s.sync_place(n).mode).map(|m| tr(&m.1).to_string()).unwrap_or_default();
+            let mut spots: Vec<(String, String)> = (0..=s.sync_more.len()).map(|n| (n.to_string(), format!("{}. {}", n + 1, named(n)))).collect();
+            if spots.len() < store::SYNC_PLACES {
+                spots.push((spots.len().to_string(), "Add a backup".into()));
+            }
+            let ink = p.ink;
+            let away = sync_st.places.iter().enumerate().filter(|(_, p)| p.mode != "off" && !p.error.is_empty());
+            let away: Vec<_> = away.map(|(n, p)| div().text_size(px(12.)).text_color(ink).child(fill("Sync place {n} couldn't be reached: {why}", &[("n", &(n + 1).to_string()), ("why", tr(&p.error))]))).collect();
+            let row = div().flex().flex_col().gap(px(6.)).child(choices("sync-place", &spots, &at.to_string(), p, cx, |b, v| b.sync_show(v.parse().unwrap_or(0)))).children(away);
+            add("sync", "Encrypted sync", "Sync places", "Up to three, each with a full encrypted copy, in case one is lost or away", true, row.into_any_element());
+        }
         add(
             "sync",
             "Encrypted sync",
             "Sync method",
             "Encrypts bookmarks, keywords, hidden items and open tabs on this device before syncing",
             true,
-            choices("sync-mode", &sync_modes, &s.sync_mode, p, cx, |b, v| b.settings.sync_mode = v),
+            choices("sync-mode", &sync_modes, &place.mode, p, cx, |b, v| {
+                // Off lets a place go once there are others; the only one keeps what was typed for it.
+                if v == "off" && b.settings.sync_more.is_empty() && b.sync_at == 0 {
+                    b.settings.sync_mode = v;
+                    b.sync_show(0);
+                } else if v == "off" {
+                    b.sync_let_go();
+                } else {
+                    b.sync_status_msg.clear();
+                    b.sync_change(|p| p.mode = v);
+                }
+            }),
         );
-        if s.sync_mode != "off" {
+        if place.mode != "off" {
             let mut form = div().flex().flex_col().gap(px(6.));
-            if let Some(i) = input("sync_device_name") {
-                form = form.child(box_row(i));
+            let boxes: &[&str] = match place.mode.as_str() {
+                "folder" | "icloud" => &["sync_folder"],
+                "gdrive" | "onedrive" | "dropbox" => &["sync_oauth_client_id", "sync_oauth_client_secret", "sync_oauth_token"],
+                "webdav" => &["sync_webdav_url", "sync_webdav_user", "sync_webdav_pass"],
+                "sftp" => &["sync_nas_host", "sync_nas_port", "sync_nas_user", "sync_nas_pass", "sync_ssh_key", "sync_nas_path"],
+                "ftp" => &["sync_nas_host", "sync_nas_port", "sync_nas_user", "sync_nas_pass", "sync_nas_path"],
+                "smb" => &["sync_nas_host", "sync_nas_share", "sync_nas_user", "sync_nas_pass", "sync_nas_path"],
+                _ => &["sync_nas_host", "sync_nas_share", "sync_nas_path"],
+            };
+            // This device's name and the passphrase are the same for every place, so they are asked with the first.
+            let ends: &[&str] = if at == 0 { &["sync_passphrase"] } else { &[] };
+            let starts: &[&str] = if at == 0 { &["sync_device_name"] } else { &[] };
+            for key in starts.iter().chain(boxes).chain(ends) {
+                if let Some(i) = input(key) {
+                    form = form.child(div().relative().child(probe(*key)).child(box_row(i)));
+                }
             }
-            match s.sync_mode.as_str() {
-                "folder" | "icloud" => {
-                    if let Some(i) = input("sync_folder") {
-                        form = form.child(box_row(i));
-                    }
-                }
-                "gdrive" | "onedrive" | "dropbox" => {
-                    if let Some(i) = input("sync_oauth_client_id") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_oauth_client_secret") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_oauth_token") {
-                        form = form.child(box_row(i));
-                    }
-                }
-                "webdav" => {
-                    if let Some(i) = input("sync_webdav_url") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_webdav_user") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_webdav_pass") {
-                        form = form.child(box_row(i));
-                    }
-                }
-                "sftp" | "ftp" => {
-                    if let Some(i) = input("sync_nas_host") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_nas_port") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_nas_user") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_nas_pass") {
-                        form = form.child(box_row(i));
-                    }
-                    if s.sync_mode == "sftp" {
-                        if let Some(i) = input("sync_ssh_key") {
-                            form = form.child(box_row(i));
-                        }
-                    }
-                    if let Some(i) = input("sync_nas_path") {
-                        form = form.child(box_row(i));
-                    }
-                }
-                "smb" => {
-                    if let Some(i) = input("sync_nas_host") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_nas_share") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_nas_user") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_nas_pass") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_nas_path") {
-                        form = form.child(box_row(i));
-                    }
-                }
-                "nfs" => {
-                    if let Some(i) = input("sync_nas_host") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_nas_share") {
-                        form = form.child(box_row(i));
-                    }
-                    if let Some(i) = input("sync_nas_path") {
-                        form = form.child(box_row(i));
-                    }
-                }
-                _ => {}
-            }
-            if let Some(i) = input("sync_passphrase") {
-                form = form.child(box_row(i));
-            }
-            let is_oauth = matches!(s.sync_mode.as_str(), "gdrive" | "onedrive" | "dropbox");
+            let is_oauth = matches!(place.mode.as_str(), "gdrive" | "onedrive" | "dropbox");
             let acts = div()
                 .flex()
                 .flex_wrap()
@@ -4868,7 +4895,8 @@ impl Browser {
                 .child(icon_button("sync-save", "check", "Save & sync", p, cx, |b, w, cx| {
                     let get = |k: &str| b.settings_inputs.iter().find(|(key, _)| key == k).map(|(_, i)| i.read(cx).value().to_string()).unwrap_or_default();
                     let cfg = antarjala_core::sync::SyncConfig {
-                        mode: b.settings.sync_mode.clone(),
+                        place: b.sync_at,
+                        mode: b.sync_place().mode,
                         passphrase: get("sync_passphrase"),
                         folder: get("sync_folder"),
                         webdav_url: get("sync_webdav_url"),
@@ -4884,7 +4912,7 @@ impl Browser {
                         nas_share: get("sync_nas_share"),
                         nas_path: get("sync_nas_path"),
                         ssh_key: get("sync_ssh_key"),
-                        ftp_tls: b.settings.sync_ftp_tls,
+                        ftp_tls: b.sync_place().ftp_tls,
                         device_name: get("sync_device_name"),
                         include_vault: b.settings.sync_include_vault,
                     };
@@ -4893,7 +4921,9 @@ impl Browser {
                     }
                     match antarjala_core::sync::configure_full(cfg) {
                         Ok(_) => {
-                            b.settings = store::load_settings();
+                            b.sync_take();
+                            b.sync_show(b.sync_at);
+                            b.settings_changed(w, cx);
                             b.sync_now(cx);
                         }
                         Err(e) => {
@@ -4904,21 +4934,20 @@ impl Browser {
                     cx.notify();
                 }))
                 .when(sync_st.configured, |d| d.child(icon_button("sync-now", "reload", "Sync now", p, cx, |b, _, cx| b.sync_now(cx))))
-                .child(icon_button("sync-reset", "trash", "Reset", p, cx, |b, _, cx| {
-                    let _ = antarjala_core::sync::reset();
-                    b.settings = store::load_settings();
-                    b.other_devices.clear();
-                    b.sync_status_msg.clear();
-                    b.note("Sync reset", cx);
-                    cx.notify();
-                }));
+                .when(at == 0 && s.sync_more.is_empty() || at <= s.sync_more.len() && sync_st.configured, |d| {
+                    let label = if s.sync_more.is_empty() { "Reset" } else { "Remove" };
+                    d.child(icon_button("sync-reset", "trash", label, p, cx, |b, w, cx| {
+                        b.sync_remove(cx);
+                        b.settings_changed(w, cx);
+                    }))
+                });
             form = form.child(acts);
             let sync_desc = if !self.sync_status_msg.is_empty() {
                 self.sync_status_msg.clone()
-            } else if sync_st.configured {
-                fill("Connected as {name} ({n} other devices)", &[("name", &sync_st.device_name), ("n", &sync_st.other_devices.to_string())])
+            } else if let Some(when) = sync_st.places.get(at).map(|p| p.last_sync).filter(|t| *t > 0 && kept == place) {
+                fill("Last copied here {when}", &[("when", &ago(when))])
             } else {
-                match s.sync_mode.as_str() {
+                match place.mode.as_str() {
                     "gdrive" | "onedrive" | "dropbox" => tr("Sign in with OAuth PKCE or paste an access token. Only encrypted snapshots are uploaded.").to_string(),
                     "icloud" => tr("Uses your local iCloud+ Drive folder (leave path blank to auto-detect on Mac/Windows).").to_string(),
                     "sftp" => tr("Syncs over SSH/SFTP using your SSH key or password. Credentials stay private on this device.").to_string(),
@@ -4929,8 +4958,8 @@ impl Browser {
                 }
             };
             add("sync", "Encrypted sync", "Setup", &sync_desc, true, form.into_any_element());
-            if s.sync_mode == "ftp" {
-                add("sync", "Encrypted sync", "Require FTPS (TLS)", "Encrypt FTP control and data connections with TLS", false, toggle("set-sync-ftps", s.sync_ftp_tls, p, cx, |b, _, _| b.settings.sync_ftp_tls = !b.settings.sync_ftp_tls));
+            if place.mode == "ftp" {
+                add("sync", "Encrypted sync", "Require FTPS (TLS)", "Encrypt FTP control and data connections with TLS", false, toggle("set-sync-ftps", place.ftp_tls, p, cx, |b, _, _| b.sync_change(|p| p.ftp_tls = !p.ftp_tls)));
             }
             let sync_ints = [("0", "Manual"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "60 min")].map(|(a, b)| (a.to_string(), b.to_string()));
             add(
@@ -5134,13 +5163,29 @@ impl Browser {
 
         // About
         for (t, d) in [
-            (antarjala_core::brand::NAME, antarjala_core::brand::about()),
+            (&*crate::about(), antarjala_core::brand::about()),
             ("The idea", fill("{app} began from Search, the Mac browser by Office Commun (driceroland/Search), and takes it further: other systems, Chrome extensions, agents, sync.", &[])),
             ("Your files", store::home().display().to_string()),
             ("Credits", tr("Reader script and ad-block rules come from Search by Office Commun, MIT licence.").to_string()),
         ] {
             out.push(SettingEntry { section: "about", group: "", title: tr(t).into(), desc: d, words: t.into(), below: false, control: None, lead: None });
         }
+        let n = antarjala_core::crash::logs().len();
+        let desc = if n == 0 {
+            tr("None. If something goes wrong, a log is kept on this device and sent nowhere").to_string()
+        } else {
+            fill("{n} kept on this device, sent nowhere by themselves. They hold no addresses, pages or passwords", &[("n", &n.to_string())])
+        };
+        let acts = (n > 0).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(icon_button("crash-copy", "copy", "Copy", p, cx, |b, _, cx| b.copy_crash(cx)))
+                .child(icon_button("crash-report", "external-link", "Report…", p, cx, |b, w, cx| b.report_crash(w, cx)))
+                .into_any_element()
+        });
+        out.push(SettingEntry { section: "about", group: "", title: tr("Crash logs").into(), desc, words: "Crash logs report".into(), below: false, control: acts, lead: None });
         // Installed extensions after the ways to get them, before the note (sections keep their own order).
         let note = out.iter().position(|e| e.section == "extensions" && e.group == "Good to know").unwrap_or(out.len());
         out.splice(note..note, inst);
@@ -5330,6 +5375,26 @@ fn button(
         }))
 }
 
+/// A button that opens one of the app's own lists or pages.
+fn panel_door(id: &'static str, g: &str, label: &'static str, panel: &'static str, size: f32, p: &Pal, cx: &mut Context<Browser>) -> impl IntoElement {
+    div()
+        .id(id)
+        .relative()
+        .child(probe(id))
+        .size(px(size))
+        .rounded(px(7.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_color(p.muted)
+        .hover(|st| st.bg(p.hover).text_color(p.ink))
+        .child(icon(g, 15.))
+        .tooltip(named(label))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |b, _, w, cx| b.open_panel(panel, w, cx)))
+}
+
 fn glyph(
     id: &'static str,
     g: &str,
@@ -5471,6 +5536,8 @@ fn toggle(
 }
 
 /// One choice of a few, as chips in a row.
+const KEEPASSXC_HOW: &str = "In KeePassXC, turn on Settings › Browser Integration. Then connect here and give this browser a name there, once";
+
 fn choices(id: &'static str, options: &[(String, String)], now: &str, p: &Pal, cx: &mut Context<Browser>, set: fn(&mut Browser, String)) -> AnyElement {
     div()
         .flex()
@@ -5497,6 +5564,67 @@ fn choices(id: &'static str, options: &[(String, String)], now: &str, p: &Pal, c
                 }))
         }))
         .into_any_element()
+}
+
+impl Browser {
+    /// A button for each other browser found on this computer, and one for a file.
+    fn marks_buttons(&self, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut all: Vec<AnyElement> = vec![];
+        for (name, marks) in &self.near {
+            let (label, from) = (fill("Bring in from {name} ({n})", &[("name", name), ("n", &marks.len().to_string())]), name.clone());
+            all.push(
+                icon_button(SharedString::from(format!("marks-{name}")), "bookmark", &label, p, cx, move |b, _, cx| {
+                    let marks = b.near.iter().find(|(n, _)| *n == from).map(|(_, m)| m.clone()).unwrap_or_default();
+                    b.close_panel(cx);
+                    crate::vault::marks_add(b, &from, marks, cx);
+                })
+                .into_any_element(),
+            );
+        }
+        all.push(icon_button("marks-file", "folder", "Choose a file…", p, cx, |b, _, cx| crate::vault::marks_choose(b, cx)).into_any_element());
+        all
+    }
+
+    /// Settings › Passwords › Bring in passwords: choose the file, see what is in it, add; then the file can go.
+    fn bring_row(&self, p: &Pal, cx: &mut Context<Self>) -> (String, AnyElement) {
+        let row = div().flex().flex_none().items_center().gap(px(6.));
+        let Some(got) = &self.bring else {
+            return (
+                tr("From a file exported by Google, Apple, 1Password, Dashlane, KeePass, Bitwarden and others. It is read on this device only, and this browser keeps what you add").into(),
+                row.child(icon_button("bring", "download", "Choose a file…", p, cx, |b, _, cx| crate::vault::bring_choose(b, cx))).into_any_element(),
+            );
+        };
+        if got.added {
+            return (
+                tr("That file isn't locked: anyone who opens it can read your passwords").into(),
+                row.child(icon_button("bring-delete", "trash", "Delete the file", p, cx, |b, _, cx| crate::vault::bring_delete(b, cx)))
+                    .child(icon_button("bring-keep", "check", "Keep it", p, cx, |b, _, cx| {
+                        b.bring = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let n = |n: usize| n.to_string();
+        let mut say = fill("{n} new, {same} already here", &[("n", &n(got.sorted.new)), ("same", &n(got.sorted.same))]);
+        if got.sorted.other > 0 {
+            say += &format!(". {}", fill("With another password here, which stays: {n}", &[("n", &n(got.sorted.other))]));
+        }
+        if got.left > 0 {
+            say += &format!(". {}", fill("Left out, with no site or no password: {n}", &[("n", &n(got.left))]));
+        }
+        (
+            say,
+            // With nothing new, the file is still one anyone can read.
+            row.when(got.sorted.new > 0, |d| d.child(icon_button("bring-add", "plus", "Add", p, cx, |b, _, cx| crate::vault::bring_add(b, cx))))
+                .when(got.sorted.new == 0, |d| d.child(icon_button("bring-delete", "trash", "Delete the file", p, cx, |b, _, cx| crate::vault::bring_delete(b, cx))))
+                .child(icon_button("bring-cancel", "close", "Cancel", p, cx, |b, _, cx| {
+                    b.bring = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+    }
 }
 
 /// One choice of a few, each a small picture of the window it gives.
@@ -5715,11 +5843,12 @@ mod palette_tests {
 }
 
 /// Settings' sections: id, name, icon, and whether a little space comes before it.
-const SECTIONS: [(&str, &str, &str, bool); 10] = [
+const SECTIONS: [(&str, &str, &str, bool); 11] = [
     ("general", "General", "settings", false),
     ("appearance", "Appearance", "pen", false),
     ("tabs", "Tabs", "tabs", false),
     ("browsing", "Browsing", "globe", false),
+    ("downloads", "Downloads", "download", false),
     ("privacy", "Privacy", "shield", true),
     ("passwords", "Passwords", "key", false),
     ("sync", "Sync", "cloud", false),

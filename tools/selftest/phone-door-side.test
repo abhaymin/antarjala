@@ -1,0 +1,41 @@
+# Jñānadvāra's own layout with the phone on its side: everything in sight, the card beside its list.
+expect shield ready
+site example.com
+login https://example.org | ann | made-up-1
+login https://example.net | ben | made-up-2
+turn side
+expect place ok
+mark side-new
+tap field
+expect editing on
+mark side-typing
+tap away
+tap menu
+expect room ok
+choose Passwords
+expect room ok
+choose example.org
+expect low example.org
+expect room ok
+mark side-login
+under example.net
+expect low example.net
+turn up
+expect low example.net
+expect room ok
+mark side-login-upright
+turn side
+choose Close
+expect low none
+choose Back
+tap field
+type 127.0.0.1:8765/article.html
+press enter
+expect title The river at noon
+expect place ok
+mark side-page
+tap tabs
+expect place ok
+mark side-tabs
+turn up
+expect place ok

@@ -1,0 +1,78 @@
+# A login saved for one address of a site is offered on its others, with where it is from, and goes in only when its own
+# row is taken. Played with TEST=phone-site.test on the iPhone; made-up accounts.
+set vault_require_https off
+login {"url":"http://one.wide.localhost:8765/","name":"One","user":"ann","pass":"one-secret","totp":"JBSWY3DPEHPK3PXP"}
+login {"url":"http://two.wide.localhost:8765/","name":"Two","user":"ann","pass":"two-secret"}
+login {"url":"http://other.localhost:8765/","name":"Other","user":"eve","pass":"other-secret"}
+tap field
+type http://two.wide.localhost:8765/signin.html
+press
+expect title Sign in
+# The list comes; nothing goes in. This address's own login is first.
+focus p
+wait 1500
+page-menu ann | Type | annone.wide.localhost | Type | Type from clipboard…
+mark offered
+js '[' + u.value + p.value + ']' => []
+# One name, two passwords: each row gives its own.
+take annone.wide.localhost
+js u.value + ' ' + p.value => ann one-secret
+js void (u.value = '', p.value = '') => undefined
+# (A field brings its list by itself once; after that it is asked for.)
+form {"kind":"focus"}
+take ann
+js u.value + ' ' + p.value => ann two-secret
+# A row of a login that isn't offered here gives nothing.
+js void (u.value = '', p.value = '') => undefined
+form {"kind":"fill","user":"eve","id":"made-up"}
+form {"kind":"fill","user":"eve"}
+js '[' + u.value + p.value + ']' => []
+# Signed in at a third address with a password that is kept already: no second copy.
+tap field
+type http://three.wide.localhost:8765/signin.html
+press
+expect bar three.wide.localhost
+expect kept three.wide.localhost ann,ann
+form {"kind":"sent","user":"ann","pass":"one-secret"}
+tap field
+type http://three.wide.localhost:8765/signin.html?again
+press
+wait 2500
+expect kept three.wide.localhost ann,ann
+# With another password it is kept for this address, and the others stay as they were.
+form {"kind":"sent","user":"ann","pass":"three-secret"}
+tap field
+type http://three.wide.localhost:8765/signin.html?more
+press
+wait 2500
+choose Keep
+expect kept three.wide.localhost ann,ann,ann
+focus p
+page-menu ann | Type | annone.wide.localhost | Type | anntwo.wide.localhost | Type | Type from clipboard…
+take ann
+js p.value => three-secret
+js void (p.value = '') => undefined
+form {"kind":"focus"}
+take annone.wide.localhost
+js p.value => one-secret
+js void (p.value = '') => undefined
+form {"kind":"focus"}
+take anntwo.wide.localhost
+js p.value => two-secret
+# The name asked for on one page and the password on the next: kept under that name.
+form {"kind":"named","user":"zed"}
+form {"kind":"sent","user":"","pass":"zed-secret"}
+tap field
+type http://three.wide.localhost:8765/signin.html?named
+press
+wait 2500
+choose Keep
+expect kept three.wide.localhost ann,ann,ann,zed
+# Another site that only ends the same gets nothing.
+tap field
+type http://apart.localhost:8765/signin.html
+press
+expect bar apart.localhost
+expect kept apart.localhost
+form {"kind":"fill","user":"ann"}
+js '[' + u.value + p.value + ']' => []

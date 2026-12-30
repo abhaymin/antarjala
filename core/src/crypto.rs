@@ -445,9 +445,38 @@ fn bare_host(host: &str) -> String {
     }
 }
 
-/// Whether a saved sign-in belongs to a page, by Bitwarden's match modes. 0, the default, is stricter here than
-/// in Bitwarden: a sign-in saved on `one.example.com` is never offered on `two.example.com` or `example.com`.
-/// 0 = The same host, `www.` aside, 1 = Host exact, 2 = StartsWith, 3 = Exact, 4 = Regex, 5 = Never.
+/// The name a site is registered under: `example.co.uk` for `a.b.example.co.uk`. None for an IP address, a name of
+/// one word, and a name others register under (`co.uk`, `github.io`): those are only themselves.
+// ponytail: the list is the one built in; a new ending waits for the next version (until then its last word counts).
+fn site_of(host: &str) -> Option<String> {
+    static RULES: std::sync::OnceLock<std::collections::HashSet<&'static str>> = std::sync::OnceLock::new();
+    let rules = RULES.get_or_init(|| include_str!("suffixes.txt").lines().filter(|l| !l.starts_with("//")).collect());
+    let labels: Vec<&str> = host.split('.').collect();
+    if host.contains(':') || labels.iter().any(|l| l.is_empty()) || labels.last()?.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // From the longest ending down: `ending` is where the part others register under begins.
+    let ending = (0..labels.len())
+        .find_map(|i| {
+            let (all, rest) = (labels[i..].join("."), labels[i + 1..].join("."));
+            if rules.contains(format!("!{all}").as_str()) {
+                return Some(i + 1);
+            }
+            (rules.contains(all.as_str()) || !rest.is_empty() && rules.contains(format!("*.{rest}").as_str())).then_some(i)
+        })
+        .unwrap_or(labels.len() - 1);
+    (ending > 0).then(|| labels[ending - 1..].join("."))
+}
+
+/// The host of a saved address, where it isn't the page's own (`www.` aside); else nothing.
+pub fn other_host(page_url: &str, saved_uri: &str) -> String {
+    let saved = bare_host(&crate::address::host(saved_uri.trim()));
+    if saved == bare_host(&crate::address::host(page_url.trim())) { String::new() } else { saved }
+}
+
+/// Whether a saved sign-in belongs to a page, by Bitwarden's match modes. 0, the default, is Bitwarden's own: a
+/// sign-in saved on `example.com` is offered on `login.example.com` too, and the list says where it is from.
+/// 0 = The same site, 1 = Host exact, 2 = StartsWith, 3 = Exact, 4 = Regex, 5 = Never.
 pub fn same_site(page_url: &str, saved_uri: &str, match_mode: u8, require_https: bool) -> bool {
     let page = page_url.trim();
     let saved = saved_uri.trim();
@@ -472,8 +501,13 @@ pub fn same_site(page_url: &str, saved_uri: &str, match_mode: u8, require_https:
         crate::address::host(&format!("https://{saved}"))
     };
     match match_mode {
-        // The same host, `www.` aside
-        0 => !saved_host.is_empty() && bare_host(&page_host) == bare_host(&saved_host),
+        // The same host, `www.` aside, or another of the same site
+        0 => {
+            let (page, saved) = (bare_host(&page_host), bare_host(&saved_host));
+            // An app's address (`androidapp://com.example.app`) is no website's.
+            let web = !saved_uri.contains("://") || saved_uri.trim().to_ascii_lowercase().starts_with("http");
+            !saved.is_empty() && (page == saved || web && site_of(&page).is_some_and(|s| site_of(&saved) == Some(s)))
+        }
         // Host exact
         1 => !saved_host.is_empty() && page_host == saved_host,
         // StartsWith
@@ -587,9 +621,21 @@ mod tests {
     #[test]
     fn psl_safe_uri_matching_and_https_enforcement() {
         // Each subdomain has its own sign-ins; only `www.` is the site itself.
-        assert!(!same_site("https://two.example.com/", "https://one.example.com/", 0, true));
-        assert!(!same_site("https://login.example.com/auth", "https://example.com/", 0, true));
-        assert!(!same_site("https://example.com/", "https://one.example.com/", 0, true));
+        assert!(same_site("https://two.example.com/", "https://one.example.com/", 0, true));
+        assert!(same_site("https://login.example.com/auth", "https://example.com/", 0, true));
+        assert!(same_site("https://example.com/", "one.example.com", 0, true));
+        assert_eq!(other_host("https://accounts.google.com/x", "https://www.google.com/"), "google.com");
+        assert_eq!(other_host("https://www.google.com/x", "google.com"), "");
+        assert!(!same_site("https://example.app/", "androidapp://com.example.app", 0, true));
+        // Never across a name others register under, nor between addresses that only look alike.
+        for (a, b) in [("a.co.uk", "b.co.uk"), ("a.github.io", "github.io"), ("co.uk", "a.co.uk"), ("127.0.0.1", "10.0.0.1"), ("1.2.3.4", "9.2.3.4"), ("same.localhost", "wide.localhost"),
+            ("localhost", "a.localhost"), ("a.foo.ck", "b.foo.ck.evil.net"), ("x.foo.ck", "x.bar.ck"), ("foo.ck", "a.foo.ck"), ("a.xn--55qx5d.cn", "b.xn--55qx5d.cn"), ("evilexample.com", "example.com"), ("a..com", "b..com")] {
+            assert!(!same_site(&format!("https://{a}/"), &format!("https://{b}/"), 0, true), "{a} {b}");
+            assert!(!same_site(&format!("https://{b}/"), &format!("https://{a}/"), 0, true), "{b} {a}");
+        }
+        for (a, b) in [("x.a.co.uk", "a.co.uk"), ("a.www.ck", "www.ck"), ("x.a.foo.ck", "y.a.foo.ck"), ("x.a.github.io", "a.github.io"), ("nas.home.arpa.test", "arpa.test")] {
+            assert!(same_site(&format!("https://{a}/"), &format!("https://{b}/"), 0, true), "{a} {b}");
+        }
         assert!(same_site("https://one.example.com/b", "https://ONE.example.com/a", 0, true));
         assert!(!same_site("https://www.com/", "https://com/", 0, true));
         assert!(same_site("https://example.com/", "https://www.example.com/login", 0, true));

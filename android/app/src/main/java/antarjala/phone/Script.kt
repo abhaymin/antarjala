@@ -14,7 +14,9 @@ class Script(first: MainActivity, script: String) {
     // A new language makes the screen again; the test goes on with the new one.
     private val app: MainActivity = first
         get() = MainActivity.shown ?: field
-    private val steps = script.lines().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }.iterator()
+    // What Jñānadvāra's own layout does not have lies between "# not with the door" and "# with either".
+    private val steps = script.let { if (Look.door) it.replace(Regex("(?s)# not with the door.*?# with either"), "") else it }
+        .lines().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }.iterator()
     private val later = Handler(Looper.getMainLooper())
     private var passed = 0
     private var failed = 0
@@ -30,7 +32,9 @@ class Script(first: MainActivity, script: String) {
             "wait" -> then(rest.toLong())
             "tap" -> if (rest == "away") { app.stopEditing(); then(1000) } else {   // as the iPhone's: the keyboard and what it offered go
                 val part: android.view.View = when (rest) {
-                    "field" -> app.field; "reload" -> app.reload; "back" -> app.back; "tabs" -> app.count; "menu" -> app.menu
+                    "field" -> if (app.field.isShown) app.field else app.newTab.asks ?: app.field
+                    "door" -> app.door; "forward" -> app.ahead
+                    "reload" -> app.reload; "back" -> app.back; "tabs" -> app.count; "menu" -> app.menu
                     "new" -> app.grid.plus; "done" -> app.grid.done; "regular" -> app.grid.regular; "private" -> app.grid.secretly
                     "strip" -> app.strip
                     else -> app.page ?: app.newTab
@@ -83,6 +87,24 @@ class Script(first: MainActivity, script: String) {
             }
             // A message as the sign-in script posts it: a page has no way to.
             "vault" -> { app.front?.let { app.vault.onFormMessage(it, rest) }; then(500) }
+            // The phone on its side, or upright.
+            "turn" -> {
+                app.requestedOrientation = if (rest == "side") android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                then(2000)
+            }
+            // Jñānadvāra's: the nth of the downloads chosen, a login kept, and a line of the list pressed while a card is open.
+            "pick" -> { (app.layers.filterIsInstance<Shelf>().lastOrNull())?.pick(rest.toInt()); then(1000) }
+            "login" -> rest.split(" | ").let { (url, user, pass) ->
+                Thread {
+                    Core.ask("vault_save", "url" to url, "name" to "", "user" to user, "pass" to pass, "totp" to "", "notes" to "")
+                    app.runOnUiThread { then(500) }
+                }.let { app.vault.listPage(); it.start() }   // the list opens the vault, or begins it
+            }
+            "under" -> {
+                val list = app.layers.filterIsInstance<Page>().lastOrNull { !it.low }
+                controls(list ?: app.dock).firstOrNull { name(it) == rest }?.performClick() ?: run { failed++; say("FAIL $step (not there)") }
+                then(1200)
+            }
             "look" -> { (app.layers.lastOrNull() as? Shelf)?.field?.setText(rest); then(500) }
             "entry" -> { (app.layers.lastOrNull() as? Shelf)?.open(rest.toInt()); then(1200) }
             "remove" -> { (app.layers.lastOrNull() as? Shelf)?.remove(rest.toInt()); then(800) }
@@ -158,7 +180,7 @@ class Script(first: MainActivity, script: String) {
                     } ?: ""
                     "pref" -> want.substringBefore(' ').let { name -> "$name ${app.prefs.opt(name)?.toString() ?: "-"}" }
                     "wall" -> app.newTab.backdrop.wearing.let { if (it.startsWith(want)) want else it }
-                    "page" -> if (app.edge.visibility == View.VISIBLE) "card" else "edge"
+                    "page" -> if (app.edge.visibility == View.VISIBLE || Look.door && app.front.blank && app.prefs.optBoolean("page_card", true)) "card" else "edge"
                     "screen" -> when (val top = app.layers.lastOrNull()) { null -> "page"; is Menu -> "menu"; is Sheet -> top.heading.text.toString(); else -> "question" }
                     "entries" -> (app.layers.lastOrNull() as? Shelf)?.names?.joinToString(",") ?: "no list"
                     "on" -> controls().filterIsInstance<Row>().filter { it.toggle?.on == true || it.isSelected }.joinToString(",") { it.title }
@@ -166,9 +188,14 @@ class Script(first: MainActivity, script: String) {
                     "small" -> if (app.small) "on" else "off"
                     "note" -> Note.said
                     "pressable" -> if (controls().any { name(it) == want }) want else "not there"
+                    "pressable-not" -> if (controls().none { name(it) == want }) want else "it is there"
                     "passkey", "passkey-has" -> (app.layers.lastOrNull() as? Passkeys.Card)?.run { "$asks ${if (box.isShown) "[password] " else ""}$says".trim() } ?: "no card"
                     "room" -> Measure.room(app.layers.lastOrNull() ?: app.dock)
                     "place" -> Measure.place(app)
+                    "mirrored" -> if (app.menu.layoutDirection == View.LAYOUT_DIRECTION_RTL) "on" else "off"
+                    "ahead" -> if (app.ahead.isEnabled) "on" else "off"
+                    "address" -> if (app.dock.isShown) "on" else "off"
+                    "low" -> (app.layers.lastOrNull() as? Page)?.takeIf { it.low }?.heading?.text?.toString() ?: "none"
                     else -> "no such check"
                 }
                 has(is_, when (what) { "url", "passkey-has" -> is_.contains(want); "ends" -> is_.endsWith(want) && is_.startsWith("…"); else -> is_ == want })
@@ -181,18 +208,19 @@ class Script(first: MainActivity, script: String) {
     private fun keyboard(): String {
         val tall = app.field.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.ime())?.bottom ?: 0
         val below = app.bar.rootView.height - IntArray(2).also(app.bar::getLocationInWindow)[1] - app.bar.height
+        if (app.above) return if (tall > 0) "on" else "off"   // nothing moves with it
         return if (tall > 0 && below == tall) "on" else if (tall == 0 && app.dock.translationY == 0f) "off" else "$tall high, bar $below up"
     }
 
     /** What can be pressed on whatever is in front, in order. */
-    private fun controls(): List<View> {
+    private fun controls(from: View = app.layers.lastOrNull() ?: app.window.decorView): List<View> {
         val found = ArrayList<View>()
         fun walk(v: View) {
             if (v.visibility != View.VISIBLE) return
             if (v.isClickable && v.isEnabled && name(v) != null) found += v
             if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
         }
-        walk(app.layers.lastOrNull() ?: app.window.decorView)
+        walk(from)
         return found
     }
 

@@ -1,0 +1,6 @@
+<!-- The lamp's flame, from icons/jnanadvara-full.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="35dp"
+    android:viewportWidth="44" android:viewportHeight="64">
+    <path android:pathData="M22 0c14 18 22 30 22 42a22 22 0 0 1-44 0c0-12 8-24 22-42z" android:fillColor="#FFA62B" />
+    <path android:pathData="M22 20c7.5 10 11.5 16.5 11.5 23.5a11.5 11.5 0 0 1-23 0c0-7 4-13.5 11.5-23.5z" android:fillColor="#FFF3C6" />
+</vector>

@@ -1,0 +1,58 @@
+# Jñānadvāra's lists on Android: a file, or a login, and the card of the one chosen. (Its layout: phone-door.test.)
+expect shield ready
+tap field
+type 127.0.0.1:8765/phone.html
+press enter
+expect title Proof
+# The file chosen, on its card; another takes its place; Back closes the card, then the list.
+js (location.href = '/notes.bin', 1) => 1
+expect note Done: notes.bin
+js (location.href = '/notes.bin', 1) => 1
+expect note Done: notes 2.bin
+tap menu
+expect room ok
+choose Downloads
+expect low none
+pick 2
+expect low notes.bin
+expect room ok
+mark door-downloads
+pick 1
+expect low notes 2.bin
+choose Delete
+expect low none
+expect entries notes.bin
+pick 1
+choose Remove from list
+expect entries 
+choose Back
+expect screen page
+# A login on its card.
+login https://example.org | ann | made-up-1
+login https://example.net | ben | made-up-2
+tap menu
+choose Passwords
+expect screen Passwords
+expect room ok
+mark door-passwords
+choose example.org
+expect low example.org
+expect room ok
+mark door-login
+expect pressable Copy Username
+choose Reveal password
+expect pressable Hide password
+mark door-login-shown
+under example.net
+expect low example.net
+expect pressable Reveal password
+press back
+expect low none
+expect screen Passwords
+under example.net
+choose Delete
+choose Delete
+wait 800
+expect low none
+choose Back
+expect screen page

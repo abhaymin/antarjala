@@ -1,0 +1,5 @@
+name,url,username,password,note
+Sample,https://sample.example/login,ann,pw-ann-1,
+Sample again,https://sample.example/,ann,pw-ann-1,
+Other,https://other.example/,ben,pw-ben-1,some words
+No password,https://third.example/,cat,,

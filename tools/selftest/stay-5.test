@@ -1,0 +1,14 @@
+# Signing out takes the kept key out of the keyring: TEST="stay-1 stay-5", then look there for "vault key".
+settings
+section passwords
+click find-setting
+press mod-a
+type bitwarden
+wait 1200
+expect part button Lock
+click button Sign out
+wait 1500
+expect part button Sign in
+key Close
+wait 600
+quit

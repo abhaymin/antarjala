@@ -107,7 +107,7 @@ fn agent() -> &'static ureq::Agent {
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(30)))
-            .user_agent(concat!("Antarjala/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("{}/{}", antarjala_core::brand::DEVICE, env!("CARGO_PKG_VERSION")))
             .build()
             .new_agent()
     })
@@ -515,12 +515,51 @@ use crate::store;
 use gpui_kit::Context;
 
 /// A page's download, taken from the engine: its cookies come with it, so a signed-in file still comes.
+/// The self-test's answer in place of the desktop's window: a full path, or "" for Cancel.
+pub static ANSWER: Mutex<Option<String>> = Mutex::new(None);
+
+/// Asks where `path` should go, in the desktop's own window. `then` gets the place, or nothing on Cancel.
+pub fn ask_place(b: &mut Browser, path: PathBuf, cx: &mut Context<Browser>, then: impl FnOnce(&mut Browser, Option<PathBuf>, &mut Context<Browser>) + 'static) {
+    if let Some(a) = ANSWER.lock().unwrap().clone() {
+        return then(b, Some(a).filter(|a| !a.is_empty()).map(PathBuf::from), cx);
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string());
+    let ask = cx.prompt_for_new_path(path.parent().unwrap_or(Path::new("/")), name.as_deref());
+    cx.spawn(async move |this, cx| {
+        let got = ask.await;
+        let _ = this.update(cx, |b, cx| {
+            let to = match got {
+                Ok(Ok(to)) => to,
+                // No window could be shown: the file still comes, to the folder it would have.
+                Ok(Err(e)) => {
+                    b.note(&e.to_string(), cx);
+                    Some(path)
+                }
+                Err(_) => None,
+            };
+            then(b, to, cx);
+        });
+    })
+    .detach();
+}
+
+/// Moves a file, to another drive too. False, it is where it was.
+pub fn move_file(from: &Path, to: &Path) -> bool {
+    from == to || std::fs::rename(from, to).is_ok() || (std::fs::copy(from, to).is_ok() && std::fs::remove_file(from).is_ok())
+}
+
 pub fn start(b: &mut Browser, tab: u64, url: String, path: PathBuf, private: bool, cx: &mut Context<Browser>) {
     let cookie = b
         .view(tab)
         .and_then(|v| v.read(cx).raw().cookies_for_url(&url).ok())
         .map(|c| c.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "))
         .unwrap_or_default();
+    // Chosen over a file that is still coming, it goes beside it; over a finished one, it takes its row too.
+    let path = match (seen(b, &path.to_string_lossy()), path.parent(), path.file_name()) {
+        (Some(_), Some(dir), Some(name)) => crate::web::unique(dir, &name.to_string_lossy()),
+        _ => path,
+    };
+    b.downloads.retain(|d| Path::new(&d.path) != path);
     let job = Job::new(&url, path.clone(), cookie, private);
     let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     // A private tab's file keeps no address it came from.

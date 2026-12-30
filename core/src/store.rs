@@ -69,8 +69,21 @@ fn fit_socket(path: PathBuf, base: &std::path::Path) -> PathBuf {
     base.join(format!(".anta-{:02x}{:02x}{:02x}{:02x}.sock", sum[0], sum[1], sum[2], sum[3]))
 }
 
-/// Where downloads go: the desktop's Downloads folder (XDG's, on Linux).
+/// The folder chosen in Settings, "" for the desktop's own: said at a start and at each change.
+static DOWNLOADS_TO: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+pub fn downloads_to(folder: &str) {
+    *DOWNLOADS_TO.write().unwrap() = folder.into();
+}
+
+/// Where downloads go: the folder chosen in Settings while it is there (a drive may be unplugged), else the desktop's.
 pub fn downloads() -> PathBuf {
+    let chosen = PathBuf::from(&*DOWNLOADS_TO.read().unwrap());
+    if chosen.is_absolute() && chosen.is_dir() { chosen } else { desktop_downloads() }
+}
+
+/// The desktop's Downloads folder (XDG's, on Linux).
+pub fn desktop_downloads() -> PathBuf {
     if cfg!(target_os = "linux") {
         let dirs = std::fs::read_to_string(user_home().join(".config/user-dirs.dirs")).unwrap_or_default();
         if let Some(line) = dirs.lines().find(|l| l.starts_with("XDG_DOWNLOAD_DIR=")) {
@@ -123,6 +136,23 @@ pub fn save_private(name: &str, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
+/// That a vault is open, and when it was last used: an empty file and its date. Locked, by the person or by
+/// itself, it goes, so that a restart never opens what was locked.
+pub fn mark_open(name: &str) {
+    let _ = save_private(name, b"");
+}
+
+pub fn unmark_open(name: &str) {
+    let _ = std::fs::remove_file(home().join(name));
+}
+
+/// Whether it was left open, and not for longer than it stays so by itself (`minutes`; 0: always).
+pub fn left_open(name: &str, minutes: u32) -> bool {
+    let used = std::fs::metadata(home().join(name)).and_then(|m| m.modified()).ok();
+    // A clock put back says nothing of how long it was.
+    used.is_some_and(|t| minutes == 0 || t.elapsed().is_ok_and(|d| d.as_secs() <= minutes as u64 * 60))
+}
+
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -150,6 +180,12 @@ pub struct Settings {
     pub keywords: Vec<Keyword>,
     pub peek: bool,
     pub translate_to: String,
+    /// Where downloads go: a folder's full path, or empty for the desktop's own. Set only from Settings.
+    pub download_folder: String,
+    /// Each download asks for its place and name first.
+    pub download_ask: bool,
+    /// The list of finished downloads goes when the browser closes; the files stay.
+    pub download_forget: bool,
     /// The browser's own words: a code from lang::LANGS, "en", or empty for the desktop's.
     pub language: String,
     pub side_position: String,
@@ -170,12 +206,18 @@ pub struct Settings {
     /// The app, for "app": one of vault::APPS by name, or the full path of your own adapter.
     /// Set only from Settings: it is a command the browser runs.
     pub password_app: String,
+    /// Where to look when the one above has nothing: "bitwarden", one of vault::APPS by name, or "". The browser's own
+    /// vault always comes after it.
+    pub password_second: String,
     /// For "browser" / "bitwarden": a sign-in that was sent is "save"d on its own (with Undo), or "ask"ed about first.
     pub password_saving: String,
     /// Minutes of inactivity before the vault auto-locks (0 = keep unlocked for session).
     pub vault_lock_minutes: u32,
     /// Allow OS keyring / Keystore / Keychain key wrapping for convenient unlock.
     pub vault_biometric: bool,
+    /// A vault that was open when the browser closed opens again with it, with the key the system's keyring keeps.
+    /// Off, every start asks for the master password.
+    pub vault_stay_open: bool,
     /// Seconds before a copied password is cleared from the clipboard.
     pub vault_clipboard_seconds: u32,
     /// Refuse to autofill passwords on non-HTTPS pages (except localhost / 127.0.0.1 / [::1]).
@@ -231,6 +273,8 @@ pub struct Settings {
     /// Require explicit FTPS (AUTH TLS / PROT P) for FTP sync.
     pub sync_ftp_tls: bool,
     /// Minutes between automatic background syncs (0 = manual only).
+    /// The second and third places, each given the same encrypted copy as the one above (`sync.rs`).
+    pub sync_more: Vec<SyncPlace>,
     pub sync_interval_minutes: u32,
     /// Include the encrypted self-vault (`vault.enc`) inside synced snapshots.
     pub sync_include_vault: bool,
@@ -262,7 +306,86 @@ pub struct Settings {
     pub calm: bool,
 }
 
+/// How many places sync can go to at once.
+pub const SYNC_PLACES: usize = 3;
+
+/// One place sync goes to; what it needs that is secret is in sync.key.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct SyncPlace {
+    pub mode: String,
+    pub folder: String,
+    pub webdav_url: String,
+    pub webdav_user: String,
+    pub oauth_client_id: String,
+    pub nas_host: String,
+    pub nas_port: u16,
+    pub nas_user: String,
+    pub nas_share: String,
+    pub nas_path: String,
+    pub ssh_key: String,
+    pub ftp_tls: bool,
+}
+
+impl Default for SyncPlace {
+    fn default() -> Self {
+        let e = String::new;
+        SyncPlace { mode: "off".into(), folder: e(), webdav_url: e(), webdav_user: e(), oauth_client_id: e(), nas_host: e(), nas_port: 0, nas_user: e(), nas_share: e(), nas_path: e(), ssh_key: e(), ftp_tls: true }
+    }
+}
+
 impl Settings {
+    /// Where sync goes: 0 the first place, 1 and 2 the backups.
+    pub fn sync_place(&self, n: usize) -> SyncPlace {
+        if n > 0 {
+            return self.sync_more.get(n - 1).cloned().unwrap_or_default();
+        }
+        SyncPlace {
+            mode: self.sync_mode.clone(),
+            folder: self.sync_folder.clone(),
+            webdav_url: self.sync_webdav_url.clone(),
+            webdav_user: self.sync_webdav_user.clone(),
+            oauth_client_id: self.sync_oauth_client_id.clone(),
+            nas_host: self.sync_nas_host.clone(),
+            nas_port: self.sync_nas_port,
+            nas_user: self.sync_nas_user.clone(),
+            nas_share: self.sync_nas_share.clone(),
+            nas_path: self.sync_nas_path.clone(),
+            ssh_key: self.sync_ssh_key.clone(),
+            ftp_tls: self.sync_ftp_tls,
+        }
+    }
+
+    pub fn set_sync_place(&mut self, n: usize, p: SyncPlace) {
+        if n >= SYNC_PLACES {
+            return;
+        }
+        if n > 0 {
+            if self.sync_more.len() < n {
+                self.sync_more.resize(n, SyncPlace::default());
+            }
+            self.sync_more[n - 1] = p;
+            return;
+        }
+        self.sync_mode = p.mode;
+        self.sync_folder = p.folder;
+        self.sync_webdav_url = p.webdav_url;
+        self.sync_webdav_user = p.webdav_user;
+        self.sync_oauth_client_id = p.oauth_client_id;
+        self.sync_nas_host = p.nas_host;
+        self.sync_nas_port = p.nas_port;
+        self.sync_nas_user = p.nas_user;
+        self.sync_nas_share = p.nas_share;
+        self.sync_nas_path = p.nas_path;
+        self.sync_ssh_key = p.ssh_key;
+        self.sync_ftp_tls = p.ftp_tls;
+    }
+
+    /// Sync has at least one place to go.
+    pub fn syncs(&self) -> bool {
+        (0..SYNC_PLACES).any(|n| self.sync_place(n).mode != "off")
+    }
+
     /// Clamps and validates every field so all platforms share identical config invariants.
     pub fn normalize(&mut self) {
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
@@ -305,18 +428,18 @@ impl Settings {
         }
         self.bitwarden_email = self.bitwarden_email.trim().to_string();
         self.bitwarden_ca_pem = self.bitwarden_ca_pem.trim().to_string();
-        if !matches!(self.sync_mode.as_str(), "off" | "folder" | "webdav" | "gdrive" | "onedrive" | "dropbox" | "icloud" | "sftp" | "ftp" | "smb" | "nfs") {
-            self.sync_mode = "off".into();
+        self.sync_more.truncate(SYNC_PLACES - 1);
+        for n in 0..=self.sync_more.len() {
+            let mut p = self.sync_place(n);
+            if !matches!(p.mode.as_str(), "off" | "folder" | "webdav" | "gdrive" | "onedrive" | "dropbox" | "icloud" | "sftp" | "ftp" | "smb" | "nfs") {
+                p.mode = "off".into();
+            }
+            for v in [&mut p.folder, &mut p.webdav_url, &mut p.webdav_user, &mut p.oauth_client_id, &mut p.nas_host, &mut p.nas_user, &mut p.nas_share, &mut p.nas_path, &mut p.ssh_key] {
+                *v = v.trim().to_string();
+            }
+            p.webdav_url = p.webdav_url.trim_end_matches('/').to_string();
+            self.set_sync_place(n, p);
         }
-        self.sync_folder = self.sync_folder.trim().to_string();
-        self.sync_webdav_url = self.sync_webdav_url.trim().trim_end_matches('/').to_string();
-        self.sync_webdav_user = self.sync_webdav_user.trim().to_string();
-        self.sync_oauth_client_id = self.sync_oauth_client_id.trim().to_string();
-        self.sync_nas_host = self.sync_nas_host.trim().to_string();
-        self.sync_nas_user = self.sync_nas_user.trim().to_string();
-        self.sync_nas_share = self.sync_nas_share.trim().to_string();
-        self.sync_nas_path = self.sync_nas_path.trim().to_string();
-        self.sync_ssh_key = self.sync_ssh_key.trim().to_string();
         if !matches!(self.sync_interval_minutes, 0 | 5 | 15 | 30 | 60) {
             self.sync_interval_minutes = 15;
         }
@@ -365,6 +488,9 @@ impl Default for Settings {
             shield_paused: vec![],
             keep_awake: false,
             awake_sites: vec![],
+            download_folder: String::new(),
+            download_ask: false,
+            download_forget: false,
             dusk: false,
             dusk_off: vec![],
             wall: crate::brand::DESKTOP_WALL.0.into(),
@@ -387,9 +513,11 @@ impl Default for Settings {
             shows_reading: true,
             passwords: "browser".into(),
             password_app: "rbw".into(),
+            password_second: String::new(),
             password_saving: "save".into(),
             vault_lock_minutes: 15,
             vault_biometric: true,
+            vault_stay_open: false,
             vault_clipboard_seconds: 30,
             vault_require_https: true,
             passkey_password: true,
@@ -422,6 +550,7 @@ impl Default for Settings {
             sync_nas_path: String::new(),
             sync_ssh_key: String::new(),
             sync_ftp_tls: true,
+            sync_more: vec![],
             sync_interval_minutes: 15,
             sync_include_vault: false,
             sync_device_name: String::new(),
@@ -559,9 +688,10 @@ pub fn clear_finished_downloads(downloads: &mut Vec<Download>) {
     downloads.retain(|d| !d.done);
 }
 
-/// Persist regular downloads only, including when saving while a private download runs.
-pub fn downloads_for_disk(downloads: &[Download]) -> Vec<Download> {
-    downloads.iter().filter(|d| !d.private).cloned().collect()
+/// Persist regular downloads only, including when saving while a private download runs. With `forget`, only those
+/// still to finish: they can be gone on with after a restart.
+pub fn downloads_for_disk(downloads: &[Download], forget: bool) -> Vec<Download> {
+    downloads.iter().filter(|d| !d.private && !(forget && d.done)).cloned().collect()
 }
 
 fn is_zero(n: &u64) -> bool { *n == 0 }
@@ -584,72 +714,21 @@ pub fn remember(history: &mut Vec<Visit>, url: &str, title: &str, at: u64) {
     history.truncate(5000);
 }
 
-/// Where each Chrome-family browser keeps its bookmarks, on this OS.
-fn chrome_places() -> Vec<(&'static str, PathBuf)> {
-    let home = user_home();
-    if cfg!(target_os = "macos") {
-        let s = home.join("Library/Application Support");
-        vec![
-            ("Chrome", s.join("Google/Chrome/Default/Bookmarks")),
-            ("Arc", s.join("Arc/User Data/Default/Bookmarks")),
-            ("Brave", s.join("BraveSoftware/Brave-Browser/Default/Bookmarks")),
-            ("Edge", s.join("Microsoft Edge/Default/Bookmarks")),
-            ("Chromium", s.join("Chromium/Default/Bookmarks")),
-            ("Vivaldi", s.join("Vivaldi/Default/Bookmarks")),
-        ]
-    } else if cfg!(windows) {
-        let l = std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| home.join("AppData/Local"));
-        vec![
-            ("Chrome", l.join("Google/Chrome/User Data/Default/Bookmarks")),
-            ("Brave", l.join("BraveSoftware/Brave-Browser/User Data/Default/Bookmarks")),
-            ("Edge", l.join("Microsoft/Edge/User Data/Default/Bookmarks")),
-            ("Chromium", l.join("Chromium/User Data/Default/Bookmarks")),
-            ("Vivaldi", l.join("Vivaldi/User Data/Default/Bookmarks")),
-        ]
-    } else {
-        let c = home.join(".config");
-        vec![
-            ("Chrome", c.join("google-chrome/Default/Bookmarks")),
-            ("Chromium", c.join("chromium/Default/Bookmarks")),
-            ("Brave", c.join("BraveSoftware/Brave-Browser/Default/Bookmarks")),
-            ("Edge", c.join("microsoft-edge/Default/Bookmarks")),
-            ("Vivaldi", c.join("vivaldi/Default/Bookmarks")),
-        ]
-    }
-}
-
-/// Chrome-family bookmarks on this machine, by browser.
-pub fn chrome_bookmarks() -> Vec<(String, Vec<Bookmark>)> {
-    let mut found = vec![];
-    for (name, path) in chrome_places() {
-        let Ok(bytes) = std::fs::read(path) else { continue };
-        let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
-        let mut marks = vec![];
-        if let Some(roots) = json.get("roots").and_then(|r| r.as_object()) {
-            for root in roots.values() {
-                walk(root, "", &mut marks);
-            }
-        }
-        found.push((name.to_string(), marks));
-    }
-    found
-}
-
-fn walk(node: &serde_json::Value, folder: &str, out: &mut Vec<Bookmark>) {
-    let name = node.get("name").and_then(|n| n.as_str()).unwrap_or("");
-    match node.get("type").and_then(|t| t.as_str()) {
-        Some("url") => out.push(Bookmark {
-            url: node.get("url").and_then(|u| u.as_str()).unwrap_or("").into(),
-            title: name.into(),
-            folder: folder.into(),
-        }),
-        _ => {
-            let inner = if folder.is_empty() { name.to_string() } else { format!("{folder}/{name}") };
-            for child in node.get("children").and_then(|c| c.as_array()).into_iter().flatten() {
-                walk(child, &inner, out);
-            }
-        }
-    }
+/// Writes a file only its owner can read, whole or not at all, where the person chose.
+pub fn write_private_at(path: &std::path::Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut name = path.file_name().ok_or("no name")?.to_os_string();
+    name.push(format!(".{:08x}.part", rand::random::<u32>()));
+    let tmp = path.with_file_name(name);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let done = o.open(&tmp).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.sync_all())).and_then(|_| std::fs::rename(&tmp, path));
+    done.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 #[cfg(test)]
@@ -687,14 +766,29 @@ mod tests {
         ];
         clear_finished_downloads(&mut rows);
         assert_eq!(rows, vec![paused.clone(), active]);
-        assert_eq!(downloads_for_disk(&rows), vec![paused]);
+        assert_eq!(downloads_for_disk(&rows, false), vec![paused]);
+    }
+
+    #[test]
+    fn downloads_go_to_the_chosen_folder_while_it_is_there() {
+        let dir = std::env::temp_dir().join(format!("anta-dl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        downloads_to(&dir.to_string_lossy());
+        assert_eq!(downloads(), dir);
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(downloads(), desktop_downloads());
+        downloads_to("not/a/full/path");
+        assert_eq!(downloads(), desktop_downloads());
+        downloads_to("");
     }
 
     #[test]
     fn private_downloads_are_not_persisted() {
         let normal = Download { url: "https://example.org/file".into(), path: "normal.bin".into(), ..Default::default() };
         let private = Download { url: String::new(), path: "private.bin".into(), private: true, ..Default::default() };
-        let saved = downloads_for_disk(&[normal.clone(), private]);
+        let done = Download { done: true, ..normal.clone() };
+        assert_eq!(downloads_for_disk(&[normal.clone(), done], true), vec![normal.clone()]);
+        let saved = downloads_for_disk(&[normal.clone(), private], false);
         assert_eq!(saved, vec![normal]);
         assert!(!serde_json::to_string(&saved).unwrap().contains("private.bin"));
     }
@@ -720,17 +814,6 @@ mod tests {
         remember(&mut h, "about:blank", "", 4);
         assert_eq!(h.len(), 2);
         assert_eq!((h[0].url.as_str(), h[0].visits, h[0].title.as_str()), ("https://a.org/", 2, "A again"));
-
-        let chrome: serde_json::Value = serde_json::from_str(
-            r#"{"roots":{"bookmark_bar":{"name":"Bar","type":"folder","children":[
-            {"name":"Rust","type":"url","url":"https://rust-lang.org/"},
-            {"name":"Docs","type":"folder","children":[{"name":"V","type":"url","url":"https://vlang.io/"}]}]}}}"#,
-        )
-        .unwrap();
-        let mut out = vec![];
-        walk(&chrome["roots"]["bookmark_bar"], "", &mut out);
-        assert_eq!(out.len(), 2);
-        assert_eq!((out[1].title.as_str(), out[1].folder.as_str()), ("V", "Bar/Docs"));
     }
 }
 

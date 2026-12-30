@@ -82,6 +82,7 @@ expect style dark
 shot private-group
 
 # The background behind the grid: private's noir while private is always dark, your own when it looks like the others.
+set wall_value wheat
 set wall_behind on
 expect backdrop gradient noir
 set private_look own

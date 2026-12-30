@@ -4,9 +4,14 @@ pub mod address;
 pub mod ai;
 pub mod bitwarden;
 pub mod brand;
+pub mod crash;
 pub mod crypto;
 pub mod hibp;
+#[cfg(target_os = "linux")]
+pub mod keepassxc;
+pub mod import;
 pub mod lang;
+pub mod marks;
 pub mod passkey;
 pub mod phone;
 pub mod rules;
