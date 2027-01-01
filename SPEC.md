@@ -539,7 +539,8 @@ Under a two-factor field the list has the logins that have a code; under a new-p
 generator in Passwords is set. A generated password is copied, and cleared as any copied password is.
 
 Typing by the browser's own keyboard, for fields that refuse a paste: the keyboard mark in a password field types the
-clipboard, or the one saved login if it is empty, as key presses to that page alone. Never on an agent's tab, on plain
+clipboard, or the one saved login if it is empty, as key presses to that page alone. Never on an agent's tab, until the person
+brings it to the front themselves (it is then theirs, as any other), on plain
 http where "HTTPS only" is on, or outside http(s); it stops if the tab, its site or the window's focus changes.
 
 The list stays inside the window and scrolls; each name shows once, the one the page asks for (typed, or

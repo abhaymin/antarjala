@@ -809,7 +809,7 @@ pub fn virtual_type_start(
         }
         s.clear();
     };
-    if b.tab(id).is_some_and(|t| t.agent_owned) {
+    if b.tab(id).is_some_and(|t| t.agent_owned && !t.human_took_over) {
         wipe(&mut secret);
         b.note("Virtual typing is disabled on agent-controlled tabs", cx);
         return;
@@ -916,7 +916,7 @@ fn vtype_step(b: &mut Browser, serial: u64, window: &mut Window, cx: &mut Contex
         return;
     };
 
-    let tab_ok = b.tab(tab).is_some_and(|t| !t.agent_owned && passkey::page_origin(&t.loaded).as_deref() == Some(origin.as_str()));
+    let tab_ok = b.tab(tab).is_some_and(|t| (!t.agent_owned || t.human_took_over) && passkey::page_origin(&t.loaded).as_deref() == Some(origin.as_str()));
     if !window.is_window_active() || b.active() != tab || b.web.overlay.get() || !tab_ok {
         virtual_type_cancel(b, true, cx);
         return;

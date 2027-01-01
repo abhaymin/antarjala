@@ -211,9 +211,11 @@ pub fn make(b: &mut Browser, id: u64, private: bool, window: &mut Window, cx: &m
         wry::WebViewBuilder::new_with_web_context(&mut b.web.context)
     };
     let builder = crate::ext::page_scheme(&mut b.exts, builder, private);
+    // Nothing there yet, in the dark: no white glare while the first page is on its way (it gets the engine's own ground, below).
+    #[cfg(target_os = "linux")]
+    let builder = if dark { builder.with_background_color((28, 28, 28, 255)) } else { builder };
     let builder = builder
         .with_devtools(true)
-        .with_background_color(if dark { (28, 28, 28, 255) } else { (255, 255, 255, 255) })
         .with_initialization_script(setup)
         .with_initialization_script_for_main_only(PAGE, true)
         .with_initialization_script_for_main_only(VEIL, true)
@@ -381,6 +383,11 @@ fn loaded(b: &mut Browser, id: u64, ev: wry::PageLoadEvent, url: String, cx: &mu
         wry::PageLoadEvent::Started => {
             if let Some(t) = b.tab_mut(id) {
                 t.bg = None;
+            }
+            // A page that sets no colour counts on white under it (the engine makes it dark for one that says it can be).
+            #[cfg(target_os = "linux")]
+            if let Some(v) = b.view(id) {
+                let _ = v.read(cx).set_background_color((255, 255, 255, 255));
             }
             if b.vtype.as_ref().is_some_and(|v| v.tab == id) {
                 crate::vault::virtual_type_cancel(b, true, cx);

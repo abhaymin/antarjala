@@ -98,6 +98,13 @@
       return m && m.length >= 3 && (m.length < 4 || +m[3] > 0.5) ? c : null;
     };
     var c = seen(document.body) || seen(document.documentElement);
+    // A page with no ground of its own sits on the engine's: white, or dark where the page says it can be dark.
+    if (!c) {
+      var says = getComputedStyle(document.documentElement).colorScheme || '';
+      var meta = document.querySelector('meta[name="color-scheme" i]');
+      if (!/dark|light/.test(says) && meta) says = meta.content;
+      c = /dark/.test(says) && (!/light/.test(says) || matchMedia('(prefers-color-scheme: dark)').matches) ? 'rgb(30, 30, 30)' : 'rgb(255, 255, 255)';
+    }
     // Darkened by the browser (page.js): what shows is the inverse of what the page says.
     if (c && document.getElementById('search-dusk'))
       c = 'rgb(' + c.match(/[\d.]+/g).slice(0, 3).map(function (v) { return 255 - v; }).join(', ') + ')';

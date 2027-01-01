@@ -198,6 +198,13 @@ fn step(b: &mut Browser, w: &mut Window, cx: &mut Context<Browser>) {
         "zoom" => w.zoom_window(),
         // What the sign-in script would say from its own world (a test can't make the real click it needs).
         "vault" => crate::vault::message(b, id, &rest, cx),
+        // The tab in front is an agent's, as if it had opened it.
+        "agent" => {
+            if let Some(t) = b.tab_mut(id) {
+                t.agent_owned = true;
+                t.human_took_over = false;
+            }
+        }
         // A file of another manager's logins, as its window would give it.
         "import" => crate::vault::bring_read(b, rest.clone().into(), cx),
         "resize" => {

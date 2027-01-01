@@ -1,0 +1,33 @@
+# A tab an agent opened: the browser's keyboard types nothing there until the person brings it to the front.
+set passwords "browser"
+set vault_require_https false
+set password_saving "ask"
+go http://agent.localhost:8795/plain
+wait 1000
+vault {"kind":"sent","user":"ann","pass":"pw agent"}
+go http://agent.localhost:8795/first
+wait 1500
+accept
+wait 1500
+go http://agent.localhost:8795/plain
+wait 1000
+agent
+vault {"kind":"vtype","user":"ann"}
+wait 300
+expect offer Virtual typing is disabled
+wait 2500
+js document.getElementById("p").value + "." => .
+
+# Another tab and back, by the person: theirs now.
+click newtab
+wait 800
+click row agent.localhost
+wait 1200
+pageclick 312 20
+vault {"kind":"vtype","user":"ann"}
+wait 2500
+js document.getElementById("p").value => pw agent
+
+# An agent's typing is heard by a page that watches its fields as React does.
+js (function(){var u=document.getElementById("u"),p=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value"),seen=u.value,got="";Object.defineProperty(u,"value",{configurable:true,get:function(){return p.get.call(u)},set:function(v){seen=v;p.set.call(u,v)}});u.addEventListener("input",function(){if(p.get.call(u)!==seen)got=p.get.call(u)});u.setAttribute("data-aj-ref","t1");window.__searchAgentAct("type","t1","heard");return got})() => heard
+quit
