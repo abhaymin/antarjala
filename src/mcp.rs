@@ -760,7 +760,14 @@ fn run_single_tool(name: &str, args: &Value) -> Result<Value, String> {
                     let _ = tx.send(Err("Refused: protected or private tab.".into()));
                     return;
                 }
+                // The tab that comes forward was brought by the agent, not by the person: it is not theirs yet.
+                let agents: Vec<u64> = b.tabs_all().filter(|t| t.agent_owned && !t.human_took_over).map(|t| t.id).collect();
                 b.close(tid, w, cx);
+                for id in agents {
+                    if let Some(t) = b.tab_mut(id) {
+                        t.human_took_over = false;
+                    }
+                }
                 set_banner(b, tr("Closed a tab"));
                 cx.notify();
                 let _ = tx.send(Ok(json!({ "ok": true })));

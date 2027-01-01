@@ -266,7 +266,10 @@
     }
     if (op === 'type') {
       el.focus();
-      el.value = String(value == null ? '' : value);
+      // Through the field's own setter: a framework (React) that watches `value` takes a plain set as its own and hears nothing.
+      var own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
+      if (own && own.set) own.set.call(el, String(value == null ? '' : value));
+      else el.value = String(value == null ? '' : value);
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
       return { ok: true, action: 'type', ref: ref };
